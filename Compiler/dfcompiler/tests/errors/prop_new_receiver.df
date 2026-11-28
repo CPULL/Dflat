@@ -1,0 +1,14 @@
+// op= and ++ on a property of a new object (spec 11.1.4): the object would have to end after the statement, not supported yet
+import Root
+
+class Box {
+  i32 raw = 1
+  public i32 size {
+    R: { return raw }
+    W: { raw = value }
+  }
+}
+
+fun Box make() { Box() }
+
+make().size++

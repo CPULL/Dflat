@@ -1,0 +1,13 @@
+// a trait property with only R: cannot be assigned (spec 11.1.4, 11.2)
+import Root
+
+trait Sized {
+  i32 raw = 2
+  public i32 count { R: { return raw + 1 } }
+}
+
+class Box : Sized {
+}
+
+Box b = Box()
+b.count = 4

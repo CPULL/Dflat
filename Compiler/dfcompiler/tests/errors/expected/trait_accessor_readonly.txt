@@ -1,0 +1,1 @@
+trait_accessor_readonly.df(13): error: 'count' cannot be assigned: it has no W:

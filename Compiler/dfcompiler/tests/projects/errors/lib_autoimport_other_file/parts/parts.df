@@ -1,0 +1,8 @@
+// no import lib here: Counter is unknown in this file
+namespace app.parts
+import Root
+
+public fun i32 make() {
+  Counter c = Counter()
+  return c.next()
+}

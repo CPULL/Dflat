@@ -1,5 +1,5 @@
 DFI {
- compiler: 0.0.232alpha
+ compiler: 0.0.240alpha
  library: mylib
  namespace: mylib
  runtime: 

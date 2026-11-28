@@ -1,0 +1,12 @@
+\n this string needs "no" quotes?
+33 characters, the first is \
+[abc]+(\d*)$
+a`b and `!
+C:\new\table\
+line one // not a comment
+##region not a directive
+  /* not a comment */ 'x' "y"
+80 characters
+true
+still read
+---- exit code 0 ----

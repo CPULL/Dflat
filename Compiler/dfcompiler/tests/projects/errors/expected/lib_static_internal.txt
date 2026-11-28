@@ -1,0 +1,1 @@
+main.df(7): error: Counter has no member 'hidden'

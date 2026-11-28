@@ -1,0 +1,31 @@
+// a library that keeps its own types in stdlib collections (vec<Pair>, vec<Bag>, vec<(u32, bool)>): the library defines those copies,
+// the program never sees the types (spec 15.8)
+namespace loc
+import Root
+
+struct Pair { u32 lo, u32 hi }
+
+class Bag {
+  public vec<u32> items = []
+}
+
+public class Box {
+  vec<Pair> pairs = []
+  vec<Bag> bags = []
+  vec<(u32, bool)> marks = []
+  public fun add(u32 a) {
+    pairs.add(Pair(lo: a, hi: a + 1))
+    Bag b = Bag()
+    b.items.add(a)
+    bags.add(->b)
+    marks.add((a, true))
+  }
+  public fun u32 total() {
+    u32 t = 0u
+    for uns i = 0..pairs.len {
+      t += pairs[i].hi + bags[i].items[0]
+      if marks[i].1 then t += marks[i].0
+    }
+    return t
+  }
+}

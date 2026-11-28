@@ -107,6 +107,71 @@ public sealed class Preprocessor {
     }
   }
 
+  // where the end of the line leaves the source: inside a raw string `...` or a block comment /* ... */, which go on to the next line
+  bool inRaw, inBlockComment;
+
+  // follows the raw strings of one line: the backticks outside the strings "...", $"..." (with their braces), the chars and the comments
+  void ScanRaw(string text) {
+    int i = 0;
+    while (i < text.Length) {
+      char c = text[i];
+      if (inRaw) {
+        if (c == '`') {
+          if (i + 1 < text.Length && text[i + 1] == '`') {
+            i += 2;
+            continue;
+          }
+          inRaw = false;
+        }
+        i++;
+      } else if (inBlockComment) {
+        if (c == '*' && i + 1 < text.Length && text[i + 1] == '/') {
+          inBlockComment = false;
+          i++;
+        }
+        i++;
+      } else if (c == '/' && i + 1 < text.Length && text[i + 1] == '/') {
+        return;
+      } else if (c == '/' && i + 1 < text.Length && text[i + 1] == '*') {
+        inBlockComment = true;
+        i += 2;
+      } else if (c == '`') {
+        inRaw = true;
+        i++;
+      } else if (c is '"' or '\'') {
+        i = SkipQuoted(text, i, c == '"' && i > 0 && text[i - 1] == '$');
+      } else {
+        i++;
+      }
+    }
+  }
+
+  // the position after a string, an interpolated string (its braces can hold nested strings) or a char that starts at open
+  static int SkipQuoted(string text, int open, bool interpolated) {
+    char quote = text[open];
+    int depth = 0;
+    int i = open + 1;
+    while (i < text.Length) {
+      char c = text[i];
+      if (c == '\\') {
+        i += 2;
+        continue;
+      }
+      if (interpolated && c == '{') {
+        depth++;
+      } else if (interpolated && c == '}' && depth > 0) {
+        depth--;
+      } else if (depth > 0 && c == '"') {
+        i = SkipQuoted(text, i, i > 0 && text[i - 1] == '$');
+        continue;
+      } else if (depth == 0 && c == quote) {
+        return i + 1;
+      }
+      i++;
+    }
+    return i;
+  }
+
   public string Process(string source) {
     var lines = source.Split('\n');
     var output = new StringBuilder(source.Length);
@@ -116,7 +181,11 @@ public sealed class Preprocessor {
       bool carriage = raw.EndsWith('\r');
       string text = carriage ? raw[..^1] : raw;
       string result;
-      if (text.StartsWith("##")) {
+      bool insideRaw = inRaw;
+      if (Active) {
+        ScanRaw(text);   // a line that starts inside a raw string is text of the string, never a directive (spec 1.4)
+      }
+      if (!insideRaw && text.StartsWith("##")) {
         Directive(text);
         result = "";                                  // a directive is an empty line
       } else {

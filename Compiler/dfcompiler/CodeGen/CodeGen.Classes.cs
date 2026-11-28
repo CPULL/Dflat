@@ -39,7 +39,9 @@ sealed class FieldInfo {
   public FunSig? StaticInit { get; set; }
   // a field of a group is named "group.field" (spec 11.1.4.1): "__" in C
   string CBase => Name.Replace(".", "__");
-  public string CName => IsStatic ? $"s_{Owner.Name}_{CBase}" : Owner.IsTrait ? $"t_{Owner.Name}_{CBase}" : $"m_{CBase}";
+  public string? ImportedSymbol { get; set; }   // a static field of a class of a compiled library: the C variable of the library (spec 15.8)
+  public string? Library { get; set; }          // a static field of a class of the library being built: its symbol carries the library name (spec 15.8)
+  public string CName => ImportedSymbol ?? (IsStatic ? (Library != null ? $"s_{Library}_{Owner.Name}_{CBase}" : $"s_{Owner.Name}_{CBase}") : Owner.IsTrait ? $"t_{Owner.Name}_{CBase}" : $"m_{CBase}");
 }
 
 sealed class ClassInfo {
@@ -406,6 +408,10 @@ public sealed partial class CodeGen {
           cls.Fields.Add(new FieldInfo(p.Text!, type, cls, p) { FromParam = true, IsCounted = true, IsWritable = writableParam });
           continue;
         }
+        if (IsFunType(type) && p.Kind != "GiftParam" && PrimaryParamUsedAsField(cls, p.Text!)) {
+          // class Button(fun() handler) kept as a field: written ->fun() handler (decided by the user 2026-11-28, spec 11.1.1, 13.3)
+          throw Error($"'{p.Text}' is kept as a field: write ->{DisplayName(type)} {p.Text} (the field takes a usage of its own; spec 11.1.1)", p);
+        }
         bool implicitGift = false;
         if (IsClass(type) && p.Kind != "GiftParam" && !weakParam) {
           if (!PrimaryParamUsedAsField(cls, p.Text!)) {
@@ -482,6 +488,8 @@ public sealed partial class CodeGen {
             IsWeak = weakField,
             IsCounted = countedField,
             IsWritable = member.Children.Any(child => child.Kind == "ReadWrite"),
+            ImportedSymbol = isStatic ? member.Children.FirstOrDefault(child => child.Kind == "Imported")?.Text : null,   // from a .dfi (spec 15.8)
+            Library = isStatic && LibraryBuild != null && SourceMap.LibraryOf(member.Line) == LibraryBuild ? LibraryBuild : null,
             Init = init?.Children[0]
           };
           if (countedField && !IsClass(type) && !IsCountedValueType(type)) {
@@ -510,7 +518,8 @@ public sealed partial class CodeGen {
         case "Class":
         case "Trait":
         case "Enum":
-          throw NotSupported("Nested types", member);
+          // no types inside a class (decided by the user 2026-11-28, spec 11.1): only a set, which is a type of the class (11.3.6)
+          throw Error($"a {member.Kind.ToLowerInvariant()} is declared at the top level, not inside a class (spec 11.1)", member);
         case "AtEnd":
           throw Error("an atEnd in a class body: the destructor of a class is the atEnd written after its closing brace, } atEnd { } (spec 11.4)", member);
         default:
@@ -1906,7 +1915,7 @@ public sealed partial class CodeGen {
       return PropertyGet(new Expr("", field.Owner.Name), field, scope, at);   // a static property by its bare name (spec 11.1.4, 11.1.2)
     }
     if (field.IsStatic) {
-      return new Expr(field.CName, field.Type);
+      return !raw && IsLockedStatic(field) ? LockedStaticRead(field) : new Expr(field.CName, field.Type);   // written by threads: under its lock (G7)
     }
     if (scope.Find("this") == null) {
       throw Error($"'{name}' is an instance field; a static function has no object", at);
@@ -1957,7 +1966,7 @@ public sealed partial class CodeGen {
     if (field.IsCounted) {
       return CountedFieldRead(new Expr(field.CName, field.Type), field, at);   // its object (spec 12.7)
     }
-    return new Expr(field.CName, field.Type);
+    return IsLockedStatic(field) ? LockedStaticRead(field) : new Expr(field.CName, field.Type);   // written by threads: under its lock (G7)
   }
 
   // Conf.pos.x: the owner and the member, which keeps the dot of a field of a group ("pos.x", spec 11.1.4.1)

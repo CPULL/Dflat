@@ -156,6 +156,10 @@ public sealed class Lexer {
         LexQuoted('\'', TokenKind.Char, l, cl);
         continue;
       }
+      if (c == '`') {
+        LexRaw(l, cl);
+        continue;
+      }
       if (c == '#') {
         LexLabel(l, cl);
         continue;
@@ -408,6 +412,38 @@ public sealed class Lexer {
       throw Error(chars == 0 ? "empty char literal" : "char literal holds one character", l, c);
     }
     Add(kind, src[start..pos], l, c);
+  }
+
+  // `text`: a raw string (spec 1.4): nothing inside is an escape, `` is one backtick, line breaks are kept as written. It becomes the
+  // token of the ordinary string with the same text ("..." with \\, \" and the control characters escaped), so the rest reads it as usual
+  void LexRaw(int l, int c) {
+    Advance(); // `
+    var text = new System.Text.StringBuilder("\"");
+    while (true) {
+      if (pos >= src.Length) {
+        throw Error("unterminated raw string", l, c);
+      }
+      char current = Cur;
+      if (current == '`') {
+        if (At(1) != '`') {
+          Advance();
+          break;
+        }
+        Advance();   // `` is one backtick
+      }
+      text.Append(current switch {
+        '\\' => "\\\\",
+        '"' => "\\\"",
+        '\n' => "\\n",
+        '\r' => "\\r",
+        '\t' => "\\t",
+        < ' ' => $"\\u{{{(int)current:X}}}",
+        _ => current.ToString()
+      });
+      Advance();
+    }
+    text.Append('"');
+    Add(TokenKind.String, text.ToString(), l, c);
   }
 
   // $"text {expr:spec} text": braces nest, and quotes inside braces are nested strings

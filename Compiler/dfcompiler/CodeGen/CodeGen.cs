@@ -323,6 +323,7 @@ public sealed partial class CodeGen {
     }
     RegisterStructs();
     RegisterClasses();
+    FindWrittenStatics(program);   // with threads, the static fields the program writes have a lock (G7)
     LinkedGenericCopies();   // the copies of the stdlib generics the compiled libraries use (spec 15.8)
     RegisterStructMethods();
     CountOwnedSets();   // set values that own strings (spec 11.3.6.1): once the classes of the members are known
@@ -1048,6 +1049,9 @@ public sealed partial class CodeGen {
       }
 
       case "Assign":
+        if (EmitLockedStaticAssign(s, sb, scope, indent)) {
+          return;   // a static written by threads: the value first, then the write under its lock (G7)
+        }
         if (ItemNullAssign(s, scope) is Node nullAssign) {
           EmitStmt(nullAssign, sb, scope, indent);   // a[i] ??= v: if a[i] == null { a[i] = v } (spec 7.1)
           return;
@@ -2177,7 +2181,7 @@ public sealed partial class CodeGen {
       case "PostDec":
       case "PreInc":
       case "PreDec":
-        return IncDec(n, scope);
+        return LockedStaticIncDec(n, scope) ?? IncDec(n, scope);   // a static written by threads: under its lock (G7)
       case "Cast":
         return CastExpr(ExprOf(n.Children[1], scope), ResolveType(n.Children[0]), n);
       case "Transmute":

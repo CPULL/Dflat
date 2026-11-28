@@ -1,0 +1,5 @@
+// a raw string without its closing backtick is a compile error (spec 1.4)
+import Root
+
+string s = `never closed
+Console.log(s)

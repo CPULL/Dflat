@@ -1,0 +1,4 @@
+2 counters 9 7
+41 46 changed: 41
+the program's own Counter: 100
+---- exit code 0 ----

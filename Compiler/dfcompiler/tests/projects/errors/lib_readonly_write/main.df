@@ -1,0 +1,7 @@
+// a readonly field of a library class is read only for the program (spec 11.1.4, 15.8)
+namespace app
+import Root
+import lib prp
+
+Gauge g = Gauge()
+g.made = 3

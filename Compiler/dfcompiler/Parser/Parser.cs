@@ -1640,6 +1640,9 @@ public sealed class Parser {
     return token.Kind == TokenKind.Ident || token.Is("(") || token.Is("*") || token.Is("&") || token.Is("fun");
   }
 
+  // a type alone, as the interface of a compiled library writes it (vec<(u32,bool)>, spec 15.8)
+  public Node ParseTypeOnly() => ParseType();
+
   Node ParseType(bool allowCallback = true) {
     var start = Peek;
     Node type;

@@ -2562,21 +2562,30 @@ static void df_str_fwrite(df_string text, FILE* out) {
   fwrite(s.p, 1, (size_t)s.len, out);
 }
 
-static void df_console_log(df_string text) {
+/* the console is one for the whole program: with threads (DF_TASKS) one of them at a time writes, moves the cursor, changes the
+   colors or the terminal mode, so lines and escape sequences do not mix (spec 20). The reads that wait for input take no lock */
+#ifdef DF_TASKS
+static df_mutex df_console_lock = DF_MUTEX_INIT;
+#endif
+
+static void df_console_log_unlocked(df_string text) {
   df_str_fwrite(text, stdout);
   fputc('\n', stdout);
 }
+static void df_console_log(df_string text) { DF_LOCK(df_console_lock); df_console_log_unlocked(text); DF_UNLOCK(df_console_lock); }
 
-static void df_console_log_error(df_string text) {
+static void df_console_log_error_unlocked(df_string text) {
   fflush(stdout);
   df_str_fwrite(text, stderr);
   fputc('\n', stderr);
 }
+static void df_console_log_error(df_string text) { DF_LOCK(df_console_lock); df_console_log_error_unlocked(text); DF_UNLOCK(df_console_lock); }
 
 /* no newline */
-static void df_console_print(df_string text) {
+static void df_console_print_unlocked(df_string text) {
   df_str_fwrite(text, stdout);
 }
+static void df_console_print(df_string text) { DF_LOCK(df_console_lock); df_console_print_unlocked(text); DF_UNLOCK(df_console_lock); }
 
 #ifdef _WIN32
 #include <conio.h>
@@ -2605,7 +2614,7 @@ static void df_tty_signal(int sig) {
   raise(sig);
 }
 
-static void df_tty_enter_raw(void) {
+static void df_tty_enter_raw_unlocked(void) {
   if (df_tty_raw || tcgetattr(STDIN_FILENO, &df_tty_saved) != 0) {
     return;
   }
@@ -2627,6 +2636,7 @@ static void df_tty_enter_raw(void) {
     signal(SIGQUIT, df_tty_signal);
   }
 }
+static void df_tty_enter_raw(void) { DF_LOCK(df_console_lock); df_tty_enter_raw_unlocked(); DF_UNLOCK(df_console_lock); }
 #endif
 
 /* waits for Enter; the line keeps its newline when the input has one; "" at end of input */
@@ -2742,7 +2752,7 @@ static int64_t df_console_read(void) {
 #if defined(_WIN32) && !defined(ENABLE_VIRTUAL_TERMINAL_PROCESSING)
 #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
 #endif
-static void df_console_clear(void) {
+static void df_console_clear_unlocked(void) {
   fflush(stdout);
 #ifdef _WIN32
   HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -2778,6 +2788,7 @@ static void df_console_clear(void) {
   fflush(stdout);
 #endif
 }
+static void df_console_clear(void) { DF_LOCK(df_console_lock); df_console_clear_unlocked(); DF_UNLOCK(df_console_lock); }
 
 /* Console.readKey (stdlib 2): as Console.read, and the keys without a character it can name: the arrows give the arrow characters
    (KEY_LEFT U+2190, KEY_UP U+2191, KEY_RIGHT U+2192, KEY_DOWN U+2193), Backspace '\b' (also the DEL that terminals send), Esc 0x1B,
@@ -2871,7 +2882,7 @@ static int64_t df_console_read_key(void) {
 
 /* Console.moveCursor (stdlib 2): x is the column, y the row, (0, 0) the top-left corner of the window (as after clear); negative
    values count as 0; nothing when the output is not a console */
-static void df_console_move_cursor(int32_t x, int32_t y) {
+static void df_console_move_cursor_unlocked(int32_t x, int32_t y) {
   fflush(stdout);
   if (x < 0) {
     x = 0;
@@ -2895,6 +2906,7 @@ static void df_console_move_cursor(int32_t x, int32_t y) {
   fflush(stdout);
 #endif
 }
+static void df_console_move_cursor(int32_t x, int32_t y) { DF_LOCK(df_console_lock); df_console_move_cursor_unlocked(x, y); DF_UNLOCK(df_console_lock); }
 
 /* Console.setColors (stdlib 2): the colours of the text and of the background from now on; 0-15 are Console.Color (the 8 ANSI colours,
    then their bright versions), -1 the default colour of the terminal. Escape sequences (Windows: after switching the console to them, as
@@ -2907,7 +2919,7 @@ static bool df_colors_legacy = false;
 static WORD df_colors_legacy_now = 0;
 #endif
 
-static void df_console_reset_colors(void) {
+static void df_console_reset_colors_unlocked(void) {
   fflush(stdout);
 #ifdef _WIN32
   if (df_colors_legacy) {
@@ -2918,8 +2930,9 @@ static void df_console_reset_colors(void) {
   fputs("\x1b[0m", stdout);
   fflush(stdout);
 }
+static void df_console_reset_colors(void) { DF_LOCK(df_console_lock); df_console_reset_colors_unlocked(); DF_UNLOCK(df_console_lock); }
 
-static void df_console_set_colors(int fg, int bg) {
+static void df_console_set_colors_unlocked(int fg, int bg) {
   fflush(stdout);
 #ifdef _WIN32
   HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -2935,7 +2948,7 @@ static void df_console_set_colors(int fg, int bg) {
     }
     df_colors_legacy = !(mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) && !SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     df_colors_changed = true;
-    atexit(df_console_reset_colors);
+    atexit(df_console_reset_colors_unlocked);
   }
   if (df_colors_legacy) {
     /* the console attributes have blue in bit 0 and red in bit 2: the ANSI order has them the other way round */
@@ -2954,7 +2967,7 @@ static void df_console_set_colors(int fg, int bg) {
   }
   if (!df_colors_changed) {
     df_colors_changed = true;
-    atexit(df_console_reset_colors);
+    atexit(df_console_reset_colors_unlocked);
   }
 #endif
   int front = fg < 0 ? 39 : fg < 8 ? 30 + fg : 90 + (fg - 8);
@@ -2962,6 +2975,7 @@ static void df_console_set_colors(int fg, int bg) {
   printf("\x1b[%d;%dm", front, back);
   fflush(stdout);
 }
+static void df_console_set_colors(int fg, int bg) { DF_LOCK(df_console_lock); df_console_set_colors_unlocked(fg, bg); DF_UNLOCK(df_console_lock); }
 
 /* Root.exit (stdlib 1): ends the program at once; the output is flushed, atEnd blocks and destructors do not run */
 static void df_exit(int64_t code) {

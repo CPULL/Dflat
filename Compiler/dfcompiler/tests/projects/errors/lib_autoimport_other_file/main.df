@@ -1,0 +1,8 @@
+// the namespace that import lib brings is imported only in the file that writes it (spec 16)
+namespace app
+import Root
+import lib cnt
+import app.parts
+
+Counter c = Counter()
+Console.log(make())

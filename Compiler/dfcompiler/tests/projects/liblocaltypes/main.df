@@ -1,0 +1,9 @@
+// a program that uses a library whose internal types are inside stdlib collections (spec 15.8)
+namespace app
+import Root
+import lib loc
+
+Box b = Box()
+b.add(1u)
+b.add(10u)
+Console.log(b.total())

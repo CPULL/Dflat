@@ -1,0 +1,7 @@
+// a class is declared at the top level, not inside a class (spec 11.1)
+import Root
+
+class Outer {
+  class Inner {
+  }
+}

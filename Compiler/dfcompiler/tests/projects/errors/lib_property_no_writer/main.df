@@ -1,0 +1,7 @@
+// a property of a library class with only R: cannot be assigned by the program (spec 11.1.4, 15.8)
+namespace app
+import Root
+import lib prp
+
+Gauge g = Gauge()
+g.peek = 3

@@ -35,8 +35,13 @@ public sealed partial class CodeGen {
   // the C struct of the layout: the public fields with the C types of the program, the other fields as the library wrote them (a pointer to
   // a class the program does not know becomes void*: same size); the record of the library, declared
   void EmitImportedStruct(ClassInfo cls) {
-    if (cls.Fields.FirstOrDefault(field => field.IsStatic) is FieldInfo shared) {
-      throw NotSupported("a static field of a class of a compiled library", shared.At);   // it is not exported: the program would hold its own copy
+    foreach (var shared in cls.Fields.Where(field => field.IsStatic)) {
+      if (shared.ImportedSymbol == null) {
+        // an interface written before static fields were exported: the program would hold its own copy
+        throw Error($"the static field {DisplayName(cls.Name)}.{shared.Name} has no symbol in the interface: build the library again (spec 15.8)", shared.At);
+      }
+      // the C variable of the library: the program reads and writes it, the library starts and ends it (spec 15.8)
+      classGlobals.Append($"extern {(shared.IsCounted || shared.IsWeak ? "df_rc*" : CType(shared.Type))} {shared.ImportedSymbol};   /* of a compiled library (spec 15.8) */\n");
     }
     var known = AllInstanceFields(cls).ToDictionary(field => field.CName);
     var parts = new List<string>();

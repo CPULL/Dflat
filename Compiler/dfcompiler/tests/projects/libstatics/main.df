@@ -1,0 +1,14 @@
+// the program reads and writes the static fields of a library class: the same variables the library uses (spec 15.8)
+namespace app
+import Root
+import lib cnt
+import cnt
+
+Counter a = Counter()
+Counter b = Counter()
+Console.log($"{Counter.made} {Counter.label} {Counter.LIMIT} {Counter.total()}")
+Counter.made = 40
+Counter.label = "changed"
+Counter.made++
+Console.log($"{Counter.made} {Counter.total()} {Counter.describe()}")
+Console.log($"the program's own Counter: {app.mine.Counter.made}")

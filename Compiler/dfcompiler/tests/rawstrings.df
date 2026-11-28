@@ -1,0 +1,17 @@
+// raw strings (spec 1.4): `text`, nothing inside is an escape, `` is one backtick, line breaks are kept; an ordinary string
+import Root
+
+string str = `\n this string needs "no" quotes?`
+Console.log(str)
+Console.log($"{str.len} characters, the first is {str[0]}")
+Console.log(`[abc]+(\d*)$`)
+Console.log(`a``b` + ` and ``` + "!")
+Console.log(`C:\new\table\`)
+string many = `line one // not a comment
+##region not a directive
+  /* not a comment */ 'x' "y"`
+Console.log(many)
+Console.log($"{many.len} characters")
+Console.log(`` == "")
+string after = "still read" // a comment after them works
+Console.log(after)

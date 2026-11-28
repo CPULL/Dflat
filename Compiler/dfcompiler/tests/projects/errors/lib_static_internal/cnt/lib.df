@@ -1,0 +1,13 @@
+// the public static fields of a library class (spec 15.8): the interface names the C variable of the library, which starts and ends it
+namespace cnt
+import Root
+
+public class Counter {
+  public static i32 made = 0
+  public static string label = "counters"
+  public static const i32 LIMIT = 9
+  internal static i32 hidden = 5
+  public Counter() { made++ }
+  public static fun i32 total() { made + hidden }
+  public static fun string describe() { $"{label}: {made}" }
+}

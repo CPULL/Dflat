@@ -34,10 +34,29 @@ public sealed partial class CodeGen {
   readonly HashSet<string> stdlibNames = new();
   readonly HashSet<string> stdlibEnums = new();   // the enums of the stdlib preludes   // the classes, traits and functions of the stdlib preludes written with ordinary lines
 
-  bool IsStdlibClass(ClassInfo cls) => cls.Node.Line >= LibraryLine || stdlibNames.Contains(cls.Name);
+  bool IsStdlibClass(ClassInfo cls) => (cls.Node.Line >= LibraryLine || stdlibNames.Contains(cls.Name)) && !IsLibraryLocalCopy(cls);
 
   bool IsSharedStdlib(FunSig f) => f.LambdaCtx == null && !f.IsExtern
-    && (f.Node.Line >= LibraryLine || (f.Class != null ? IsStdlibClass(f.Class) : stdlibNames.Contains(f.Name)));
+    && (f.Class != null ? IsStdlibClass(f.Class) : f.Node.Line >= LibraryLine || stdlibNames.Contains(f.Name));
+
+  // a library build: a copy of a stdlib generic over a type the interface does not hold (a class or a struct of the library that is
+  // not public: vec<RxSet>) is the library's own. The library defines it (its code, its record, its id), and it is not listed for the
+  // program, which could not make it: it does not know the type (spec 15.8)
+  bool IsLibraryLocalCopy(ClassInfo cls) =>
+    LibraryBuild != null && classInstanceArgs.TryGetValue(cls.Name, out var instance) && instance.Args.Any(MentionsLibraryLocalType);
+
+  bool MentionsLibraryLocalType(string type) {
+    foreach (System.Text.RegularExpressions.Match name in System.Text.RegularExpressions.Regex.Matches(type, @"[A-Za-z_][A-Za-z0-9_]*")) {
+      Node? declared = classes.TryGetValue(name.Value, out var cls) ? cls.Node : structs.TryGetValue(name.Value, out var st) ? st.Node : null;
+      if (declared != null && declared.Line < LibraryLine && SourceMap.LibraryOf(declared.Line) == LibraryBuild && !ModsOf(declared).Contains("public")) {
+        return true;
+      }
+      if (classes.TryGetValue(name.Value, out var nested) && classInstanceArgs.TryGetValue(nested.Name, out var inner) && inner.Args.Any(MentionsLibraryLocalType)) {
+        return true;   // vec<vec<RxSet>>: a copy over a local copy
+      }
+    }
+    return false;
+  }
 
   string StdlibLinkage(string code) =>
     RuntimeMode == RuntimeLinkageMode.Static ? code : RuntimeLinkage.Apply(code, RuntimeMode, stdlibSymbols.Contains);

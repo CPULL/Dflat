@@ -1,0 +1,40 @@
+// accessor blocks in a trait (spec 11.2, 11.1.4): the property gives its implementation to the classes; a class can replace it whole;
+// through the trait type the accessors of the class of the object run
+import Root
+
+trait Sized {
+  i32 raw = 2
+  public i32 size {
+    R: { return raw * 10 }
+    W: {
+      Console.log($"  Sized.size = {value}")
+      raw = value / 10
+    }
+  }
+  public i32 count { R: { return raw + 1 } }
+  public fun string show() { $"size {size}, count {count}" }
+}
+
+class Box : Sized {
+}
+
+class Big : Sized {
+  replace public i32 size {
+    R: { return 999 }
+  }
+}
+
+Box b = Box()
+Console.log(b.size)
+b.size = 70
+Console.log(b.show())
+b.size++
+Console.log(b.size)
+b.size -= 20
+Console.log(b.show())
+Sized s = Big()
+Console.log(s.size)
+Console.log(s.show())
+Sized t = b
+t.size = 90
+Console.log(b.show())

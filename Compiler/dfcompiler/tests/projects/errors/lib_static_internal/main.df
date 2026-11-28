@@ -1,0 +1,7 @@
+// an internal static field of a library class is not in its interface (spec 15.8, 1.6.1)
+namespace app
+import Root
+import lib cnt
+import cnt
+
+Console.log(Counter.hidden)

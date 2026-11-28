@@ -1,0 +1,11 @@
+// a small library for import lib (spec 16): its root namespace is cnt
+namespace cnt
+import Root
+
+public class Counter {
+  i32 n = 0
+  public fun i32 next() {
+    n++
+    return n
+  }
+}

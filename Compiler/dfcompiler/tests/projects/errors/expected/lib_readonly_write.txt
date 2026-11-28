@@ -1,0 +1,1 @@
+main.df(7): error: 'made' is readonly: only Gauge can change it

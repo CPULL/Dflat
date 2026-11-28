@@ -367,7 +367,15 @@ sealed partial class SourceLoader {
     foreach (var importLib in file.Tree.Children.Where(statement => statement.Kind == "ImportLib").ToList()) {
       if (roots.FirstOrDefault(root => string.Equals(root.LibName, importLib.Text, StringComparison.OrdinalIgnoreCase)) is SourceRoot dflatLibrary) {
         file.ImportedLibs.Add(dflatLibrary.LibName!);   // a Dflat library: its namespaces can be imported in this file (spec 16)
-        file.Tree.Children.Remove(importLib);
+        // and its root namespace is imported in this file (decided by the user 2026-11-28): the node becomes an import of it, unless the
+        // file imports it itself too
+        if (file.Tree.Children.Any(statement => statement.Kind == "Import" && statement.Text == dflatLibrary.Namespace)) {
+          file.Tree.Children.Remove(importLib);
+        } else {
+          importLib.Kind = "Import";
+          importLib.Text = dflatLibrary.Namespace;
+          importLib.Children.Clear();
+        }
         continue;
       }
       ImportLibrary(importLib, multiFile);   // import lib zlib: its .dflib, and an import of its namespace (spec 22, Dflib.cs)

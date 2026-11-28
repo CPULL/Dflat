@@ -1,0 +1,38 @@
+// static fields written by threads (spec 20, G7): each read and write takes the lock of the written statics, so no update is lost;
+// a static only read (readOnly) and a const take no lock
+import Root
+import Root.Tasks
+
+class Stats {
+  public static i64 hits = 0
+  public static i64 total = 0
+  public static const i64 STEP = 3
+  public static i32 readOnly = 7
+  public static fun bump() {
+    hits++
+    total += STEP
+  }
+}
+
+fun i64 work(i32 n) {
+  i32 i = 0
+  i64 seen = 0
+  while i < n {
+    Stats.bump()
+    Stats.hits += 1
+    seen = Stats.hits + Stats.readOnly
+    i++
+  }
+  return seen
+}
+
+Thread<i64> a = Thread(work, 20000)
+Thread<i64> b = Thread(work, 20000)
+Thread<i64> c = Thread(work, 20000)
+a.start()
+b.start()
+c.start()
+var ra = wait a timeout 60000
+var rb = wait b timeout 60000
+var rc = wait c timeout 60000
+Console.log($"hits {Stats.hits} (120000 expected), total {Stats.total} (180000 expected)")

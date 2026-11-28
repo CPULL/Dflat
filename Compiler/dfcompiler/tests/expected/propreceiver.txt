@@ -1,0 +1,14 @@
+  set size 11
+10
+  set size 50
+50
+  pick 1 (asked 1)
+  set size 0
+0
+  pick 0 (asked 2)
+  set size 51
+50 then 50
+  pick 0 (asked 3)
+  pick 0 (asked 4)
+first
+---- exit code 0 ----

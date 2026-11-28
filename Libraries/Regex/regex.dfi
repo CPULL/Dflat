@@ -1,0 +1,38 @@
+DFI {
+ compiler: 0.0.240alpha
+ library: regex
+ namespace: text.regex
+ runtime: arriter,text
+ stdlib: vec<RegexMatch>,vec<u32>,vec<u64>,vecIterator<RegexMatch>,vecIterator<u32>,vecIterator<u64>
+}
+namespace text.regex
+public bitfield32 RegexOptions { CaseSensitive: 0, Multiline: 1, DotMatchesNewline: 2, Global: 3, WesternLetters: 4 }
+class RegexSyntaxException : Exception -> df_cls_text__regex__RegexSyntaxException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; uint64_t m_position; }
+  public u64 position
+  public RegexSyntaxException(string message = "", u64 position = 0) -> f_regex_RegexSyntaxException
+  public RegexSyntaxException(u64 pos, string pattern, string msg) -> f_regex_RegexSyntaxException_o9774e778
+}
+class RegexMatch -> df_cls_text__regex__RegexMatch {
+  layout-win-x64: { const df_class* cls; uint64_t m_index; df_arr_string_ m_groups; }
+  public readonly u64 index
+  public readonly arr<string?> groups
+}
+class RegexResult -> df_cls_text__regex__RegexResult {
+  layout-win-x64: { const df_class* cls; bool m_success; df_arr_RegexMatch m_matches; }
+  public readonly bool success
+  public readonly arr<RegexMatch> matches
+}
+class Regex -> df_cls_text__regex__Regex {
+  layout-win-x64: { const df_class* cls; df_string m_pattern; c_RxProgram* m_code; uint64_t m_groupCount; uint32_t m_options; }
+  public readonly string pattern
+  public readonly u64 groupCount
+  public readonly RegexOptions options
+  unrestricted fun bool doesMatch(string text) -> f_regex_Regex_doesMatch error
+  unrestricted fun ->RegexResult match(string text) -> f_regex_Regex_match error
+  unrestricted fun ->string, u64 replace(string text, string replacement) -> f_regex_Regex_replace error
+  public Regex(string pattern) -> f_regex_Regex error
+}
+ids -> df_libids_regex
+atLibStart -> df_libstart_regex
+atEnd -> df_libend_regex

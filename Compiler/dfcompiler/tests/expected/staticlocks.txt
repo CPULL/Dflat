@@ -1,0 +1,2 @@
+hits 120000 (120000 expected), total 180000 (180000 expected)
+---- exit code 0 ----

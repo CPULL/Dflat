@@ -26,9 +26,6 @@ public sealed partial class CodeGen {
         if (accessors == null) {
           continue;
         }
-        if (type.Kind == "Trait") {
-          throw NotSupported("Accessor blocks in traits", accessors);
-        }
         var methods = PropertyMethods(decl, accessors, program, type);
         body.Children.InsertRange(i + 1, methods);
         i += methods.Count;
@@ -307,12 +304,22 @@ public sealed partial class CodeGen {
     return null;
   }
 
-  // op= and ++ use the receiver twice (getter, then setter): only a name or a chain of members, which can be read again
-  void CheckReceiverReadTwice(Node target, Node at) {
-    if (target.Kind == "Member" && target.Children.Count == 1 && !IsSimpleReceiver(target.Children[0])) {
-      throw NotSupported("op= and ++ / -- on a property through an expression (put the object in a variable first)", at);
+  // op= and ++ use the receiver twice (getter, then setter): a name or a chain of members is read again; any other receiver
+  // (boxes[i].size++, k.leader().size += 2) is evaluated once into a holder, which the getter and the setter use (spec 11.1.4).
+  // A new object as the receiver (make().size++) would have to end after the statement: not supported
+  (Expr Obj, string Prefix) ReceiverOnce(Node target, Expr obj, Node at) {
+    if (!(target.Kind == "Member" && target.Children.Count == 1 && !IsSimpleReceiver(target.Children[0])) || obj.Code is "" or "self") {
+      return (obj, "");
     }
+    if (obj.Fresh) {
+      throw NotSupported("op= and ++ / -- on a property of a new object (put the object in a variable first)", at);
+    }
+    string holder = NewTemp();
+    return (new Expr(holder, obj.Type), $"{CType(obj.Type)} {holder} = {obj.Code}; ");
   }
+
+  // the receiver is evaluated once (ReceiverOnce): the new value is computed in C from the value the getter gave, not from the target again
+  static bool ReadsReceiverOnce(string prefix) => prefix != "";
 
   // target op value through the setter (op= reads the property through the getter first)
   string PropertyAssign(Node s, Node targetNode, Expr obj, FieldInfo property, Scope scope) {
@@ -321,12 +328,18 @@ public sealed partial class CodeGen {
       throw NotSupported($"{op} on a property with accessor blocks", s);
     }
     if (op == "??=") {
-      CheckReceiverReadTwice(targetNode, s);
-      var current = PropertyGet(obj, property, scope, s);
-      return $"({{ if ({EqualsCode(current, new Expr("0", "null"), s)}) {{ {PropertySet(obj, property, s.Children[1], scope, s).Code}; }} }})";
+      var (held, prefix) = ReceiverOnce(targetNode, obj, s);
+      var current = PropertyGet(held, property, scope, s);
+      return $"({{ {prefix}if ({EqualsCode(current, new Expr("0", "null"), s)}) {{ {PropertySet(held, property, s.Children[1], scope, s).Code}; }} }})";
     }
     if (op != "=") {
-      CheckReceiverReadTwice(targetNode, s);
+      var (held, prefix) = ReceiverOnce(targetNode, obj, s);
+      if (ReadsReceiverOnce(prefix)) {
+        string current = NewTemp();
+        var currentValue = PropertyGet(held, property, scope, s);
+        Node computed = Synthetic("Binary", s, op[..^1]).Add(CValue(new Expr(current, property.Type), s)).Add(s.Children[1]);
+        return $"({{ {prefix}{CType(property.Type)} {current} = {currentValue.Code}; {PropertySet(held, property, computed, scope, s).Code}; }})";
+      }
     }
     Node value = op == "=" ? s.Children[1] : Synthetic("Binary", s, op[..^1]).Add(targetNode).Add(s.Children[1]);
     return PropertySet(obj, property, value, scope, s).Code;
@@ -348,16 +361,18 @@ public sealed partial class CodeGen {
   // x++ and the others on a property: the getter, then the setter with the new value
   Expr PropertyIncDec(Node n, Expr obj, FieldInfo property, Scope scope) {
     var targetNode = n.Children[0];
-    CheckReceiverReadTwice(targetNode, n);
     if (!IsNumeric(property.Type)) {
       throw Error($"++ and -- need a number, not {property.Type}", n);
     }
+    var (held, prefix) = ReceiverOnce(targetNode, obj, n);
     string op = n.Kind is "PostInc" or "PreInc" ? "+" : "-";
-    var before = PropertyGet(obj, property, scope, n);
-    string set = PropertySet(obj, property, Synthetic("Binary", n, op).Add(targetNode).Add(Synthetic("Int", n, "1")), scope, n).Code;
+    var before = PropertyGet(held, property, scope, n);
     string old = NewTemp();
-    string result = n.Kind is "PostInc" or "PostDec" ? old : PropertyGet(obj, property, scope, n).Code;
-    return new Expr($"({{ {CType(property.Type)} {old} = {before.Code}; (void){old}; {set}; {result}; }})", property.Type);
+    // the new value: from the target again, or (a receiver read once) from the value the getter gave
+    Node operand = ReadsReceiverOnce(prefix) ? CValue(new Expr(old, property.Type), n) : targetNode;
+    string set = PropertySet(held, property, Synthetic("Binary", n, op).Add(operand).Add(Synthetic("Int", n, "1")), scope, n).Code;
+    string result = n.Kind is "PostInc" or "PostDec" ? old : PropertyGet(held, property, scope, n).Code;
+    return new Expr($"({{ {prefix}{CType(property.Type)} {old} = {before.Code}; (void){old}; {set}; {result}; }})", property.Type);
   }
 
   // a value already computed in C, given to a function that takes nodes (the setter in a multiple assignment)

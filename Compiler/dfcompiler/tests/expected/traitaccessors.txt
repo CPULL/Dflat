@@ -1,0 +1,12 @@
+20
+  Sized.size = 70
+size 70, count 8
+  Sized.size = 71
+70
+  Sized.size = 50
+size 50, count 6
+999
+size 999, count 3
+  Sized.size = 90
+size 90, count 10
+---- exit code 0 ----

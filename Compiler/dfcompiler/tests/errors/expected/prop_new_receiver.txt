@@ -1,0 +1,1 @@
+prop_new_receiver.df(14): error: feature not supported: op= and ++ / -- on a property of a new object (put the object in a variable first)

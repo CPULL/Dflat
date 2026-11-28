@@ -1,0 +1,11 @@
+// another file: its own import lib, and import cnt written too (allowed: the same import once)
+namespace app.parts
+import Root
+import lib cnt
+import cnt
+
+public fun i32 twice() {
+  Counter c = Counter()
+  c.next()
+  return c.next()
+}

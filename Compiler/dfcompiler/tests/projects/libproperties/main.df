@@ -1,0 +1,10 @@
+// a program that reads and writes the properties of a library class through their accessors (spec 11.1.4, 15.8)
+namespace app
+import Root
+import lib prp
+
+Gauge g = Gauge()
+Console.log($"{g.level} {g.peek} {g.made}")
+g.level = 70
+g.level++
+Console.log($"{g.level} {g.peek} {Gauge.count}")

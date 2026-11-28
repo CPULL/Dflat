@@ -91,8 +91,7 @@ public sealed partial class CodeGen {
   // vec<string> in the stdlib list of a .dfi: the program defines the copy for the library (spec 15.8), even when it does not use it
   void LinkedGenericCopies() {
     foreach (string part in LinkedLibraries.SelectMany(library => library.Stdlib).Where(part => part.Contains('<')).Distinct()) {
-      var decl = new Parser(new Lexer($"{part} df_copy", 1).Tokenize()).ParseProgram().Children[0];
-      ResolveType(decl.Children.First(child => child.Kind == "Type"));
+      ResolveType(new Parser(new Lexer(part, 1).Tokenize()).ParseTypeOnly());   // the type alone: a tuple type does not start a declaration
     }
   }
 }

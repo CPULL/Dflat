@@ -1,0 +1,7 @@
+namespace app.mine
+import Root
+
+// a class of the program with the same name and the same static field: its own variable
+public class Counter {
+  public static i32 made = 100
+}

@@ -79,6 +79,8 @@ public sealed partial class CodeGen {
     classes.Where(cls => cls.IsException).ToList().ForEach(cls => exportedSymbols.Add(cls.ExcDescriptor));   // a program catches them (spec 15.8)
     publicGlobals.ForEach(global => exportedSymbols.Add(global.CName));
     publicVars.ForEach(variable => exportedSymbols.Add(globalConsts[variable.Name].CName));
+    // the public static fields of its classes: the program reads and writes the variable of the library (spec 15.8)
+    classes.ForEach(cls => cls.Fields.Where(field => field.IsStatic && field.Visibility == Vis.Public && !field.Hidden).ToList().ForEach(field => exportedSymbols.Add(field.CName)));
     var sb = new StringBuilder("/* the public functions of the library, exported with its name (spec 15.8) */\n");
     foreach (var f in topFuns.Concat(methods)) {
       string head = Signature(f)["static ".Length..].Replace($" {f.CName}(", $" {ExportName(f)}(");
@@ -112,7 +114,8 @@ public sealed partial class CodeGen {
   }
 
   // the statics this unit starts and ends: in a library build, not the ones of the stdlib (the program owns them)
-  IEnumerable<FieldInfo> OwnStatics => staticOrder.Where(item => LibraryBuild == null || !IsStdlibClass(item.Owner));
+  // (the static fields of a class of a compiled library are its library's: started and ended there, spec 15.8)
+  IEnumerable<FieldInfo> OwnStatics => staticOrder.Where(item => (LibraryBuild == null || !IsStdlibClass(item.Owner)) && !item.Owner.IsImported);
 
   // a name of the library (a global, a variable): with the name of the library, so it never meets a name of the program
   static string LibraryPrefixed(string prefix, string name, int line) =>
@@ -153,7 +156,10 @@ public sealed partial class CodeGen {
       cb.Append($"class {DisplayName(cls.Name)}{(parents == "" ? "" : " : " + parents)} -> {cls.Descriptor} {{\n");
       cb.Append($"  layout-{TargetName}: {{ {Layout(cls, cCode)} }}\n");
       foreach (var field in cls.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden)) {
-        cb.Append($"  public {(field.IsStatic ? "static " : "")}{(field.IsConst ? "const " : "")}{DisplayName(field.Type)} {field.Name}\n");
+        // readonly: the program reads it, only the class writes it (spec 11.1.4); property R / W / RW: a property with accessor blocks,
+        // read and written through its exported get_ and set_ (its storage is the class's)
+        string access = !field.HasAccessors ? "" : " property " + (field.CanRead ? "R" : "") + (field.CanWrite ? "W" : "");
+        cb.Append($"  public {(field.IsStatic ? "static " : "")}{(field.IsConst ? "const " : "")}{(field.IsReadOnly ? "readonly " : "")}{DisplayName(field.Type)} {field.Name}{access}{(field.IsStatic ? " -> " + field.CName : "")}\n");
       }
       foreach (var method in allMethods.Where(f => f.Class == cls)) {
         cb.Append("  ").Append(FunLine(method)).Append('\n');

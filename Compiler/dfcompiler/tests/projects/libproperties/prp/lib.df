@@ -1,0 +1,15 @@
+// properties and readonly fields of a library class (spec 11.1.4, 15.8): the interface marks them, the program reads a property
+// through its getter and writes it through its setter; a readonly field is read only
+namespace prp
+import Root
+
+public class Gauge {
+  i32 raw = 4
+  public readonly i32 made = 7
+  public i32 level {
+    R: { return raw * 10 }
+    W: { raw = value / 10 }
+  }
+  public i32 peek { R: { return raw + 1 } }
+  public static i32 count { R: { return 99 } }
+}

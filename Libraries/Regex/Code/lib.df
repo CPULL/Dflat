@@ -1,0 +1,1299 @@
+// The regex library (Libraries/Regex/spec-regex-lib.md): the pattern is parsed into a tree (RxParser), the tree is compiled into a
+// small program (RxCompiler), and a backtracking machine runs the program over the code points of the text (RxProgram.run)
+namespace text.regex
+
+import Root
+
+##region Public API
+
+// the flags at the start of the pattern (spec 8), and the global flag
+public bitfield32 RegexOptions { CaseSensitive: 0, Multiline: 1, DotMatchesNewline: 2, Global: 3, WesternLetters: 4 }
+
+// an invalid pattern (spec 14): where the error is, and the whole pattern in the message
+public class RegexSyntaxException(uns position) : Exception {
+  public uns position
+  public RegexSyntaxException(uns pos, string pattern, string msg) : RegexSyntaxException("", pos) {
+    replace message = $"Regex Error: {msg} at position {pos}: {pattern}"
+  }
+}
+
+// one place where the pattern matched: groups[0] is the whole match, groups[n] the group n (null when it did not match)
+public class RegexMatch internal(uns index, ->arr<string?> groups) {
+  public readonly uns index
+  public readonly arr<string?> groups
+}
+
+// the result of match(): success and the matches (only the first one, or all of them with the global flag)
+public class RegexResult internal(bool success, ->arr<RegexMatch> matches) {
+  public readonly bool success
+  public readonly arr<RegexMatch> matches
+}
+
+// a compiled pattern (spec 13): the constructor compiles it, an invalid pattern is a RegexSyntaxException; it never changes
+public class Regex(string pattern) {
+  public readonly string pattern
+  RxProgram code = compilePattern(pattern)
+
+  public readonly uns groupCount = code.groupCount
+  public readonly RegexOptions options = code.options
+
+  // true when the pattern matches somewhere in the text
+  unrestricted fun bool doesMatch(string text) {
+    return code.doesMatch(text)
+  }
+
+  // the matches with their groups: the first one, or all of them with the global flag (spec 11)
+  unrestricted fun ->RegexResult match(string text) {
+    return code.match(text)
+  }
+
+  // the new text and the number of replacements (spec 12): \0 the whole match, \1 ... the groups, \\ one backslash
+  unrestricted fun ->string, uns replace(string text, string replacement) {
+    string result, uns count = code.replace(text, replacement)
+    return result, count
+  }
+}
+
+##endregion
+
+##region Constants
+
+const uns NOPOS = 0xFFFFFFFFFFFFFFFFu    // a slot with no position yet
+const uns NOMATCH = 0xFFFFFFFFFFFFFFFFu
+const uns MEMO_LIMIT = 8000000u          // the most (instruction, position) pairs the memo of a search holds
+const u32 INF = 0xFFFFFFFFu              // an open count: {12-}
+const u32 MAX_COUNT = 1000u              // the biggest number written in a count
+const u32 NOGROUP = 0xFFFFFFFFu          // a non-capturing group
+
+// the nodes of the tree
+const u32 N_CHAR = 0u
+const u32 N_ANY = 1u
+const u32 N_CLASS = 2u
+const u32 N_SET = 3u
+const u32 N_SEQ = 4u
+const u32 N_ALT = 5u
+const u32 N_GROUP = 6u
+const u32 N_REPEAT = 7u
+const u32 N_BOL = 8u
+const u32 N_EOL = 9u
+const u32 N_WORDB = 10u
+const u32 N_BACKREF = 11u
+const u32 N_LOOK = 12u
+
+// the instructions of the program
+const u32 OP_CHAR = 0u        // a: the code point, f: the case flags
+const u32 OP_ANY = 1u         // f: F_DOTALL
+const u32 OP_CLASS = 2u       // a: the class, b: 1 when negated, f: F_WEST
+const u32 OP_SET = 3u         // a: the set, f: the case flags
+const u32 OP_SPLIT = 4u       // a: the first choice, b: the second one
+const u32 OP_JMP = 5u         // a: the target
+const u32 OP_SAVE = 6u        // a: the slot (a group bound, or the register of a loop)
+const u32 OP_PROGRESS = 7u    // a: the register the loop saved at the start of its body
+const u32 OP_BOL = 8u         // f: F_MULTI
+const u32 OP_EOL = 9u         // f: F_MULTI
+const u32 OP_WORDB = 10u      // b: 1 for \B, f: F_WEST
+const u32 OP_BACKREF = 11u    // a: the group, f: the case flags
+const u32 OP_LOOK = 12u       // a: where to go on, b: the kind; its program follows it and ends with MATCH
+const u32 OP_MATCH = 13u
+
+const u32 F_ICASE = 1u
+const u32 F_WEST = 2u
+const u32 F_MULTI = 4u
+const u32 F_DOTALL = 8u
+
+// the classes (spec 5)
+const u32 K_DIGIT = 0u
+const u32 K_WORD = 1u
+const u32 K_SPACE = 2u
+const u32 K_LETTER = 3u
+const u32 K_HEX = 4u
+const u32 K_NOTNL = 5u
+
+const u32 LOOK_AHEAD = 0u
+const u32 LOOK_AHEAD_NOT = 1u
+const u32 LOOK_BEHIND = 2u
+const u32 LOOK_BEHIND_NOT = 3u
+
+// where a sequence is parsed: the whole pattern, a group (ends at ')'), a branch of an alternation (ends at '|' or '}')
+const u32 CTX_TOP = 0u
+const u32 CTX_GROUP = 1u
+const u32 CTX_BRANCH = 2u
+
+// what a {} is (spec 7)
+const u32 BR_COUNT = 0u
+const u32 BR_ALT = 1u
+const u32 BR_FLAGS = 2u
+const u32 BR_INVALID = 3u
+
+##endregion
+
+##region Records
+
+// The internal data is kept in vec<u32> and vec<uns> of fixed-size records, not in collections of internal types: a program that uses
+// the library compiles its own copies of the stdlib collections the library uses, and it knows only the public types (spec 15.8)
+
+// a node of the tree (RxParser.nodes): NW u32 per node
+const uns NW = 9u
+const uns NK = 0u        // the kind (N_...)
+const uns NV = 1u        // the code point, the class, the set, the group, the kind of lookaround
+const uns NF = 2u        // F_ICASE, F_WEST, F_MULTI, F_DOTALL as they are where the node is written
+const uns NN = 3u        // 1: negated (\D, \W ..., \B)
+const uns NL = 4u        // 1: a lazy repeat
+const uns NFIRST = 5u    // the first child, INF for none
+const uns NLAST = 6u     // the last child
+const uns NNEXT = 7u     // the next sibling
+const uns NC = 8u        // a repeat: where its counts start in counts (their number, then lo, hi pairs; hi INF for an open one)
+
+// an instruction of the program (RxProgram.program): IW u32 per instruction: op, a, b, f
+const uns IW = 4u
+
+// a set (RxProgram.setData from setStart[i]): negated, the number of ranges, the lo, hi pairs, the number of classes, the kind, negated
+// pairs
+
+// an entry of the backtracking stack: SW uns: 0 and a branch (pc, pos), or 1 and a slot to restore (slot, value)
+const uns SW = 3u
+
+##endregion
+
+##region Chars
+
+// the code points of a text (the machine works on code points, not bytes: spec 5)
+fun ->vec<u32> codesOf(string text) {
+  vec<u32> codes = []
+  for char c in text {
+    codes.add((u32)c)
+  }
+  return ->codes
+}
+
+// a letter: ASCII, and with the Western letters À to ÿ except × and ÷ (spec 5)
+fun bool isLetterCode(u32 c, bool west) {
+  if (c >= 65u && c <= 90u) || (c >= 97u && c <= 122u) then return true
+  return west && c >= 0xC0u && c <= 0xFFu && c != 0xD7u && c != 0xF7u
+}
+
+fun bool isDigitCode(u32 c) {
+  return c >= 48u && c <= 57u
+}
+
+fun bool classMatch(u32 c, u32 kind, bool west) {
+  if kind == K_DIGIT then return isDigitCode(c)
+  if kind == K_LETTER then return isLetterCode(c, west)
+  if kind == K_WORD then return isLetterCode(c, west) || isDigitCode(c) || c == 95u
+  if kind == K_SPACE then return c == 32u || (c >= 9u && c <= 13u)
+  if kind == K_HEX then return isDigitCode(c) || (c >= 65u && c <= 70u) || (c >= 97u && c <= 102u)
+  if kind == K_NOTNL then return c != 10u
+  return false
+}
+
+// the other case of a letter: ASCII, and with the Western letters À to Þ / à to þ (ß, ÿ and µ have none in the range: spec 5)
+fun u32 lowerOf(u32 c, bool west) {
+  if c >= 65u && c <= 90u then return c + 32u
+  if west && c >= 0xC0u && c <= 0xDEu && c != 0xD7u then return c + 32u
+  return c
+}
+
+fun u32 upperOf(u32 c, bool west) {
+  if c >= 97u && c <= 122u then return c - 32u
+  if west && c >= 0xE0u && c <= 0xFEu && c != 0xF7u then return c - 32u
+  return c
+}
+
+fun bool sameChar(u32 a, u32 b, u32 f) {
+  if a == b then return true
+  if (f & F_ICASE) == 0u then return false
+  bool west = (f & F_WEST) != 0u
+  return lowerOf(a, west) == lowerOf(b, west)
+}
+
+##endregion
+
+##region Parser
+
+class RxParser(string pattern) {
+  vec<u32> p = codesOf(pattern)
+  uns pos = 0
+  uns braceEnd = 0              // where the {} that braceKind looked at closes
+  public vec<u32> nodes = []    // the tree: NW u32 per node
+  public vec<u32> counts = []   // the counts of the repeats
+  public vec<u32> setData = []  // the sets
+  public vec<uns> setStart = []
+  public uns groups = 0
+  public bool global = false
+  bool globalSet = false
+  public bool hasBackrefs = false
+  uns maxBackref = 0
+  uns backrefAt = 0
+  bool icase = false
+  bool multi = false
+  bool dotall = false
+  bool west = false
+  public RegexOptions options = RegexOptions.CaseSensitive
+  bool started = false          // an item was parsed: the flags at the start are known
+
+  public fun u32 parseAll() {
+    u32 top = parseSeq(CTX_TOP)
+    if maxBackref > groups then throw RegexSyntaxException(backrefAt, pattern, $"Backreference to a missing group {maxBackref}")
+    if !started then options = currentOptions()
+    if global then options.set(RegexOptions.Global)
+    return top
+  }
+
+  fun RegexOptions currentOptions() {
+    RegexOptions o = RegexOptions.NONE
+    if !icase then o.set(RegexOptions.CaseSensitive)
+    if multi then o.set(RegexOptions.Multiline)
+    if dotall then o.set(RegexOptions.DotMatchesNewline)
+    if west then o.set(RegexOptions.WesternLetters)
+    return o
+  }
+
+  // the flags of the start are the ones in effect at the first item
+  fun noteStart() {
+    if !started {
+      started = true
+      options = currentOptions()
+    }
+  }
+
+  fun u32 caseFlags() {
+    u32 f = 0u
+    if icase then f = f | F_ICASE
+    if west then f = f | F_WEST
+    return f
+  }
+
+  fun u32 newNode(u32 kind, u32 value, u32 flags) {
+    u32 id = (u32)(nodes.len / NW)
+    nodes.add(kind)
+    nodes.add(value)
+    nodes.add(flags)
+    nodes.add(0u)
+    nodes.add(0u)
+    nodes.add(INF)
+    nodes.add(INF)
+    nodes.add(INF)
+    nodes.add(INF)
+    return id
+  }
+
+  fun put(u32 node, uns field, u32 value) {
+    nodes[(uns)node * NW + field] = value
+  }
+
+  fun u32 get(u32 node, uns field) {
+    return nodes[(uns)node * NW + field]
+  }
+
+  fun addKid(u32 parent, u32 kid) {
+    if get(parent, NFIRST) == INF {
+      put(parent, NFIRST, kid)
+    } else {
+      put(get(parent, NLAST), NNEXT, kid)
+    }
+    put(parent, NLAST, kid)
+  }
+
+  // ------------------------------------------------------------------------------------------------------------ sequences
+
+  fun u32 parseSeq(u32 ctx) {
+    u32 seq = newNode(N_SEQ, 0u, 0u)
+    while pos < p.len {
+      u32 c = p[pos]
+      if c == 41u {       // )
+        if ctx == CTX_GROUP then break
+        throw RegexSyntaxException(pos, pattern, "Unexpected ')'")
+      }
+      if ctx == CTX_BRANCH && (c == 124u || c == 125u) then break    // | }
+      if c == 125u then throw RegexSyntaxException(pos, pattern, "Unexpected '}'")
+      if c == 93u then throw RegexSyntaxException(pos, pattern, "Unexpected ']'")
+      if ctx == CTX_BRANCH && c == 44u then throw RegexSyntaxException(pos, pattern, "Unescaped ',' in an alternation")
+      u32 atom = parseAtom()
+      if atom == INF {
+        // flags: they change what follows, there is nothing to repeat
+        if startsQuantifier(pos) then throw RegexSyntaxException(pos, pattern, "Nothing to repeat")
+        continue
+      }
+      addKid(seq, quantified(atom))
+    }
+    return seq
+  }
+
+  fun bool startsQuantifier(uns at) {
+    if at >= p.len then return false
+    u32 c = p[at]
+    if c == 42u || c == 43u || c == 63u || c == 45u then return true    // * + ? -
+    return c == 123u && braceKind(at) == BR_COUNT                       // {
+  }
+
+  fun bool repeatable(u32 node) {
+    u32 k = get(node, NK)
+    return k != N_BOL && k != N_EOL && k != N_WORDB && k != N_LOOK
+  }
+
+  // an item and its quantifier: * + ? {counts} and - (spec 6)
+  fun u32 quantified(u32 atom) {
+    if pos >= p.len then return atom
+    uns at = pos
+    u32 c = p[pos]
+    uns start = counts.len
+    counts.add(0u)
+    bool lazy = false
+    bool lazyForm = false
+    if c == 42u {
+      addCount(start, 0u, INF)
+      pos++
+    } else if c == 43u {
+      addCount(start, 1u, INF)
+      pos++
+    } else if c == 63u {
+      addCount(start, 0u, 1u)
+      pos++
+    } else if c == 45u {
+      addCount(start, 1u, INF)    // x- : lazy one or more
+      lazy = true
+      lazyForm = true
+      pos++
+    } else if c == 123u && braceKind(pos) == BR_COUNT {
+      parseCounts(start)
+    } else {
+      counts.truncate(start)
+      return atom
+    }
+    if !repeatable(atom) then throw RegexSyntaxException(at, pattern, "Nothing to repeat")
+    if !lazyForm && pos < p.len && p[pos] == 45u {
+      lazy = true                 // a - after a quantifier makes it lazy
+      pos++
+    }
+    if startsQuantifier(pos) then throw RegexSyntaxException(pos, pattern, "Nothing to repeat")
+    u32 r = newNode(N_REPEAT, 0u, 0u)
+    put(r, NL, lazy ? { 1u, 0u })
+    put(r, NC, (u32)start)
+    addKid(r, atom)
+    return r
+  }
+
+  fun addCount(uns start, u32 lo, u32 hi) {
+    counts[start] = counts[start] + 1u
+    counts.add(lo)
+    counts.add(hi)
+  }
+
+  // what the {} at at is, from its content (spec 7); braceEnd is where it closes
+  fun u32 braceKind(uns at) {
+    uns i = at + 1
+    uns depth = 0
+    bool onlyCount = true
+    bool pipe = false
+    bool empty = true
+    while i < p.len {
+      u32 c = p[i]
+      if c == 92u {             // \ and the char it escapes
+        onlyCount = false
+        empty = false
+        i += 2
+        continue
+      }
+      if depth == 0 && c == 125u {
+        braceEnd = i
+        if empty then return BR_INVALID
+        if p[at + 1] == 63u then return BR_FLAGS
+        if onlyCount then return BR_COUNT
+        if pipe then return BR_ALT
+        return BR_INVALID
+      }
+      if c == 40u || c == 91u || c == 123u {
+        depth++
+      } else if (c == 41u || c == 93u || c == 125u) && depth > 0 {
+        depth--
+      } else if c == 124u && depth == 0 {
+        pipe = true
+      }
+      if !(isDigitCode(c) || c == 44u || c == 45u || c == 32u) then onlyCount = false
+      empty = false
+      i++
+    }
+    throw RegexSyntaxException(at, pattern, "Unterminated braces")
+  }
+
+  // {2, 4, 6-10, 12-}: the ranges, from the smaller to the bigger (spec 6)
+  fun parseCounts(uns start) {
+    uns at = pos
+    uns end = braceEnd
+    uns i = pos + 1
+    while true {
+      while i < end && p[i] == 32u {
+        i++
+      }
+      if i >= end || !isDigitCode(p[i]) then throw RegexSyntaxException(i, pattern, "Invalid count")
+      u32 lo = readNumber(&i)
+      u32 hi = lo
+      while i < end && p[i] == 32u {
+        i++
+      }
+      if i < end && p[i] == 45u {
+        i++
+        while i < end && p[i] == 32u {
+          i++
+        }
+        hi = i < end && isDigitCode(p[i]) ? { readNumber(&i), INF }
+      }
+      while i < end && p[i] == 32u {
+        i++
+      }
+      if hi < lo then throw RegexSyntaxException(at, pattern, "Reversed range")
+      addCount(start, lo, hi)
+      if i >= end then break
+      if p[i] != 44u then throw RegexSyntaxException(i, pattern, "Invalid count")
+      i++
+    }
+    pos = end + 1
+  }
+
+  fun u32 readNumber(&uns i) {
+    u32 value = 0u
+    while i < p.len && isDigitCode(p[i]) {
+      value = value * 10u + (p[i] - 48u)
+      if value > MAX_COUNT then throw RegexSyntaxException(i, pattern, $"Count too big (more than {MAX_COUNT})")
+      i++
+    }
+    return value
+  }
+
+  // ------------------------------------------------------------------------------------------------------------ items
+
+  // an item, or INF for flags
+  fun u32 parseAtom() {
+    u32 c = p[pos]
+    if c == 123u {             // {
+      u32 kind = braceKind(pos)
+      if kind == BR_FLAGS {
+        parseFlags()
+        return INF
+      }
+      if kind == BR_ALT {
+        noteStart()
+        return parseAlt()
+      }
+      if kind == BR_COUNT then throw RegexSyntaxException(pos, pattern, "Nothing to repeat")
+      throw RegexSyntaxException(pos, pattern, "Invalid braces")
+    }
+    noteStart()
+    if c == 40u then return parseGroup()     // (
+    if c == 91u then return parseSet()       // [
+    if c == 46u {              // .
+      pos++
+      return newNode(N_ANY, 0u, dotall ? { F_DOTALL, 0u })
+    }
+    if c == 94u {              // ^
+      pos++
+      return newNode(N_BOL, 0u, multi ? { F_MULTI, 0u })
+    }
+    if c == 36u {              // $
+      pos++
+      return newNode(N_EOL, 0u, multi ? { F_MULTI, 0u })
+    }
+    if c == 92u then return parseEscape(false)
+    if c == 42u || c == 43u || c == 63u || c == 45u then throw RegexSyntaxException(pos, pattern, "Nothing to repeat")
+    pos++
+    return newNode(N_CHAR, c, caseFlags())
+  }
+
+  // {?iGNs}: uppercase enables, lowercase disables (spec 8)
+  fun parseFlags() {
+    uns end = braceEnd
+    uns i = pos + 2
+    while i < end {
+      u32 c = p[i]
+      u32 upper = upperOf(c, false)
+      bool on = c == upper
+      if upper == 73u {
+        icase = !on            // I: case sensitive
+      } else if upper == 78u {
+        multi = on
+      } else if upper == 83u {
+        dotall = on
+      } else if upper == 85u {
+        west = on
+      } else if upper == 71u {
+        if globalSet && global != on then throw RegexSyntaxException(i, pattern, "The global flag cannot change")
+        global = on
+        globalSet = true
+      } else {
+        throw RegexSyntaxException(i, pattern, $"Unknown flag '{(char)c}'")
+      }
+      i++
+    }
+    pos = end + 1
+  }
+
+  // {a|b|c}: the branches
+  fun u32 parseAlt() {
+    uns at = pos
+    pos++
+    u32 alt = newNode(N_ALT, 0u, 0u)
+    while true {
+      addKid(alt, parseSeq(CTX_BRANCH))
+      if pos >= p.len then throw RegexSyntaxException(at, pattern, "Unterminated braces")
+      if p[pos] == 124u {
+        pos++
+        continue
+      }
+      pos++                    // }
+      break
+    }
+    return alt
+  }
+
+  // (x), (?x), (>x), (>^x), (<x), (<^x)
+  fun u32 parseGroup() {
+    uns at = pos
+    pos++
+    u32 kind = N_GROUP
+    u32 value = 0u
+    if pos < p.len && p[pos] == 63u {
+      pos++
+      value = NOGROUP
+    } else if pos < p.len && (p[pos] == 62u || p[pos] == 60u) {
+      bool ahead = p[pos] == 62u
+      pos++
+      bool not = pos < p.len && p[pos] == 94u
+      if not then pos++
+      kind = N_LOOK
+      value = ahead ? { not ? { LOOK_AHEAD_NOT, LOOK_AHEAD }, not ? { LOOK_BEHIND_NOT, LOOK_BEHIND } }
+    } else {
+      groups++
+      value = (u32)groups
+    }
+    u32 node = newNode(kind, value, 0u)
+    u32 inner = parseSeq(CTX_GROUP)
+    if pos >= p.len then throw RegexSyntaxException(at, pattern, "Unterminated group")
+    pos++                      // )
+    addKid(node, inner)
+    return node
+  }
+
+  fun u32 hexValue(u32 c) {
+    if isDigitCode(c) then return c - 48u
+    if c >= 97u && c <= 102u then return c - 87u
+    if c >= 65u && c <= 70u then return c - 55u
+    return INF
+  }
+
+  // \x...: a char, a class, a word boundary or a backreference (spec 4, 5, 7.2)
+  fun u32 parseEscape(bool inSet) {
+    uns at = pos
+    pos++
+    if pos >= p.len then throw RegexSyntaxException(at, pattern, "Unterminated escape")
+    u32 c = p[pos]
+    pos++
+    u32 f = caseFlags()
+    if c == 116u then return newNode(N_CHAR, 9u, f)       // t
+    if c == 110u then return newNode(N_CHAR, 10u, f)      // n
+    if c == 114u then return newNode(N_CHAR, 13u, f)      // r
+    if c == 102u then return newNode(N_CHAR, 12u, f)      // f
+    if c == 101u then return newNode(N_CHAR, 27u, f)      // e
+    if c == 48u then return newNode(N_CHAR, 0u, f)        // 0
+    if c == 117u || c == 85u {                            // u U
+      uns digits = c == 117u ? { 4u, 6u }
+      u32 value = 0u
+      for uns k = 0..digits {
+        u32 h = pos < p.len ? { hexValue(p[pos]), INF }
+        if h == INF then throw RegexSyntaxException(pos, pattern, "Invalid hex digit")
+        value = value * 16u + h
+        pos++
+      }
+      if value > 0x10FFFFu || (value >= 0xD800u && value <= 0xDFFFu) then throw RegexSyntaxException(at, pattern, "Invalid code point")
+      return newNode(N_CHAR, value, f)
+    }
+    if c == 78u then return newNode(N_CLASS, K_NOTNL, f)   // N
+    u32 lower = lowerOf(c, false)
+    u32 kind = INF
+    if lower == 100u then kind = K_DIGIT       // d D
+    if lower == 119u then kind = K_WORD        // w W
+    if lower == 115u then kind = K_SPACE       // s S
+    if lower == 97u then kind = K_LETTER       // a A
+    if lower == 120u then kind = K_HEX         // x X
+    if kind != INF {
+      u32 n = newNode(N_CLASS, kind, f)
+      put(n, NN, c != lower ? { 1u, 0u })
+      return n
+    }
+    if (c == 98u || c == 66u) && !inSet {                 // b B
+      u32 n = newNode(N_WORDB, 0u, f)
+      put(n, NN, c == 66u ? { 1u, 0u })
+      return n
+    }
+    if c >= 49u && c <= 57u && !inSet {                   // \1 ... \99
+      u32 group = c - 48u
+      while pos < p.len && isDigitCode(p[pos]) {
+        group = group * 10u + (p[pos] - 48u)
+        pos++
+      }
+      hasBackrefs = true
+      if (uns)group > maxBackref {
+        maxBackref = (uns)group
+        backrefAt = at
+      }
+      return newNode(N_BACKREF, group, f)
+    }
+    // the escaped specials are literals (spec 2.1)
+    if c == 92u || c == 46u || c == 94u || c == 45u || c == 91u || c == 93u || c == 40u || c == 41u || c == 123u || c == 125u ||
+        c == 63u || c == 36u || c == 43u || c == 42u || c == 124u || c == 44u || c == 60u || c == 62u {
+      return newNode(N_CHAR, c, f)
+    }
+    throw RegexSyntaxException(at, pattern, $"Invalid escape '\\{(char)c}'")
+  }
+
+  // the chars that must be escaped inside a set (spec 2.1)
+  fun bool specialInSet(u32 c) {
+    return c == 46u || c == 94u || c == 45u || c == 91u || c == 40u || c == 41u || c == 123u || c == 125u || c == 63u || c == 36u ||
+      c == 43u || c == 42u
+  }
+
+  // one char of a set (an escape or a plain char); a class gives INF and is added to classes
+  fun u32 setChar(&vec<u32> classes) {
+    u32 c = p[pos]
+    if c == 92u {
+      u32 e = parseEscape(true)
+      if get(e, NK) == N_CLASS {
+        classes.add(get(e, NV))
+        classes.add(get(e, NN))
+        return INF
+      }
+      return get(e, NV)
+    }
+    if specialInSet(c) then throw RegexSyntaxException(pos, pattern, $"Unescaped '{(char)c}' in a set")
+    pos++
+    return c
+  }
+
+  // [abc], [a-z], [^abc]
+  fun u32 parseSet() {
+    uns at = pos
+    pos++
+    bool negated = false
+    if pos < p.len && p[pos] == 94u {
+      negated = true
+      pos++
+    }
+    vec<u32> ranges = []
+    vec<u32> classes = []
+    bool any = false
+    while true {
+      if pos >= p.len then throw RegexSyntaxException(at, pattern, "Unterminated set")
+      if p[pos] == 93u {
+        if !any then throw RegexSyntaxException(at, pattern, "Empty set")
+        pos++
+        break
+      }
+      any = true
+      u32 lo = setChar(&classes)
+      if lo == INF then continue
+      if pos + 1 < p.len && p[pos] == 45u && p[pos + 1] != 93u {
+        uns dash = pos
+        pos++
+        u32 hi = setChar(&classes)
+        if hi == INF then throw RegexSyntaxException(dash, pattern, "Invalid range")
+        if hi < lo then throw RegexSyntaxException(dash, pattern, "Reversed range")
+        ranges.add(lo)
+        ranges.add(hi)
+      } else {
+        ranges.add(lo)
+        ranges.add(lo)
+      }
+    }
+    setStart.add(setData.len)
+    setData.add(negated ? { 1u, 0u })
+    setData.add((u32)(ranges.len / 2))
+    for uns i = 0..ranges.len {
+      setData.add(ranges[i])
+    }
+    setData.add((u32)(classes.len / 2))
+    for uns i = 0..classes.len {
+      setData.add(classes[i])
+    }
+    return newNode(N_SET, (u32)(setStart.len - 1), caseFlags())
+  }
+}
+
+##endregion
+
+##region Compiler
+
+// the tree becomes a program: SAVE 0, the pattern, SAVE 1, MATCH
+class RxCompiler(uns groups) {
+  public vec<u32> prog = []
+  public uns registers = 2 * (groups + 1)    // the slots after the bounds of the groups: one per loop
+
+  fun uns emitOp(u32 op, u32 a, u32 b, u32 f) {
+    prog.add(op)
+    prog.add(a)
+    prog.add(b)
+    prog.add(f)
+    return prog.len / IW - 1
+  }
+
+  fun u32 here() {
+    return (u32)(prog.len / IW)
+  }
+
+  fun setA(uns pc, u32 value) {
+    prog[pc * IW + 1] = value
+  }
+
+  fun setB(uns pc, u32 value) {
+    prog[pc * IW + 2] = value
+  }
+
+  public fun build(RxParser t, u32 top) {
+    emitOp(OP_SAVE, 0u, 0u, 0u)
+    emit(t, top)
+    emitOp(OP_SAVE, 1u, 0u, 0u)
+    emitOp(OP_MATCH, 0u, 0u, 0u)
+  }
+
+  fun u32 field(RxParser t, u32 node, uns which) {
+    return t.nodes[(uns)node * NW + which]
+  }
+
+  fun emit(RxParser t, u32 n) {
+    u32 k = field(t, n, NK)
+    u32 value = field(t, n, NV)
+    u32 flags = field(t, n, NF)
+    if k == N_CHAR {
+      emitOp(OP_CHAR, value, 0u, flags)
+    } else if k == N_ANY {
+      emitOp(OP_ANY, 0u, 0u, flags)
+    } else if k == N_CLASS {
+      emitOp(OP_CLASS, value, field(t, n, NN), flags)
+    } else if k == N_SET {
+      emitOp(OP_SET, value, 0u, flags)
+    } else if k == N_SEQ {
+      u32 kid = field(t, n, NFIRST)
+      while kid != INF {
+        emit(t, kid)
+        kid = field(t, kid, NNEXT)
+      }
+    } else if k == N_ALT {
+      alternation(t, n)
+    } else if k == N_GROUP {
+      u32 inner = field(t, n, NFIRST)
+      if value == NOGROUP {
+        emit(t, inner)
+      } else {
+        emitOp(OP_SAVE, 2u * value, 0u, 0u)
+        emit(t, inner)
+        emitOp(OP_SAVE, 2u * value + 1u, 0u, 0u)
+      }
+    } else if k == N_REPEAT {
+      repeat(t, n)
+    } else if k == N_BOL {
+      emitOp(OP_BOL, 0u, 0u, flags)
+    } else if k == N_EOL {
+      emitOp(OP_EOL, 0u, 0u, flags)
+    } else if k == N_WORDB {
+      emitOp(OP_WORDB, 0u, field(t, n, NN), flags)
+    } else if k == N_BACKREF {
+      emitOp(OP_BACKREF, value, 0u, flags)
+    } else if k == N_LOOK {
+      uns look = emitOp(OP_LOOK, 0u, value, 0u)
+      emit(t, field(t, n, NFIRST))
+      emitOp(OP_MATCH, 0u, 0u, 0u)
+      setA(look, here())
+    }
+  }
+
+  // the branches in order: the first that leads to a match wins
+  fun alternation(RxParser t, u32 n) {
+    vec<uns> jumps = []
+    u32 kid = field(t, n, NFIRST)
+    while kid != INF {
+      u32 next = field(t, kid, NNEXT)
+      if next != INF {
+        uns split = emitOp(OP_SPLIT, 0u, 0u, 0u)
+        setA(split, here())
+        emit(t, kid)
+        jumps.add(emitOp(OP_JMP, 0u, 0u, 0u))
+        setB(split, here())
+      } else {
+        emit(t, kid)
+      }
+      kid = next
+    }
+    for uns i = 0..jumps.len {
+      setA(jumps[i], here())
+    }
+  }
+
+  // the ranges of counts: one is emitted as it is; several are tried as an alternation, the bigger first (greedy) or the smaller first
+  // (lazy)
+  fun repeat(RxParser t, u32 n) {
+    bool lazy = field(t, n, NL) != 0u
+    u32 item = field(t, n, NFIRST)
+    uns start = (uns)field(t, n, NC)
+    uns count = (uns)t.counts[start]
+    vec<u32> los = []
+    vec<u32> his = []
+    for uns i = 0..count {
+      los.add(t.counts[start + 1 + 2 * i])
+      his.add(t.counts[start + 2 + 2 * i])
+    }
+    // a small insertion sort: greedy by the biggest count first, lazy by the smallest first
+    for uns i = 1..count {
+      uns j = i
+      while j > 0 && before(los[j], his[j], los[j - 1], his[j - 1], lazy) {
+        u32 lo = los[j]
+        u32 hi = his[j]
+        los[j] = los[j - 1]
+        his[j] = his[j - 1]
+        los[j - 1] = lo
+        his[j - 1] = hi
+        j--
+      }
+    }
+    vec<uns> jumps = []
+    for uns i = 0..count {
+      if i + 1 < count {
+        uns split = emitOp(OP_SPLIT, 0u, 0u, 0u)
+        setA(split, here())
+        range(t, item, los[i], his[i], lazy)
+        jumps.add(emitOp(OP_JMP, 0u, 0u, 0u))
+        setB(split, here())
+      } else {
+        range(t, item, los[i], his[i], lazy)
+      }
+    }
+    for uns i = 0..jumps.len {
+      setA(jumps[i], here())
+    }
+  }
+
+  fun bool before(u32 alo, u32 ahi, u32 blo, u32 bhi, bool lazy) {
+    if lazy then return alo < blo
+    return ahi > bhi || (ahi == bhi && alo > blo)
+  }
+
+  // the item lo times, then up to hi (or any number of times more)
+  fun range(RxParser t, u32 item, u32 lo, u32 hi, bool lazy) {
+    for u32 i = 0u..lo {
+      emit(t, item)
+    }
+    if hi == INF {
+      star(t, item, lazy)
+      return
+    }
+    vec<uns> splits = []
+    for u32 i = lo..hi {
+      splits.add(emitOp(OP_SPLIT, 0u, 0u, 0u))
+      emit(t, item)
+    }
+    u32 end = here()
+    for uns i = 0..splits.len {
+      uns s = splits[i]
+      if lazy {
+        setA(s, end)
+        setB(s, (u32)(s + 1))
+      } else {
+        setA(s, (u32)(s + 1))
+        setB(s, end)
+      }
+    }
+  }
+
+  // any number of times: a loop whose body must take something to go round again (PROGRESS)
+  fun star(RxParser t, u32 item, bool lazy) {
+    uns loop = emitOp(OP_SPLIT, 0u, 0u, 0u)
+    u32 reg = (u32)registers
+    registers++
+    emitOp(OP_SAVE, reg, 0u, 0u)
+    emit(t, item)
+    emitOp(OP_PROGRESS, reg, 0u, 0u)
+    emitOp(OP_JMP, (u32)loop, 0u, 0u)
+    u32 end = here()
+    if lazy {
+      setA(loop, end)
+      setB(loop, (u32)(loop + 1))
+    } else {
+      setA(loop, (u32)(loop + 1))
+      setB(loop, end)
+    }
+  }
+}
+
+// the constructor of Regex: the pattern parsed and compiled (spec 13)
+fun ->RxProgram compilePattern(string pattern) {
+  RxParser parser = RxParser(pattern)
+  u32 top = parser.parseAll()
+  RxCompiler compiler = RxCompiler(parser.groups)
+  compiler.build(parser, top)
+  RxProgram code = RxProgram()
+  code.program = ->compiler.prog
+  code.setData = ->parser.setData
+  code.setStart = ->parser.setStart
+  code.slotCount = compiler.registers
+  code.groupCount = parser.groups
+  code.global = parser.global
+  code.hasBackrefs = parser.hasBackrefs
+  code.options = parser.options
+  return code
+}
+
+##endregion
+
+##region Machine
+
+class RxProgram {
+  public vec<u32> program = []     // IW u32 per instruction
+  public vec<u32> setData = []
+  public vec<uns> setStart = []
+  public uns slotCount = 0         // 2 per group (group 0 is the whole match), then the registers of the loops
+  public uns groupCount = 0
+  public bool global = false
+  public bool hasBackrefs = false
+  public RegexOptions options = RegexOptions.CaseSensitive
+
+  unrestricted fun bool doesMatch(string text) {
+    vec<u32> chars = codesOf(text)
+    vec<uns> slots = []
+    arr<u32> marks = newMarks(chars.len)
+    u32 gen = 0u
+    return searchFrom(chars, 0, &slots, &marks, &gen) != NOMATCH
+  }
+
+  unrestricted fun ->RegexResult match(string text) {
+    vec<u32> chars = codesOf(text)
+    arr<u32> marks = newMarks(chars.len)
+    u32 gen = 0u
+    vec<RegexMatch> found = []
+    vec<uns> slots = []
+    uns from = 0
+    while from <= chars.len {
+      if searchFrom(chars, from, &slots, &marks, &gen) == NOMATCH then break
+      found.add(makeMatch(chars, slots))
+      if !global then break
+      from = nextFrom(slots)
+    }
+    bool ok = found.len > 0
+    arr<RegexMatch> all = found.transformTo<arr>()
+    return RegexResult(ok, ->all)
+  }
+
+  unrestricted fun ->string, uns replace(string text, string replacement) {
+    vec<u32> chars = codesOf(text)
+    arr<u32> marks = newMarks(chars.len)
+    u32 gen = 0u
+    vec<uns> slots = []
+    string result = ""
+    uns copied = 0       // the chars of the text already in the result
+    uns count = 0
+    uns from = 0
+    while from <= chars.len {
+      if searchFrom(chars, from, &slots, &marks, &gen) == NOMATCH then break
+      result += piece(chars, copied, slots[0])
+      result += expand(chars, replacement, slots)
+      copied = slots[1]
+      count++
+      if !global then break
+      from = nextFrom(slots)
+    }
+    if copied < chars.len then result += piece(chars, copied, chars.len)
+    return ->result, count
+  }
+
+  // the memo of the searches in a text: one mark per (instruction, position); empty when it is not used (backreferences, or a text too
+  // long for MEMO_LIMIT)
+  unrestricted fun ->arr<u32> newMarks(uns n) {
+    uns cells = program.len / IW * (n + 1)
+    arr<u32> marks = arr<u32>[!hasBackrefs && cells <= MEMO_LIMIT ? { cells, 0u }]
+    return ->marks
+  }
+
+  // the start of the first match at or after from (slots hold its groups), or NOMATCH. Without backreferences the memo is shared by
+  // the starts: a state that failed from one start fails from the others too. Each search has its own generation of marks, so the
+  // memo is never cleared
+  unrestricted fun uns searchFrom(vec<u32> chars, uns from, &vec<uns> slots, &arr<u32> marks, &u32 gen) {
+    uns n = chars.len
+    bool memoOn = marks.len > 0
+    gen++
+    vec<uns> stack = []
+    uns start = from
+    while start <= n {
+      slots.truncate(0)
+      for uns i = 0..slotCount {
+        slots.add(NOPOS)
+      }
+      if run(chars, 0, start, NOPOS, &slots, memoOn, &marks, gen, &stack) then return start
+      start++
+    }
+    return NOMATCH
+  }
+
+  // the text of the chars from s to e (not a substr of the text: in UTF-8 that would walk the text from its start each time)
+  unrestricted fun ->string piece(vec<u32> chars, uns s, uns e) {
+    string out = ""
+    for uns i = s..e {
+      out += (char)chars[i]
+    }
+    return ->out
+  }
+
+  // where the next search starts after a match: its end, one more after an empty match
+  unrestricted fun uns nextFrom(vec<uns> slots) {
+    return slots[1] == slots[0] ? { slots[1] + 1, slots[1] }
+  }
+
+  unrestricted fun ->RegexMatch makeMatch(vec<u32> chars, vec<uns> slots) {
+    arr<string?> groups = arr<string?>[groupCount + 1]
+    for uns g = 0..groupCount + 1 {
+      uns s = slots[2 * g]
+      uns e = slots[2 * g + 1]
+      if s != NOPOS && e != NOPOS && e >= s then groups[g] = piece(chars, s, e)
+    }
+    return RegexMatch(slots[0], ->groups)
+  }
+
+  // the replacement with \0, \1 ... and \\ expanded; a group that does not exist or did not match gives an empty string
+  unrestricted fun ->string expand(vec<u32> chars, string replacement, vec<uns> slots) {
+    string out = ""
+    uns i = 0
+    uns len = replacement.len
+    while i < len {
+      char c = replacement[i]
+      if c == '\\' && i + 1 < len {
+        char next = replacement[i + 1]
+        if next == '\\' {
+          out += '\\'
+          i += 2
+          continue
+        }
+        if next >= '0' && next <= '9' {
+          uns g = 0
+          i++
+          while i < len && replacement[i] >= '0' && replacement[i] <= '9' {
+            g = g * 10 + ((uns)replacement[i] - (uns)'0')
+            i++
+          }
+          if g <= groupCount {
+            uns s = slots[2 * g]
+            uns e = slots[2 * g + 1]
+            if s != NOPOS && e != NOPOS && e >= s then out += piece(chars, s, e)
+          }
+          continue
+        }
+      }
+      out += c
+      i++
+    }
+    return ->out
+  }
+
+  // runs the program from pc at pos: true when it reaches MATCH (at mustEnd, when it is not NOPOS). A backtracking stack holds the
+  // other branches to try and the slots to restore. With memoOn each (pc, pos) is tried once: a state that failed fails again
+  unrestricted fun bool run(vec<u32> chars, uns pc0, uns pos0, uns mustEnd, &vec<uns> slots, bool memoOn, &arr<u32> marks, u32 gen, &vec<uns> stack) {
+    uns n = chars.len
+    uns base = stack.len      // the entries below are of the run that called this one (a lookaround)
+    stack.add(0u)
+    stack.add(pc0)
+    stack.add(pos0)
+    while stack.len > base {
+      uns top = stack.len - SW
+      uns kind = stack[top]
+      uns first = stack[top + 1]
+      uns second = stack[top + 2]
+      stack.truncate(top)
+      if kind == 1u {
+        slots[first] = second      // undo a save
+        continue
+      }
+      uns pc = first
+      uns pos = second
+      bool alive = true
+      while alive {
+        if memoOn {
+          uns key = pc * (n + 1) + pos
+          if marks[key] == gen {
+            alive = false
+            continue
+          }
+          marks[key] = gen
+        }
+        uns at = pc * IW
+        u32 op = program[at]
+        u32 a = program[at + 1]
+        u32 b = program[at + 2]
+        u32 f = program[at + 3]
+        if op == OP_CHAR {
+          if pos < n && sameChar(chars[pos], a, f) {
+            pc++
+            pos++
+          } else {
+            alive = false
+          }
+        } else if op == OP_ANY {
+          if pos < n && (chars[pos] != 10u || (f & F_DOTALL) != 0u) {
+            pc++
+            pos++
+          } else {
+            alive = false
+          }
+        } else if op == OP_CLASS {
+          if pos < n && classMatch(chars[pos], a, (f & F_WEST) != 0u) != (b != 0u) {
+            pc++
+            pos++
+          } else {
+            alive = false
+          }
+        } else if op == OP_SET {
+          if pos < n && setMatch(chars[pos], (uns)a, f) {
+            pc++
+            pos++
+          } else {
+            alive = false
+          }
+        } else if op == OP_SPLIT {
+          stack.add(0u)
+          stack.add((uns)b)
+          stack.add(pos)
+          pc = (uns)a
+        } else if op == OP_JMP {
+          pc = (uns)a
+        } else if op == OP_SAVE {
+          stack.add(1u)
+          stack.add((uns)a)
+          stack.add(slots[a])
+          slots[a] = pos
+          pc++
+        } else if op == OP_PROGRESS {
+          // a loop whose body took nothing does not go round again (the memo does it when it is on)
+          if !memoOn && slots[a] == pos {
+            alive = false
+          } else {
+            pc++
+          }
+        } else if op == OP_BOL {
+          if pos == 0 || ((f & F_MULTI) != 0u && chars[pos - 1] == 10u) {
+            pc++
+          } else {
+            alive = false
+          }
+        } else if op == OP_EOL {
+          if pos == n || ((f & F_MULTI) != 0u && chars[pos] == 10u) {
+            pc++
+          } else {
+            alive = false
+          }
+        } else if op == OP_WORDB {
+          bool west = (f & F_WEST) != 0u
+          bool before = pos > 0 && classMatch(chars[pos - 1], K_WORD, west)
+          bool after = pos < n && classMatch(chars[pos], K_WORD, west)
+          if (before != after) != (b != 0u) {
+            pc++
+          } else {
+            alive = false
+          }
+        } else if op == OP_BACKREF {
+          uns s = slots[2 * a]
+          uns e = slots[2 * a + 1]
+          if s == NOPOS || e == NOPOS || e < s {
+            alive = false      // a group that did not match: the backreference fails (spec 7.2)
+          } else {
+            uns len = e - s
+            bool same = pos + len <= n
+            uns k = 0
+            while same && k < len {
+              same = sameChar(chars[pos + k], chars[s + k], f)
+              k++
+            }
+            if same {
+              pos += len
+              pc++
+            } else {
+              alive = false
+            }
+          }
+        } else if op == OP_LOOK {
+          if look(chars, pc + 1, pos, b, &slots, &stack) {
+            pc = (uns)a
+          } else {
+            alive = false
+          }
+        } else if op == OP_MATCH {
+          if mustEnd == NOPOS || pos == mustEnd {
+            stack.truncate(base)
+            return true
+          }
+          alive = false
+        } else {
+          alive = false
+        }
+      }
+    }
+    return false
+  }
+
+  // a lookaround (spec 7.1): its program runs on a copy of the slots; a positive one that succeeds keeps the groups it set
+  unrestricted fun bool look(vec<u32> chars, uns sub, uns pos, u32 kind, &vec<uns> slots, &vec<uns> stack) {
+    vec<uns> copy = []
+    for uns i = 0..slots.len {
+      copy.add(slots[i])
+    }
+    arr<u32> none = arr<u32>[0u]
+    vec<uns> inner = []      // the stack of the lookaround; its saves to keep go on the stack of the caller
+    bool found = false
+    if kind == LOOK_AHEAD || kind == LOOK_AHEAD_NOT {
+      found = run(chars, sub, pos, NOPOS, &copy, false, &none, 0u, &inner)
+    } else {
+      // behind: a start at or before pos whose match ends exactly at pos, the nearest first
+      uns start = pos + 1
+      while !found && start > 0 {
+        start--
+        for uns i = 0..slots.len {
+          copy[i] = slots[i]
+        }
+        found = run(chars, sub, start, pos, &copy, false, &none, 0u, &inner)
+      }
+    }
+    bool negative = kind == LOOK_AHEAD_NOT || kind == LOOK_BEHIND_NOT
+    if found && !negative {
+      for uns i = 0..slots.len {
+        if copy[i] != slots[i] {
+          stack.add(1u)
+          stack.add(i)
+          stack.add(slots[i])
+          slots[i] = copy[i]
+        }
+      }
+    }
+    return found != negative
+  }
+
+  // in the set (its chars, ranges and classes), then negated with [^...]; case-insensitive: one of the two cases is in the set
+  unrestricted fun bool setMatch(u32 c, uns index, u32 f) {
+    bool west = (f & F_WEST) != 0u
+    bool inside = setHas(c, index, west)
+    if !inside && (f & F_ICASE) != 0u {
+      inside = setHas(lowerOf(c, west), index, west) || setHas(upperOf(c, west), index, west)
+    }
+    return inside != (setData[setStart[index]] != 0u)
+  }
+
+  unrestricted fun bool setHas(u32 c, uns index, bool west) {
+    uns at = setStart[index] + 1
+    uns ranges = (uns)setData[at]
+    at++
+    for uns i = 0..ranges {
+      if c >= setData[at] && c <= setData[at + 1] then return true
+      at += 2
+    }
+    uns classes = (uns)setData[at]
+    at++
+    for uns i = 0..classes {
+      if classMatch(c, setData[at], west) != (setData[at + 1] != 0u) then return true
+      at += 2
+    }
+    return false
+  }
+}
+
+##endregion

@@ -1,0 +1,44 @@
+// op=, ??= and ++ / -- on a property through an expression (spec 11.1.4): the receiver is evaluated once, then its getter and setter run
+import Root
+
+class Box {
+  i32 raw = 1
+  string? tag = null
+  public i32 size {
+    R: { return raw * 10 }
+    W: {
+      Console.log($"  set size {value}")
+      raw = value / 10
+    }
+  }
+  public string? label {
+    R: { return tag }
+    W: { tag = value }
+  }
+}
+
+class Shelf {
+  public vec<Box> boxes = []
+  i32 asked = 0
+  public fun Box pick(i32 i) {
+    asked++
+    Console.log($"  pick {i} (asked {asked})")
+    return boxes[i]
+  }
+}
+
+Shelf shelf = Shelf()
+shelf.boxes.add(Box())
+shelf.boxes.add(Box())
+
+shelf.boxes[1].size++
+Console.log(shelf.boxes[1].size)
+shelf.boxes[0].size += 40
+Console.log(shelf.boxes[0].size)
+shelf.pick(1).size -= 10                   // pick runs once
+Console.log(shelf.boxes[1].size)
+i32 before = shelf.pick(0).size++           // the old value
+Console.log($"{before} then {shelf.boxes[0].size}")
+shelf.pick(0).label ??= "first"
+shelf.pick(0).label ??= "second"            // already set: no change
+Console.log(shelf.boxes[0].label)

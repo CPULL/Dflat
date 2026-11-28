@@ -135,6 +135,7 @@ sealed partial class SourceLoader {
       var taskUnsafe = new HashSet<int>();   // the functions that use what the code of a task cannot see (taskunsafe, spec 20.12)
       var records = new Dictionary<int, (string Record, string? Layout)>();   // the classes: by the line of their header
       var ctorLines = new HashSet<int>();                                       // the constructors, written as static functions
+      var propertyLines = new Dictionary<int, string>();                        // the properties: "r", "w" or "rw"
       string? className = null;
       int classLine = 0;
       for (int line = first + 1; line < end; line++) {
@@ -168,6 +169,19 @@ sealed partial class SourceLoader {
             if (method.Groups["unsafe"].Success) {
               taskUnsafe.Add(nsBase + line + 1);
             }
+            continue;
+          }
+          // public u64 groupCount property R: a property with accessor blocks, read and written through get_ / set_ (spec 11.1.4)
+          var property = System.Text.RegularExpressions.Regex.Match(text, @"\s+property\s+(?<access>RW|R|W)\b");
+          if (property.Success && !DfiFunLine.IsMatch(text)) {
+            propertyLines[nsBase + line + 1] = property.Groups["access"].Value.ToLowerInvariant();
+            text = text.Remove(property.Index, property.Length);
+          }
+          // public static i32 made -> s_Counter_made: a static field, the C variable of the library (spec 15.8)
+          var staticField = DfiStaticFieldLine.Match(text);
+          if (staticField.Success) {
+            kept[line] = staticField.Groups["decl"].Value;
+            symbols[nsBase + line + 1] = (staticField.Groups["sym"].Value, false);
             continue;
           }
           kept[line] = text;   // a public field
@@ -228,6 +242,9 @@ sealed partial class SourceLoader {
         throw new CompileException($"the interface cannot be read: {ex.Message} (spec 15.8)", ex.Line);
       }
       void Mark(Node fun) {
+        if (fun.Kind == "Decl" && propertyLines.TryGetValue(fun.Line, out var access)) {
+          fun.Add(new Node("Property", new Token(TokenKind.Ident, access, fun.Line, 0), access));   // as LowerAccessors leaves a property
+        }
         if (symbols.TryGetValue(fun.Line, out var symbol)) {
           fun.Add(new Node("Imported", new Token(TokenKind.Ident, symbol.Symbol, fun.Line, 0), symbol.Symbol));
           if (symbol.Error) {
@@ -251,7 +268,7 @@ sealed partial class SourceLoader {
           var where = new Token(TokenKind.Ident, "", statement.Line, 0);
           statement.Add(new Node("ImportedRecord", where, record.Record));
           statement.Add(new Node("ImportedLayout", where, record.Layout));
-          foreach (var member in statement.Children.First(child => child.Kind == "Block").Children.Where(member => member.Kind == "Fun")) {
+          foreach (var member in statement.Children.First(child => child.Kind == "Block").Children.Where(member => member.Kind is "Fun" or "Decl")) {
             Mark(member);
           }
         }
@@ -270,6 +287,10 @@ sealed partial class SourceLoader {
   static readonly System.Text.RegularExpressions.Regex DfiCtorLine =
     new(@"^public\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\((?<params>.*)\)\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?\s*$");
 
+  // public static [const] <type> <name> -> <symbol>: a static field of a class
+  static readonly System.Text.RegularExpressions.Regex DfiStaticFieldLine =
+    new(@"^(?<decl>public\s+static\s+(?!fun\b)[^(]+?)\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)\s*$");
+
   // public global <Class> <name> -> <symbol> lock <rank>
   static readonly System.Text.RegularExpressions.Regex DfiGlobalLine =
     new(@"^public\s+global\s+(?<decl>.+?)\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)\s+lock\s+\d+\s*$");
@@ -282,6 +303,26 @@ sealed partial class SourceLoader {
   static readonly System.Text.RegularExpressions.Regex DfiFunLine =
     new(@"^(?<decl>(public|unrestricted)\s.*\bfun\b.*\))\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?(?<unsafe>\s+taskunsafe)?\s*$");
 
-  static IEnumerable<string> List(string? text) =>
-    (text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+  // a list of the header: split at the commas that are not inside <> or () (vec<(u32,bool)> is one part)
+  static IEnumerable<string> List(string? text) {
+    var parts = new List<string>();
+    int depth = 0;
+    int start = 0;
+    string all = text ?? "";
+    for (int i = 0; i <= all.Length; i++) {
+      char c = i < all.Length ? all[i] : ',';
+      if (c is '<' or '(') {
+        depth++;
+      } else if (c is '>' or ')') {
+        depth--;
+      } else if (c == ',' && depth <= 0) {
+        string part = all[start..i].Trim();
+        if (part.Length > 0) {
+          parts.Add(part);
+        }
+        start = i + 1;
+      }
+    }
+    return parts;
+  }
 }

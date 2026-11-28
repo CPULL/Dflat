@@ -1,0 +1,199 @@
+// Example and self-check of the regex library (Libraries/Regex/spec-regex-lib.md): every line prints PASS or FAIL
+namespace regexexample
+import Root
+import lib regex
+
+uns passed = 0
+uns failed = 0
+
+fun check(string name, string got, string expected) {
+  if got == expected {
+    passed++
+  } else {
+    failed++
+    Console.log($"FAIL {name}: got [{got}] expected [{expected}]")
+  }
+}
+
+// all the matches as text: index:groups[0](groups[1],groups[2]...) separated by spaces; "none" when there is none
+fun ->string show(string pattern, string text) {
+  Regex rx = Regex(pattern)
+  RegexResult res = rx.match(text)
+  if !res.success then return "none"
+  string out = ""
+  for uns m = 0..res.matches.len {
+    RegexMatch one = res.matches[m]
+    if m > 0 then out += " "
+    out += $"{one.index}:{one.groups[0] ?? "null"}"
+    if one.groups.len > 1 {
+      out += "("
+      for uns g = 1..one.groups.len {
+        if g > 1 then out += ","
+        out += one.groups[g] ?? "null"
+      }
+      out += ")"
+    }
+  }
+  return out
+}
+
+fun ->string errorOf(string pattern) {
+  Regex rx = Regex(pattern)
+  return "no error"
+  catch RegexSyntaxException e {
+    return e.message
+  }
+}
+
+fun ->string replaced(string pattern, string text, string replacement) {
+  Regex rx = Regex(pattern)
+  string res, uns count = rx.replace(text, replacement)
+  return $"{res}|{count}"
+}
+
+// 2. pattern literal
+check("raw and ordinary", show(`[abc]+\s(\d*)$`, "cab 123"), show("[abc]+\\s(\\d*)$", "cab 123"))
+check("raw string", show(`[abc]+\s(\d*)$`, "xx cab 123"), "3:cab 123(123)")
+
+// 2.1 escaping
+check("escaped specials", show(`\.\^\-\[\]\(\)\{\}\?\$\+\*\\`, `.^-[](){}?$+*\`), `0:.^-[](){}?$+*\`)
+check("pipe outside braces", show(`a|b`, "xa|b"), "1:a|b")
+check("comma outside braces", show(`a,b`, "a,b"), "0:a,b")
+check("dollar is a position", show(`abc$def`, "abc\ndef"), "none")
+
+// 3. anchors and dot
+check("^ $ whole text", show(`^abc$`, "abc"), "0:abc")
+check("^ $ not a line without N", show(`^abc$`, "x\nabc\ny"), "none")
+check("^ $ lines with N", show(`{?N}^abc$`, "x\nabc\ny"), "2:abc")
+check("dot no newline", show(`a.b`, "a\nb"), "none")
+check("dot newline with S", show(`{?S}a.b`, "a\nb"), "0:a\nb")
+
+// 4. escapes
+check("tab escape", show(`a\tb`, "a\tb"), "0:a\tb")
+check("unicode escape", show(`é`, "café"), "3:é")
+check("long unicode escape", show(`\U01F600`, "x😀"), "1:😀")
+check("word boundary", show(`{?G}\bcat\b`, "cat concat cat"), "0:cat 11:cat")
+check("not word boundary", show(`\Bcat`, "cat concat"), "7:cat")
+check("not newline", show(`a\Nb`, "a-b"), "0:a-b")
+
+// 5. classes
+check("digits", show(`\d+`, "ab123c"), "2:123")
+check("not digits", show(`\D+`, "12ab3"), "2:ab")
+check("word", show(`\w+`, "  hi_9 "), "2:hi_9")
+check("spaces", show(`a\s+b`, "a \t b"), "0:a \t b")
+check("letters", show(`\a+`, "12abc3"), "2:abc")
+check("hex both cases", show(`0x\x{1-}`, "0xFFab"), "0:0xFFab")
+check("hex ignores case flag", show(`\x+`, "AbCdEf"), "0:AbCdEf")
+check("ascii letters only", show(`\a+`, "café"), "0:caf")
+check("western letters", show(`{?U}\a+`, "café"), "0:café")
+check("western times sign", show(`{?U}\a+`, "a×b"), "0:a")
+check("case insensitive ascii", show(`{?i}abc`, "xABC"), "1:ABC")
+check("case insensitive western", show(`{?iU}é`, "É"), "0:É")
+check("case western needs U", show(`{?i}é`, "É"), "none")
+check("sharp s only itself", show(`{?iU}ß`, "SS"), "none")
+
+// 5.1 sets
+check("set", show(`[abc]+`, "xxbcay"), "2:bca")
+check("range", show(`[a-f0-9]{0-6}`, "beef42z"), "0:beef42")
+check("negated set", show(`[^abc]+`, "abxyc"), "2:xy")
+check("escaped dash in set", show(`[a\-z]+`, "x-az-"), "1:-az-")
+check("class in set", show(`[\d_]+`, "ab1_2c"), "2:1_2")
+check("negated set ignores case", show(`{?i}[^a]`, "Ab"), "1:b")
+
+// 6. quantifiers and counts
+check("star", show(`ab*c`, "ac abc abbc"), "0:ac")
+check("plus", show(`ab+c`, "ac abbc"), "3:abbc")
+check("optional", show(`colou?r`, "color colour"), "0:color")
+check("range count", show(`a{2-3}`, "aaaa"), "0:aaa")
+check("exact count", show(`\d{3}`, "12345"), "0:123")
+check("list of counts", show(`^a{2,4}$`, "aaa"), "none")
+check("list of counts ok", show(`^a{2,4}$`, "aaaa"), "0:aaaa")
+check("open count", show(`a{3-}`, "aaaaa"), "0:aaaaa")
+check("mix of counts", show(`^a{1, 4-6, 9}$`, "aaaaa"), "0:aaaaa")
+check("empty count", show(`ab{0}c`, "ac"), "0:ac")
+check("lazy one or more", show(`abc(.-)fg`, "abcddddfgfg"), "0:abcddddfg(dddd)")
+check("lazy needs one", show(`abc(.-)fg`, "abcfg"), "none")
+check("lazy zero or more", show(`a(.*-)c`, "abcbc"), "0:abc(b)")
+check("lazy optional", show(`a(b?-)`, "ab"), "0:a()")
+check("lazy counts", show(`(a{2-4}-)`, "aaaa"), "0:aa(aa)")
+check("greedy counts", show(`(a{2-4})`, "aaaa"), "0:aaaa(aaaa)")
+
+// 7. groups and alternation
+check("groups", show(`(\d+)\-?(\d+)?`, "12"), "0:12(12,null)")
+check("unescaped dash makes it lazy", errorOf(`(\d+)-?`), "Regex Error: Nothing to repeat at position 6: (\\d+)-?")
+check("non-capturing group", show(`(?ab)+(c)`, "ababc"), "0:ababc(c)")
+check("alternation", show(`{cat|dog}s`, "dogs"), "0:dogs")
+check("alternation in a group", show(`({ab|cd})+`, "abcdab"), "0:abcdab(ab)")
+check("set then digits", show(`[abc]{0|1}`, "b1"), "0:b1")
+check("optional group null", show(`a(b)?c`, "ac"), "0:ac(null)")
+
+// 7.1 lookaround
+check("lookahead", show(`foo(>bar)`, "foobaz foobar"), "7:foo")
+check("negative lookahead", show(`foo(>^bar)`, "foobar foobaz"), "7:foo")
+check("lookbehind", show(`(<\$)\d+`, "a1 $25"), "4:25")
+check("negative lookbehind", show(`(<^\$)\b\d+`, "$25 30"), "4:30")
+check("lookaround is not a group", show(`(<x)(\d)`, "x5"), "1:5(5)")
+
+// 7.2 backreferences
+check("backreference", show(`(\a)\1`, "abccd"), "2:cc(c)")
+check("backreference ignoring case", show(`{?i}(\a)\1`, "aA"), "0:aA(a)")
+check("backreference to a null group", show(`(x)?a\1`, "a"), "none")
+
+// 8. flags
+check("flags change from that point", show(`{?i}a{?I}b`, "Ab AB"), "0:Ab")
+check("global", show(`{?G}\d`, "a1b2c3"), "1:1 3:2 5:3")
+
+// 9. matching
+check("empty matches with global", show(`{?G}a*`, "baac"), "0: 1:aa 3: 4:")
+
+// 10. usage
+Regex usage = Regex(`abc(.-)fg`)
+check("doesMatch true", usage.doesMatch("xxabcdfg") ? { "true", "false" }, "true")
+check("doesMatch false", usage.doesMatch("abcfg") ? { "true", "false" }, "false")
+check("groupCount", $"{usage.groupCount}", "1")
+check("pattern", usage.pattern, `abc(.-)fg`)
+Regex flagged = Regex(`{?iG}x`)
+check("options global", flagged.options.isSet(RegexOptions.Global) ? { "true", "false" }, "true")
+check("options case", flagged.options.isSet(RegexOptions.CaseSensitive) ? { "true", "false" }, "false")
+
+// 12. replace
+check("replace first", replaced(`\d`, "a1b2", "#"), "a#b2|1")
+check("replace all", replaced(`{?G}\d`, "a1b2", "#"), "a#b#|2")
+check("replace groups", replaced(`(\w+)@(\w+)`, "me@home", `\2 at \1 (\0)`), "home at me (me@home)|1")
+check("replace backslash", replaced(`a`, "xax", `\\`), `x\x|1`)
+check("replace null group", replaced(`a(b)?c`, "ac", `[\1]`), "[]|1")
+check("replace no match", replaced(`z`, "abc", "y"), "abc|0")
+check("replace doubled backslashes", replaced(`(\d)`, "a5", "<\\1>"), "a<5>|1")
+string s = "fucenufhenicnhfuweiocew"
+s, uns num = Regex(`{?G}[aeiou]`).replace(s, "z")
+check("replace into the same string", $"{s} {num}", "fzcznzfhznzcnhfzwzzzczw 10")
+
+// 14. errors
+check("unterminated group", errorOf(`(ab`), "Regex Error: Unterminated group at position 0: (ab")
+check("unterminated set", errorOf(`[ab`), "Regex Error: Unterminated set at position 0: [ab")
+check("unterminated braces", errorOf(`a{2`), "Regex Error: Unterminated braces at position 1: a{2")
+check("unexpected paren", errorOf(`ab)`), "Regex Error: Unexpected ')' at position 2: ab)")
+check("invalid braces", errorOf(`a{bc}`), "Regex Error: Invalid braces at position 1: a{bc}")
+check("empty braces", errorOf(`a{}`), "Regex Error: Invalid braces at position 1: a{}")
+check("reversed range", errorOf(`a{5-2}`), "Regex Error: Reversed range at position 1: a{5-2}")
+check("nothing to repeat", errorOf(`*abc`), "Regex Error: Nothing to repeat at position 0: *abc")
+check("count at the start", errorOf(`{2}a`), "Regex Error: Nothing to repeat at position 0: {2}a")
+check("invalid escape", errorOf(`\q`), "Regex Error: Invalid escape '\\q' at position 0: \\q")
+check("invalid hex digit", errorOf(`\u12g4`), "Regex Error: Invalid hex digit at position 4: \\u12g4")
+check("unknown flag", errorOf(`{?iZ}a`), "Regex Error: Unknown flag 'Z' at position 3: {?iZ}a")
+check("global cannot change", errorOf(`{?G}a{?g}`), "Regex Error: The global flag cannot change at position 7: {?G}a{?g}")
+check("missing group", errorOf(`(a)\3`), "Regex Error: Backreference to a missing group 3 at position 3: (a)\\3")
+check("stacked quantifiers", errorOf(`a**`), "Regex Error: Nothing to repeat at position 2: a**")
+check("unescaped in a set", errorOf(`[a.]`), "Regex Error: Unescaped '.' in a set at position 2: [a.]")
+check("valid pattern", errorOf(`a{2}`), "no error")
+check("unterminated escape", errorOf(`ab\`), "Regex Error: Unterminated escape at position 2: ab\\")
+check("invalid code point", errorOf(`\U110000`), "Regex Error: Invalid code point at position 0: \\U110000")
+check("empty set", errorOf(`a[]`), "Regex Error: Empty set at position 1: a[]")
+check("dash not a range", errorOf(`[-a]`), "Regex Error: Unescaped '-' in a set at position 1: [-a]")
+check("class ends a range", errorOf(`[a-\d]`), "Regex Error: Invalid range at position 2: [a-\\d]")
+check("comma in an alternation", errorOf(`{a,b|c}`), "Regex Error: Unescaped ',' in an alternation at position 2: {a,b|c}")
+check("invalid count", errorOf(`a{2,}`), "Regex Error: Invalid count at position 4: a{2,}")
+check("count too big", errorOf(`a{1001}`), "Regex Error: Count too big (more than 1000) at position 5: a{1001}")
+check("escaped comma in an alternation", show(`{a\,b|c}`, "xa,b"), "1:a,b")
+
+Console.log($"{passed} passed, {failed} failed")

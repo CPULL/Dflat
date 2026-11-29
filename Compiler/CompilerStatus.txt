@@ -1,45 +1,6 @@
 Compiler version 0.0.279 alpha for version 0.0.41 of the specs 2026/11/29
 
 Changes from the previous version -----------------------
-readAsync on FileStream (stdlib 6.8.5) gives a promise<uns?> (spec 20.18, the first promise): one I/O thread of the runtime, the buffer held until the read is done, a promise taken once; read takes &buffer; fix: f(&array) refused when f has defaults left out
-0.0.242: an item written into the buffer of a pending readAsync raises WritingOnALockedBufferException (15.3 #74); readAsync without import Root.Tasks says so
-0.0.243: the async methods of a task (spec 20.18): fun promise<T> m() of a task, called through the handle, gives a promise; values, strings and structs of values; return!/return? and wait t.m() are compile errors
-0.0.244: fair queues (G1): mutex, semaphore, &@T and the global locks are given in the order of arrival (one waiting list, no yield loop)
-0.0.245: a struct field that is a tuple of strings, objects, arrays or function values (F18): owned, cloned and ended with the struct
-0.0.246: for &x over tuple items with string parts and &string on a part (F12); for (k, &v) over a custom map is refused (it wrote a copy)
-0.0.247: ->t.0 moves an object out of a tuple (null left) and ->t moves a whole tuple with what it owns (F19)
-0.0.248: a failed promise (spec 20.18): an async method that throws and a read error of readAsync (GenericIOErrorException) fire the promise with the exception; the wait raises it, or catch E on p takes it
-0.0.249: promises of objects, arrays, tuples and collections (G2, spec 20.18): a copy for the waiter, a move when the method gives it away; @T, %T and what holds them are compile errors
-0.0.250: swap, fill, clear and replace on an array that a pending readAsync holds raise WritingOnALockedBufferException (sort, reverse and copyFrom already did)
-0.0.251: string? parts of a struct tuple field (F18); an owned string? is freed when its holder ends
-0.0.252: for (k, &v) over a custom map through writableNext() of MapIterator (F12, spec 6.7); for &x over tuple items with function values and tuples inside
-0.0.253: ->t.0 on a tuple field and on a & tuple parameter (F19)
-0.0.254: static strings written by threads (G7, spec 20.12): written under the lock, read as a copy taken under it
-0.0.255: executeBefore / executeAfter on a method that lends its string result (H1)
-0.0.256: &obj.prop goes through a copy written back by W:; op= and ++ on a property of a new object (H3)
-0.0.257: a whole field group assigned through an expression receiver (f().pos = ..., boxes[i].pos = ...): the receiver is evaluated once (H4)
-0.0.258: fix: a header parameter of a function type used only during the construction (class Counter(fun i32() start) { i32 n = start() }) is a lend, not a field (spec 11.1.1)
-0.0.259: fix: top-level &@T values used by functions: &@i32 rw = 1 raised NullPointerException at its line; the declaration now makes the cell as a local does (H5, spec 12.7, 14.1)
-0.0.260: the free swap(prop, x) of 0.0.256 removed (the language has no such function: x, b.size = b.size, x swaps)
-0.0.261: copyFrom on collections of counted objects (H5: each copy is one more user); fix: a new source of copyFrom (v[0..1]!) ended (it leaked, objects too)
-0.0.262: a call straight out of a tuple part (H6): t.1(3), k.t.f(3), pair().1(5), items[0].1(6)
-0.0.263: counted and weak top-level variables of a library are a compile error (spec 16): declared only as fields of its classes
-0.0.264: fix: a map whose keys are a generic set failed in C (DF_HASH_NULL) when the program had no hmap
-0.0.265: a diamond of traits that call the constructor of the shared supertrait with different arguments is a compile error (spec 11.2)
-0.0.266: a trait as the type of the parent (F8, spec 12.5): class Mark(Shape s as parent); the list of the adopted children is a field of the trait
-0.0.267: types are declared only at namespace level (spec 11.1): a set inside a class is a compile error (no more Shop.Money)
-0.0.268: is with a generic type (F6): if h is Stack<i32> s { }, h is Container<string>
-0.0.269: a parent trait with placeholders (F6, spec 11.3.4): the child inherits them, fixes them with with or leaves them to its classes
-0.0.270: a, b = make() with a tuple result and a, b = ->t move the parts (F19); for (&fun f, ...) and &Pet p / x.0 = Pet(...) on struct-of-objects parts of tuple items (F12); fix: an object target of a multiple assignment never ended what it took (Dog a, i32 n = make())
-0.0.271: mutex rules (G1, spec 20.13): a reference to its data that escapes the enforce is an error, a blocking call inside is a level 1 warning, the locks are taken in the same order everywhere (error)
-0.0.272: fix: the opening brace on its own line for struct, Generic sets, field groups, accessor blocks and enforce (classes and functions already had it)
-0.0.273: a top-level mutex is a global of its namespace (G1, spec 20.13): the other files of the namespace use it with enforce
-0.0.274: every import is case-insensitive (spec 16.1): import root.console, import app.shapes.circle, import lib Shapes
-0.0.275: generic functions with &T parameters (f(&q)); value parameters of type char, r32 and r64 (H8, spec 11.3.3)
-0.0.276: promises of objects, arrays, tuples and function values in a branch (on p as x) and in the timeout block of a wait; &@T and &%T through the handle of a task (G2); static objects and collections written by threads, under a re-entrant lock for the whole statement (G7); weak results fun %T / fun &%T (spec 13.1), weak properties with accessor blocks, replacing a counted or weak property of a trait (H3); atEnd after a statement with locals declared with var or without a value (H13); fix: Class.staticField.method() was an unknown function; fix: var t = wait p of a tuple with objects leaked them
-0.0.277: global@, globals with references (spec 18.9): counted and weak parts given out through methods (fun @T, fun &@T, fun %T) and markers (@g.part, %g.part), the usage taken under the read lock of the global; a plain global refuses them (18.3, it let them through before); fix: top = &@n and m[k] = &@n were "feature not supported: Pointers"; fix: return n of the loop variable of a collection of counted objects gave the caller no usage of its own
-0.0.278: a line break inside a raw string is always \n: a \r of the source is dropped (spec 1.4), so a program reads the same text whatever the line ends of its files (the rawstrings test failed on GitHub, where the files are checked out with CRLF)
-0.0.279: a heap field (string, object, array, collection, function value) of a counted object read outside enforce: the chain runs under the lock of the object and what comes out is a copy (spec 12.7, H16: a reader borrowed the text while another thread freed it); the lock of a counted object knows its owner thread (no lock taken again by it); fix: a wait in the fair queues missed a wake that came while it served calls and slept 10 ms (G1 locks: mutex, semaphore, &@T)
 
 Done -----------------------
 

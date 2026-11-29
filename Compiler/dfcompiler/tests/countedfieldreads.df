@@ -1,0 +1,32 @@
+// heap fields of a counted object read outside enforce (spec 12.7): a copy taken under the lock of the object (a string copied, an object
+// cloned, an array or a collection copied); a chain that ends in a plain value or a call reads under the lock with no copy; inside enforce
+// the field is read directly
+import Root
+class Pet(string name) {
+  public string name
+  public i32 age = 3
+  unrestricted fun string hello() { return "hi " + name }
+} atEnd { Console.log($"  end pet {name}") }
+class Node(string start) {
+  public string name = start
+  public Pet pet = Pet("Rex")
+  public vec<i32> items = [1, 2, 3]
+}
+fun show(Pet p) { Console.log($"  show {p.name}") }
+fun go() {
+  &@Node n = Node("a")
+  string s = n.name
+  Console.log($"string {s} {n.name.len}")
+  Console.log($"age {n.pet.age} item {n.items[1]} hello {n.pet.hello()}")
+  Pet copy = n.pet
+  Console.log($"copy {copy.name}")
+  show(n.pet)
+  enforce n {
+    Pet inside = n.pet
+    Console.log($"inside {inside.name}")
+  }
+  vec<i32> its = n.items
+  Console.log($"items {its.len}")
+  Console.log("end of go")
+}
+go()

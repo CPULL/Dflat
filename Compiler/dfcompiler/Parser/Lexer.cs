@@ -414,7 +414,7 @@ public sealed class Lexer {
     Add(kind, src[start..pos], l, c);
   }
 
-  // `text`: a raw string (spec 1.4): nothing inside is an escape, `` is one backtick, line breaks are kept as written. It becomes the
+  // `text`: a raw string (spec 1.4): nothing inside is an escape, `` is one backtick, a line break is \n (a \r of the source is dropped). It becomes the
   // token of the ordinary string with the same text ("..." with \\, \" and the control characters escaped), so the rest reads it as usual
   void LexRaw(int l, int c) {
     Advance(); // `
@@ -430,6 +430,10 @@ public sealed class Lexer {
           break;
         }
         Advance();   // `` is one backtick
+      }
+      if (current == '\r') {
+        Advance();   // a line break is \n, whatever the line ends of the file (spec 1.4)
+        continue;
       }
       text.Append(current switch {
         '\\' => "\\\\",

@@ -378,6 +378,7 @@ public sealed partial class CodeGen {
   HashSet<Node> AddImplicitDrops(Frame frame, List<Node> statements) {
     var drops = new List<Node>();
     var owners = new HashSet<Node>();
+    NoteCountedHeapCopies(statements, frame.ParentScope);   // Dog d = n.pet of a counted n: a copy, the variable owns it (spec 12.7)
     foreach (var statement in statements.Where(statement => statement.Kind == "Decl" && (IsStringDecl(statement) || IsOwnedOptStringDecl(statement) || IsFunDecl(statement)))) {
       owners.Add(statement);
       drops.Add(StrDropNode(statement.Text!, statement));
@@ -456,7 +457,7 @@ public sealed partial class CodeGen {
       // an object a task, a thread or a call through the handle gives: the caller owns it (spec 20.1, 20.12)
       bool waited = init is { Kind: "Init" } && init.Children[0].Kind == "Wait" && ObjectTypeOf(statement) is string waitedType && (IsClass(waitedType) || waitedType == "var")
         && !WaitedLentCall(init.Children[0]);   // a lent result of a call through the handle is a borrow (spec 20.12)
-      if (!waited && !GuessOwnerInit(init)) {
+      if (!waited && !GuessOwnerInit(init) && !(init is { Kind: "Init" } && countedHeapCopies.Contains(init.Children[0]))) {
         continue;
       }
       declOwner[statement] = true;
@@ -704,7 +705,7 @@ public sealed partial class CodeGen {
   readonly HashSet<Node> mixedArrayDecls = new();
 
   // a value an array variable can own: a new array, a moved one (->a) or null
-  bool GivesOwnArray(Node value) => value.Kind is "Gift" or "Null" || IsNewArray(value);
+  bool GivesOwnArray(Node value) => value.Kind is "Gift" or "Null" || IsNewArray(value) || countedHeapCopies.Contains(value);
 
   // a value that is a new array nobody else holds: a literal, a clone, arr<T>[n], or a call of a function that returns a new array
   bool IsNewArray(Node? value) =>

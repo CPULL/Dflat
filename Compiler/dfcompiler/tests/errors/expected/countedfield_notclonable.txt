@@ -1,0 +1,1 @@
+countedfield_notclonable.df(8): error: this field of a counted object is read outside enforce, so it comes out as a copy, and Pet cannot be cloned: Pet is notclonable; read it inside enforce n { } (spec 12.7)

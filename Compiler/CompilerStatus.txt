@@ -1,4 +1,4 @@
-Compiler version 0.0.277 alpha for version 0.0.41 of the specs 2026/11/29
+Compiler version 0.0.279 alpha for version 0.0.41 of the specs 2026/11/29
 
 Changes from the previous version -----------------------
 readAsync on FileStream (stdlib 6.8.5) gives a promise<uns?> (spec 20.18, the first promise): one I/O thread of the runtime, the buffer held until the read is done, a promise taken once; read takes &buffer; fix: f(&array) refused when f has defaults left out
@@ -38,6 +38,8 @@ readAsync on FileStream (stdlib 6.8.5) gives a promise<uns?> (spec 20.18, the fi
 0.0.275: generic functions with &T parameters (f(&q)); value parameters of type char, r32 and r64 (H8, spec 11.3.3)
 0.0.276: promises of objects, arrays, tuples and function values in a branch (on p as x) and in the timeout block of a wait; &@T and &%T through the handle of a task (G2); static objects and collections written by threads, under a re-entrant lock for the whole statement (G7); weak results fun %T / fun &%T (spec 13.1), weak properties with accessor blocks, replacing a counted or weak property of a trait (H3); atEnd after a statement with locals declared with var or without a value (H13); fix: Class.staticField.method() was an unknown function; fix: var t = wait p of a tuple with objects leaked them
 0.0.277: global@, globals with references (spec 18.9): counted and weak parts given out through methods (fun @T, fun &@T, fun %T) and markers (@g.part, %g.part), the usage taken under the read lock of the global; a plain global refuses them (18.3, it let them through before); fix: top = &@n and m[k] = &@n were "feature not supported: Pointers"; fix: return n of the loop variable of a collection of counted objects gave the caller no usage of its own
+0.0.278: a line break inside a raw string is always \n: a \r of the source is dropped (spec 1.4), so a program reads the same text whatever the line ends of its files (the rawstrings test failed on GitHub, where the files are checked out with CRLF)
+0.0.279: a heap field (string, object, array, collection, function value) of a counted object read outside enforce: the chain runs under the lock of the object and what comes out is a copy (spec 12.7, H16: a reader borrowed the text while another thread freed it); the lock of a counted object knows its owner thread (no lock taken again by it); fix: a wait in the fair queues missed a wake that came while it served calls and slept 10 ms (G1 locks: mutex, semaphore, &@T)
 
 Done -----------------------
 
@@ -72,19 +74,19 @@ Silent exceptions (2026-10-19, spec 15 rewritten): a silent throw returns from i
 Bitfields (3.1.1): bitfield8/16/32/64, None, All, | & ^ _, set, clear, setAs, toggle, isSet, isAnySet (they return the new value), cast and transmute mask the undefined bits, toStr prints the flags; a bitfield is not nullable (undecided in the spec)
 Root.IO enums (17.6.4): DeleteOptions (bitfield8), OverwriteOptions, FileSystemObjectsType, FileWriteMode, StreamReadWriteAccessMode, StreamOpenMode, StreamSeekOrigin; written as fs.X (alias Root.IO as fs), Root.IO.X or the bare name
 File class (17.6.3): properties path, name, extension, parent, isDirectory, isFile, size, created, modified, accessed, isReadOnly; static and object exists, delete, copy / copyTo, move / moveTo, createDirectory, getAllFiles; getTempFile, getTempFileName, getTempDir, combinePaths; object readAll, readAllText, writeAll, writeAllText (all encodings). File.open is a shortcut for FileStream
-Stream and FileStream (stdlib 6.8): read, write, readByte, writeByte, seek, flush, close, canRead / canWrite / canSeek / hasLength, position, length; modes and open modes with their exceptions; closed at the end of the scope or with stream is atEnd. readMode / writeMode / openMode read-only properties. Not yet: Exclusive / Shared are accepted but not enforced, u64 stands for uns
+Stream and FileStream (stdlib 6.8): read, write, readByte, writeByte, seek, flush, close, canRead / canWrite / canSeek / hasLength, position, length; modes and open modes with their exceptions; closed at the end of the scope or with stream is atEnd. readMode / writeMode / openMode read-only properties.
 String formats (8.3): w / wc width in characters / columns, f fill, a< a^ a>, t<'marker' / t>'marker' (needs a width), cU cL cS cT, q, s sl sr; a width never cuts; wc uses an approximate table of wide East Asian and emoji ranges
 Reference parameters (13.1): &T x (read-only, no marker in the call) and (&)T x (writable, the call writes (&)x) for variables, fields, tuple fields and array items; also through another reference parameter; with overloads, named arguments and defaults (read-only only). tryParse still has its own library form
 A catch always names an exception type (catch Exception { } is the sinkhole of the non silent exceptions); the old shorthand catch ex { } is an error
-Preprocessor (spec 19.1, 2026/10/21): ##define ##if ##elseif ##else ##endif ##region ##endregion ##emiterror ##emitwarning, with the variables os cpu arch bits int uns real endian build exceptions ram version coptlev coptmode and the variables of the project file (CompilerVar). Project file .dsprj: source/root output target os cpu native-int cc emit-c coptlev coptmode build CompilerVar (the other options give "not built yet")
-Options of the compiler: the built ones (--output, --target, --os, --cpu, --native-int (32 and 64), --emit-c, --run, --cc, --version, --coptlev, --coptmode, --debug, --release) follow Compiler_Options.md: names not case sensitive, --run last, program arguments after --. The rest of the options and the .dsprj project file are defined in Compiler_Options.md and not built yet
+Preprocessor (spec 19.1, 2026/10/21): ##define ##if ##elseif ##else ##endif ##region ##endregion ##emiterror ##emitwarning, with the variables os cpu arch bits int uns real endian build exceptions ram version coptlev coptmode and the variables of the project file (CompilerVar). Project file .dsprj: source/root output target os cpu native-int cc emit-c coptlev coptmode build CompilerVar
+Options of the compiler: the built ones (--output, --target, --os, --cpu, --native-int (32 and 64), --emit-c, --run, --cc, --version, --coptlev, --coptmode, --debug, --release) follow Compiler_Options.md: names not case sensitive, --run last, program arguments after --
 Test runner: tests\run-tests.ps1 compares the output of every test program with tests\expected\<name>.txt, and the compiler errors of the programs in tests\errors (60 cases that must not compile) with tests\errors\expected
 Naming: the standard library functions are camelCase (Root.Console.log, Root.getArgs, Root.Time.now, Root.Random.int, Math.sqrt, string.trim, char.isDigit ...); namespaces and types stay PascalCase, constants UPPERCASE. aSin, aCos, aTan, aTan2 are accepted next to asin, acos, atan, atan2; Math.PI2 added
 Scope atEnd
 Entry point: top-level code, or main(), main(arr<string> args), main(string args...) with an int exit code
 Program arguments: Root.GetArgs(), --run -- args (UTF-8 on every target)
 Standard library: Console (log, logError, print, read without waiting, readLine, clear), Time (now, clock, sleep), Math, Math32 (PI, PI_HALF, E, SQRT2, R2D, D2R), Random (Seed, Int, Real, RealRange, Shuffle), Root.exit
-Root.ExecProcess (stdlib 7, 2026-10-25): run with RunResult, exec, getEnv; the Unix side is written but not compiled yet (no Linux headers here). Not yet: the Process object, ProcessEndBehavior
+Root.ExecProcess (stdlib 7, 2026-10-25): run with RunResult, exec, getEnv; the Unix side is written but not compiled yet (no Linux headers here).
 Root.IO paths (stdlib 6.2, 2026-10-25): getCurrentDir, setCurrentDir, getFullPath, getRelativePath
 lapse from a number (spec 3.4): milliseconds, integer = date lapse, real = clock lapse
 String functions (all of 4.2): Trim*, Substr, Replace, IndexOf, LastIndexOf, Contains, StartsWith, EndsWith, Split, ToLower, ToUpper, PadLeft, PadRight, ToCStr with StringEncoding; case-insensitive options, named arguments
@@ -94,81 +96,20 @@ date members and functions (3.3.1): year ... unixMilliseconds, DayOfWeek, date(s
 time (3.3.2): null as -1, members, time(string), time(i32), parse, add* with wrap, time - time, date + time, date - time
 Date and time formatting: toStr(format) and {value:format} with the letters of 8.4, parsing with the same letters
 var for variables and for-loop items
-.hash (6.2.1, 2026-10-27): natives, reals, strings (rapidhash V3, seed 0, folded for a 32-bit uns), nullables, date / time / clock / lapse, enums, tuples, objects (the default of each class: "Root.Class".hash $ the fields in memory order, an unstable field as its type name plus its name; override fun uns get_hash(), inherited as it is), collections (vec, list, map, arr, their iterators and views: the type name). Not yet: namespaces in the class names (always Root.), multi-type values, wide natives, Exception values, the Keyable check, the hash of a type (i32.hash)
+.hash (6.2.1, 2026-10-27): natives, reals, strings (rapidhash V3, seed 0, folded for a 32-bit uns), nullables, date / time / clock / lapse, enums, tuples, objects (the default of each class: "Root.Class".hash $ the fields in memory order, an unstable field as its type name plus its name; override fun uns get_hash(), inherited as it is), collections (vec, list, map, arr, their iterators and views: the type name).
 text[pos] reads a character
 
-Partial -----------------------
+Done in part (what is left is in TODO.md) -----------------------
 
-Arrays arr<T>: literals, arr<T>[size], index read/write with IndexOutOfRangeException, .len, for-in, has, indexOf, fill, clear, reverse, sort / sortUnstable (default order, SortDirection.ASC / DESC; numbers, bool, char, string, date, time, clock, lapse, enums), copyFrom (count or range form; an obvious misfit of constant indexes on arrays of known length is a compile error). Missing: sort with a lambda (no lambdas yet), sort and copyFrom of objects (a comparer, cloning), views and ranges as values, sized declarations (arr<T>[n] x), warning for elements read before fill
-Silent exceptions: library calls (date(string), time(...), (time)n) raise them only when a catch in the same function can handle them; catches in callers do not see them yet; custom silent exceptions are classes that implement SilentException (built)
-Strings: layout of spec 4.4 (single-block classes 0-7, literals class 11, moved class 13 read only); ownership and freeing (step b); changes in place (step c); block strings (step d; the iterator counter of the root is not used yet, the functions that are not block-aware read a flat copy). Still leaking (never a double free): the items of arrays (arrays are never freed), strings in tuples, var declarations of strings, a for-in over a new string left with return. An owner that ends or is assigned again while a borrow is alive: see PRIORITY 1, A
-Parsing: date.parse, time.parse and <integer or real type>.parse(text, default, format) (all of section 9 for numbers); tryParse for integers, reals, date and time with (&)variable (a library form, not general (&) parameters); no dec
+Arrays arr<T>: literals, arr<T>[size], index read/write with IndexOutOfRangeException, .len, for-in, has, indexOf, fill, clear, reverse, sort / sortUnstable (default order, SortDirection.ASC / DESC; numbers, bool, char, string, date, time, clock, lapse, enums), copyFrom (count or range form; an obvious misfit of constant indexes on arrays of known length is a compile error).
+Silent exceptions: library calls (date(string), time(...), (time)n) raise them only when a catch in the same function can handle them; custom silent exceptions are classes that implement SilentException (built)
+Strings: layout of spec 4.4 (single-block classes 0-7, literals class 11, moved class 13 read only); ownership and freeing (step b); changes in place (step c); block strings (step d; the iterator counter of the root is not used yet, the functions that are not block-aware read a flat copy).
+Parsing: date.parse, time.parse and <integer or real type>.parse(text, default, format) (all of section 9 for numbers); tryParse for integers, reals, date and time with (&)variable (a library form, not general (&) parameters)
 Formatting: dates and times (8.4), integers and reals (8.1, 8.2) and strings (8.3), all as toStr(format) and {x:format}; the other types (char, bool ...) ignore a spec with a warning
 Namespaces and imports (spec 16, 2026-10-28): multi-file projects (source= main.df, program.df or lib.df), import of a folder of the program or of an include= library, the namespace of each file checked against its folder (case-insensitive, or namespace local), overlapping roots and libraries inside Root are errors, top-level code and main only in the root file, errors and warnings name their file; names qualified by their namespace and the visibility of 16.1 (2026-11-12)
 Time zones: dates are UTC; z prints +0 and parses an offset
 
-Not yet -----------------------
-[ ] = to do; [n] = the build order set by the user, the lowest open number first; ! = needs a decision; !! = needs a specification. Built items leave this list (the git history keeps them)
-
-Multitasking (details in Specs/specs-progress.md, Multitasking)
-   [ ]!! G2 Properties through the handle of a task (design open)
-   [14]!! G6 Parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting)
-   [ ]!! G1 A mutex as a class field (not in spec 20.13; refused with "feature not supported")
-   [ ]! G7 Static objects written by threads: a borrow kept by a declaration at the top level of the program (locked for its statement only); a lent result of a static object returned by a function (copy it, or refuse it?)
-   [ ]!! D5 (parked 2026-11-26, the user designs it later) The lends that outlive the lender: the latent ownership transfer of 20.12 (tested: a thread that has a plain vec of a function that ended stops at the first use, with no message), in place of the temporary rule of the lends of a waited call (a wait past the timeout, it can make deadlocks); & parameters of the constructor of a task, Task(Filler, &buff), the example of 20.12
-   [ ] G8 hardKill() and the release of the locks of a hard-killed runnable (20.10): it needs the per-task heaps (20.12)
-   [ ] G9 asparent for tasks (20.11), per-task heaps (20.12)
-   [ ]!! G9 Not designed or parked: farm (20.5), pipe (20.6), chapter 21 (Process, PostOffice, MailBox), thread pool and priority
-
-What the compiler refuses ("feature not supported", "not built yet"), sorted by need; the user moves items
-
-Nice to have (when there is time)
- Classes and traits
-   [ ]! H2 A trait whose constructors do not all chain (spec 11.2 gives no rule)
-   [ ] H3 A weak result among several results (fun %T, i32 f())
- Counted and weak
-   [ ]! H5 = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
-   [ ]!! H5 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
- Values
-   [ ]! F17 Set values: a string or object member inside a tuple or a collection; read as an object or a tuple type; keys of sets whose members are not exact natives
-   [ ]!! H14 Enums with struct values
- Generics
-   [ ] H8 Value parameters of r16, r128 and dec (the types do not exist yet)
-   [ ]!! H8 where on "another type expression" (spec 11.3.1 names it, with no example)
- Globals and compiled libraries
-   [ ] H9 Several targets on fields of two globals in one statement
-   [ ] H10 Compiled libraries: the traits of a library class, the fields of a library global, non-constant defaults in the interface
-   [ ]! H15 global@ (18.9): the lock of a part ranks after the lock of its global (calling the global while holding the lock of one of its parts: raise at once, a compile error when visible); not written in the spec yet
-   [ ]! H16 12.7 "a read without the lock sees a valid state": a string field of a &@T object read without the lock while another thread replaces it (the old text is freed); check the runtime, decide the rule
- Pointers and handles
-   [ ]!! H11 Pointers to collections, strings, string variables, fields of objects, list items, structs that hold strings or objects; pointers inside collections and tuples; a pointer stored outside a variable; pointer fields; a pointer to a const that is not a literal; bounds in parameter and result types
-   [ ]! H12 Handles inside tuples or collections; the other handle parameter forms
- Statements
-   [ ] H13 atEnd after a statement: var among several targets (var a, var b = two()), var of a counted or weak value
-
-Not now
-   [ ] i128, i256, u128, u256, r16, r128; literals wider than 64 bits
-   [ ] dec
-   [ ] C interop corners: callbacks in struct fields or returned by C; pointers to pointers or to strings given to or returned by C; volatile parameters; a bool buffer in a struct<fixed>
-   [ ] The transmutes between the type pairs not built
-
-Exceptions records are released (2026-10-19: catch end, replaced by another, ignored silent; check with DF_EXC_COUNT=1). Silent operations of the language (overflow of + - * -x ++ --, casts that do not fit) are raised only where a catch of the same function handles them (2026-10-19, test silentops). Exceptions to do: static records for silent exceptions without fields, (char) with an invalid code point, (done: an unhandled non-silent exception inside atEnd is a panic), constructors that return (null, error). Library exception lists: not needed (spec 15.8).
-
-Generics: definition-time checking of bodies
-dfoot (7c); vec, list, map, hmap, set and hset are built in part (see below)
-Ownership, move, copy, refcount
-Move parameters on non-objects, volatile references, reference parameters on constructors, (&) borrows that replace an object
-Lambdas and captures: the rest of spec 13.3.6 (counted and weak captures, &a of strings and arrays, modes in function types, function types in fields and collections, f1!, the &a lock)
-Pointers: steps 1 to 3 built (0.0.137-0.0.139alpha). Root.Alignment values are not compile-time constants yet (array sizes, value parameters), cache is always 64 (no compiler option). Step 4 built (0.0.140alpha); not in it: *T to &*T in unsafe code (its form is open), a pointer to a local const that is not an integer literal, calls to unsafe functions are not restricted (only unsafe classes are). Step 5 built (0.0.141alpha): all five pointer steps are done. Left: callbacks (pointer.to(f(...))), *arr<T> parameters, pointers to pointers given to C. Not built: pointers in fields, collections and tuples, pointers to objects, strings and fields of objects, a pointer to the item of a list node, the lock of an arr given to a pointer by assignment (only declarations lock it)
-Alignment, volatile; addr is built only as the opaque handle of spec 15.9 (no arithmetic, no printing)
-128/256-bit ints, r16/r128
-dec
-real (native size), --native-real, --native-addr; --native-int with 8, 16, 128, 256; the cpus of spec 19.1 other than x86, x64, arm64 (int and uns are done: native size, main may return int and gives an i32 exit code)
-parse of dec
-Compiled libraries (spec 15.8)
-TextStream, MemoryStream, ConsoleStream, async read / write, array views as buffers
-DateTime library (CalendarDate, ZonedDateTime)
-Runtime without C library
+Exceptions records are released (2026-10-19: catch end, replaced by another, ignored silent; check with DF_EXC_COUNT=1). Silent operations of the language (overflow of + - * -x ++ --, casts that do not fit) are raised only where a catch of the same function handles them (2026-10-19, test silentops).
 
 
 Classes and traits (spec 0.0.8, section 11, 12, 14.2) -----------------------
@@ -226,8 +167,7 @@ Phase 3  Traits                                                    DONE
   spec 11.2 (user 2026-11-29): a trait field starts with its default value, 0 or null, as a class field
   DONE (checked 2026-11-29): the diamond error for two defaults, generic traits, placeholders, trait constructors that chain to the parent
   trait, a trait replacing a function of its parent trait. Static properties in traits are refused (spec 11.2 has none).
-  limit: static / specific dispatch is not chosen (always dynamic)
-Phase 4  Ownership                                                 IN PROGRESS
+Phase 4  Ownership                                                 DONE (what is left is in TODO.md)
  4a  one owner, destruction, moves                                 DONE
   an object variable owns what it is given a new object or a ->x for; "T x = y" borrows; parameters borrow; fields own;
   a function returns objects that move (a new object, ->x, an owned local) or objects that borrow (a field, a parameter): the
@@ -245,7 +185,7 @@ Phase 4  Ownership                                                 IN PROGRESS
   DONE (checked 2026-11-29): temporaries inside an expression end after the statement, objects in arrays and tuples are owned and end,
   a static field ends its old value and its last one at the end, atEnd after other statements; use after a move in the same block is a
   compile error (4c), elsewhere it is found when it runs (NullPointerException, spec 12.4); borrowing lambdas: spec 13.3.4
- 4b  reference counting (spec 12.7), .clone(), x! copy                                                                 DONE (except counted fields in a field group)
+ 4b  reference counting (spec 12.7), .clone(), x! copy                                                                 DONE
   part A (2026-11-07, 0.0.64alpha): ->k.field, counted multiple assignments, counted locals in atEnd and destructor fragments, static counted
   fields, arr<@T>, sort / resize / fillAtCapacity / getIterator and views on counted collections, c[a..b]!, tuple field clones (no objects);
   part B (2026-11-07, 0.0.65alpha): ->pack[i] into counted receivers, ->rc into plain receivers is an error, read-only @T (unrestricted methods
@@ -285,7 +225,7 @@ Phase 5  Equality                                                  DONE
   null is handled before equals / the operator are called; every path of equals must return (checked even if unused)
   warnings: L2 equals and operator == both defined, L3 a check that an earlier check already answered (this T)
   the warning for hash collections: none, by the spec (11.1.3, "No warning"); trait-typed left operands use the operator == declared
-  in the trait (DONE, checked 2026-11-29); limit: with only an equals in the class they compare by identity;
+  in the trait (DONE, checked 2026-11-29);
   the operator == is an ordinary function (virtual, overridable)
 Phase 6  Custom exception classes                                  DONE
   class MyException(i32 code) : Exception { }; the constructor takes the message first (optional), then the fields (also optional)
@@ -295,7 +235,7 @@ Phase 6  Custom exception classes                                  DONE
   exception does nothing when no catch of the function can handle it (a catch Exception does not); standard silent ones are caught by the trait too
   DONE (checked 2026-11-29): a parent exception class with fields is extended (tests exceptionparams). A silent exception is only
   seen by the catches of its own function
-Phase 7  Generics (spec 11.3)                                     IN PROGRESS
+Phase 7  Generics (spec 11.3)                                     DONE (what is left is in TODO.md)
  7a  generic functions and classes                                 DONE (tests/generics.df; older tests unchanged)
   fun Item min<Item : Numeric>(...), class Stack<Item>, explicit arguments min<u8>(3, 5) and Stack<i32>(), inference from the arguments
   (also through arr<T>, tuples, Stack<T> and variadic T...); one copy per list of type arguments, made by copying the tree with the
@@ -322,7 +262,7 @@ Phase 7  Generics (spec 11.3)                                     IN PROGRESS
      DONE (checked 2026-11-29): v!, c[a..b]!, writableNext, sort(lambda), for &T x, the options --double-grow-limit / further-grow-factor,
      the counter on arr (side table, 0.0.129alpha), get_view and read_pos of custom collections
      (tests customindex), the iterator of arr (tests arriterators); getIterator in Collection<Item>: not in the spec (6.7, each sub-trait
-     declares its own); not checked: the compile-time proof of a change in a loop
+     declares its own)
      2026-10-25 (spec 0.0.15): the counter is the private field iteratorCounter of the trait Collection (executeAfter of getIterator and releaseIterator); custom
      collections get it, but no changing method of the traits carries an executeBefore yet (add, remove ... are not trait methods)
      map step 1 DONE 2026-10-26 (spec 0.0.16: 6.8.4, 6.8.4.1; tests map, errors/map_*): class map<K, V> : MapCollection<K, V> in VecPrelude over the C B+ tree of RuntimeMap.cs;
@@ -353,9 +293,5 @@ Phase 7  Generics (spec 11.3)                                     IN PROGRESS
 Decisions: operator is "fun bool ==(V o)"; only primary constructors for now; default toStr is
 "Px { a: Py{}, b: 3, c: BTree{}, ... }" (first 3 fields, one level, "..." when there are more);
 a function without a body is virtual and is usable only in traits.
-
-
-
-
 
 

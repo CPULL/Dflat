@@ -2059,6 +2059,9 @@ public sealed partial class CodeGen {
     if (n.Kind == "Call" && n.Children.Count > 1 && n.Children[1].Children is [{ Kind: "FunRef" } funRef] && PointerToCallNode(n, scope)) {
       return FunRefPointer(funRef, scope, expected);   // pointer.to(onKey(i32)): the expected callback type gives the convention (spec 22)
     }
+    if (n.Kind is "Member" or "Index" or "Call" && !readingUnderObjectLock && CountedHeapChainRead(n, scope, expected) is Expr heapRead) {
+      return heapRead;   // a heap field of a counted object read outside enforce: under its lock, a copy (spec 12.7, CodeGen.CountedReads.cs)
+    }
     if (globalReads.TryGetValue(n, out var readGlobal) && wrappingGlobal.Add(n)) {
       try {
         return GlobalReadExpr(n, readGlobal.Global, readGlobal.Write, scope, expected);   // g.f under the lock (spec 18.3)

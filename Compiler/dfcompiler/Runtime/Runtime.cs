@@ -1968,6 +1968,10 @@ static bool df_fq_acquire(const void* key, bool (*take)(void* obj, int64_t want)
       df_serve_hook(serve);
     }
     df_mutex_lock(&df_fq_lock);
+    if (df_fq_first(&n) && take(obj, want)) {
+      got = true;   /* freed while the calls were served: its wake came before this sleep, so it is taken now */
+      break;
+    }
     int64_t slice = left < 10 ? left : 10;   /* short: the calls to serve and the cancel signal are seen */
 #ifdef _WIN32
     SleepConditionVariableSRW(&df_fq_changed, &df_fq_lock, (DWORD)slice, 0);
@@ -2081,7 +2085,7 @@ static void df_sem_give(df_sem* s, int64_t n) {
 /* reference counting (spec 12.7, the Rust Rc model): a counted variable holds the counting block of its object; the counting system owns the
    object and each holder is a user. The last release ends the object; the block stays while weak references need it. A null variable holds
    no block (NULL) and no usage */
-typedef struct df_rc { df_uns users; df_uns weaks; void* obj; bool locked; int64_t timeout; uint8_t kind; } df_rc;   /* kind: 0 an object, 1 a value cell, 2 a string cell */
+typedef struct df_rc { df_uns users; df_uns weaks; void* obj; bool locked; int64_t timeout; uint8_t kind; uintptr_t owner; } df_rc;   /* owner: the thread that holds the lock (0: free) */   /* kind: 0 an object, 1 a value cell, 2 a string cell */
 
 static df_rc* df_rc_new(void* obj) {
   if (obj == NULL) {
@@ -2094,6 +2098,7 @@ static df_rc* df_rc_new(void* obj) {
   rc->locked = false;
   rc->timeout = 0;
   rc->kind = 0;
+  rc->owner = 0;
   return rc;
 }
 
@@ -2203,6 +2208,7 @@ static bool df_rc_lock(df_rc* rc, int64_t ms) {
   }
   rc->locked = true;
 #endif
+  DF_ATOMIC_STORE(rc->owner, (uintptr_t)&df_thread_mark);
   DF_ATOMIC_ADD(rc->users, 1);
   return true;
 }
@@ -2210,11 +2216,32 @@ static bool df_rc_lock(df_rc* rc, int64_t ms) {
 static void df_rc_release(df_rc* rc);
 
 static void df_rc_unlock(df_rc* rc) {
+  DF_ATOMIC_STORE(rc->owner, (uintptr_t)0);
   DF_ATOMIC_STORE(rc->locked, false);
 #ifdef DF_TASKS
   df_fq_wake();
 #endif
   df_rc_release(rc);
+}
+
+/* a read of a field held on the heap (a string, an object, an array, a collection) of a counted object, outside enforce (spec 12.7): it is
+   copied under the lock of the object, so a write of another thread cannot free it during the copy. The wait has no limit (a write holds
+   the lock only for its block); the thread that holds the lock already reads at once. Without threads nothing can write meanwhile */
+static bool df_rc_read_lock(df_rc* rc) {
+#ifdef DF_TASKS
+  if (rc == NULL || DF_ATOMIC_LOAD(rc->owner) == (uintptr_t)&df_thread_mark) {
+    return false;
+  }
+  while (!df_rc_lock(rc, 1000)) {
+    if (DF_ATOMIC_LOAD(rc->users) == 0 || DF_CANCEL_ASKED()) {
+      return false;   /* the object is gone (the read raises), or the runnable is asked to stop */
+    }
+  }
+  return true;
+#else
+  (void)rc;
+  return false;
+#endif
 }
 
 /* a write through a &@T needs its lock (spec 12.7) */

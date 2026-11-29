@@ -1,0 +1,8 @@
+import Root
+// a heap field of a counted object read outside enforce comes out as a copy: a class that cannot be cloned is read inside enforce (spec 12.7)
+notclonable class Pet(string name) { }
+class Node {
+  public Pet pet = Pet("Rex")
+}
+&@Node n = Node()
+Pet p = n.pet

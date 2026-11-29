@@ -1,0 +1,2 @@
+wrote 5000, read true
+---- exit code 0 ----

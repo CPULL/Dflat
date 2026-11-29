@@ -1,0 +1,11 @@
+string a 1
+age 3 item 2 hello hi Rex
+copy Rex
+  show Rex
+  end pet Rex
+inside Rex
+items 3
+end of go
+  end pet Rex
+  end pet Rex
+---- exit code 0 ----

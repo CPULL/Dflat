@@ -1,0 +1,33 @@
+// a heap field of a counted object read by one thread while another one replaces it (spec 12.7): the reader gets a copy taken under the
+// lock of the object, so the old text it reads is never freed under it
+import Root
+import Root.Tasks
+class Node(string start) {
+  public string name = start
+}
+fun i64 writer(&@Node n, i32 count) {
+  i32 i = 0
+  while i < count {
+    enforce n timeout 1000 { n.name = $"name number {i} with some length to need a heap block" }
+    i++
+  }
+  return count
+}
+fun i64 reader(@Node n, i32 count) {
+  i32 i = 0
+  i64 total = 0
+  while i < count {
+    string s = n.name
+    total += (i64)s.len
+    i++
+  }
+  return total
+}
+&@Node shared = Node("start")
+Thread<i64> w = Thread(writer, &@shared, 5000)
+Thread<i64> r = Thread(reader, @shared, 5000)
+w.start()
+r.start()
+i64 wrote = wait w timeout 60000 { -1 }
+i64 read = wait r timeout 60000 { -1 }
+Console.log($"wrote {wrote}, read {read > 0}")

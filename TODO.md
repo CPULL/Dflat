@@ -9,6 +9,24 @@ Things we should do
 - [not started] SIMD
 - [not started] embedding ASM and C
 - [not started] Entity Framework
+- [not started] Global input system
+
+### Next build
+
+- Imports (spec 16.1, changed 2026-11-29): only the namespace part of an import is case-insensitive; the imported name is written as declared (`import root.console` becomes a compile error; 0.0.274 accepts it). Tests to change with the build: importcase.df (`import root.console`, `import ROOT.MATH`) and projects/importcase/main.df (`import App.Shapes.circle, APP.shapes.TWICE`, `import root.console`): write the names as declared, and add error tests for the wrong case.
+
+- All required for the gfx library, in particular the special pointers required by Vulkan. Today we use a temp C lib but we should connect directly to Vulkan lib as soon as possible.
+
+Found while building gfx (2026-11-29), in the order they block it:
+- A qualified call inside a class that has a method of the same name finds the method: `gfx.glfw.createWindow(...)` in `GfxCtx` (which has its own `createWindow`) calls `GfxCtx.createWindow`. gfx works around it with a function outside the class
+- `internal` (16.1) reaches a namespace and its sub-namespaces, not its siblings: gfx.core cannot call the internal members of gfx.input, so the frame hooks of `Input` are public for now. A decision: a library-wide visibility, or gfx.input under gfx.core
+- `clock.seconds` (spec 3) is not built ("member 'seconds' of clock is not supported yet"); the gfx examples count the frames instead
+- Some ownership checks skip the functions of a compiled library (they look only at functions with a body): fixed for `&@T`, `&%T` and `&T` results; `->T` results and the other declaration checks of a library function still to go through
+- A variable named `pointer` (`&InputAction pointer = ...`) gives "'pointer' owns its object: give it a new object": `pointer` is the pointer type (12.1); the message should say so
+- Open (spec 22): whether a `.dfpack` also carries the libraries it requires (gfx.dfpack with glfw and gfxcore inside); today they are found by the scan (Sprite2D: libdirs=../../Source and ../../Libs)
+- An error in the C variadic part of a binding (its source block) points to the line of the built `.dflib`, not to the line of the `.dfbind`
+- A library build (`lib.df`) is not built by itself when a program imports it and its `.dflib` is missing or stale: only a `.dfbind` is (spec 22 says so; the tests build them first)
+- Libraries/Gfx/Old/Demo/demo.dsprj still writes include= (the old gfx, ignored)
 
 ## Details
 

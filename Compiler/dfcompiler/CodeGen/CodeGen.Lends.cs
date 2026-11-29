@@ -136,7 +136,7 @@ public sealed partial class CodeGen {
       return ReadOnlySource(started.Children[0], scope);   // a.start(): the handle itself (spec 20.1)
     }
     if (init.Kind == "Call") {
-      return CalleesOf(init) is { Count: > 0 } callees && callees.All(f => f.Writes.Contains(0)) ? null : "this value is lent read-only";
+      return CalleesOf(init, true) is { Count: > 0 } callees && callees.All(f => f.Writes.Contains(0)) ? null : "this value is lent read-only";
     }
     if (init.Kind == "Wait") {
       return WaitedWritableCall(init) ? null : "this value is lent read-only";   // wait t.edit() timeout n: a &T result through the handle (spec 20.12)
@@ -309,7 +309,7 @@ public sealed partial class CodeGen {
       throw Error($"a & result cannot lend global '{lentGlobal.Name}': return a copy, or give the value with -> (spec 18.3)", value);
     }
     if (value.Kind == "Call") {
-      if (CalleesOf(value) is { Count: > 0 } callees && callees.All(f => f.Writes.Contains(0))) {
+      if (CalleesOf(value, true) is { Count: > 0 } callees && callees.All(f => f.Writes.Contains(0))) {
         return;
       }
       throw Error("a & result lends what the function can write: this result is lent read-only by the call; return the place, or give a value with ->", value);

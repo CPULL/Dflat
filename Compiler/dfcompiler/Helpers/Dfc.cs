@@ -18,13 +18,13 @@ namespace dfcompiler;
 static class LibraryFiles {
   public sealed record Binary(string Target, string FileName, byte[] Data);
 
-  public static (string Interface, List<Binary> Binaries) ReadDfc(string path) {
+  public static (string Interface, List<Binary> Binaries) ReadDfc(string path, bool check = true) {
     var bytes = File.ReadAllBytes(path);
     int at = 0;
     string Line() {
       int end = Array.IndexOf(bytes, (byte)'\n', at);
       if (end < 0) {
-        throw new InvalidDataException($"{path}: not a compiled library (.dfc): a header line is not ended");
+        throw new InvalidDataException($"{path}: not a compiled library (.dfpack): a header line is not ended");
       }
       string text = Encoding.UTF8.GetString(bytes, at, end - at);
       at = end + 1;
@@ -32,7 +32,7 @@ static class LibraryFiles {
     }
     byte[] Take(long count) {
       if (count < 0 || at + count > bytes.Length) {
-        throw new InvalidDataException($"{path}: the compiled library (.dfc) is cut short");
+        throw new InvalidDataException($"{path}: the compiled library (.dfpack) is cut short");
       }
       var part = bytes.AsSpan(at, (int)count).ToArray();
       at += (int)count;
@@ -41,10 +41,10 @@ static class LibraryFiles {
     long Number(string line, string key) {
       var parts = line.Split(' ');
       return parts.Length == 2 && parts[0] == key && long.TryParse(parts[1], out long value) ? value
-        : throw new InvalidDataException($"{path}: not a compiled library (.dfc): '{key} <number>' expected, found '{line}'");
+        : throw new InvalidDataException($"{path}: not a compiled library (.dfpack): '{key} <number>' expected, found '{line}'");
     }
     if (Line() != "DFC 1") {
-      throw new InvalidDataException($"{path}: not a compiled library (.dfc): it starts with DFC 1");
+      throw new InvalidDataException($"{path}: not a compiled library (.dfpack): it starts with DFC 1");
     }
     string iface = Encoding.UTF8.GetString(Take(Number(Line(), "interface")));
     long count = Number(Line(), "targets");
@@ -52,7 +52,7 @@ static class LibraryFiles {
     for (long index = 0; index < count; index++) {
       var parts = Line().Split(' ');
       if (parts.Length != 5 || parts[0] != "binary" || !long.TryParse(parts[3], out long size) || parts[4].Length != 64) {
-        throw new InvalidDataException($"{path}: not a compiled library (.dfc): 'binary <target> <file> <size> <sha-256>' expected");
+        throw new InvalidDataException($"{path}: not a compiled library (.dfpack): 'binary <target> <file> <size> <sha-256>' expected");
       }
       table.Add((parts[1], parts[2], size, parts[4].ToLowerInvariant()));
     }
@@ -60,8 +60,8 @@ static class LibraryFiles {
     foreach (var entry in table) {
       var data = Take(entry.Size);
       // the checksum of each binary: a file damaged or changed after the build is refused (spec 15.8)
-      if (Sha256(data) != entry.Sha) {
-        throw new InvalidDataException($"{path}: the binary of {entry.Target} ({entry.FileName}) does not match its sha-256: the .dfc is damaged or was changed after the build");
+      if (check && Sha256(data) != entry.Sha) {
+        throw new InvalidDataException($"{path}: the binary of {entry.Target} ({entry.FileName}) does not match its sha-256: the .dfpack is damaged or was changed after the build");
       }
       binaries.Add(new Binary(entry.Target, entry.FileName, data));
     }

@@ -1,0 +1,14 @@
+// gfx.g2d (specs-gfx-g2d.md): the 2D nodes. FIRST IMPLEMENTATION: Sprite and FramedSprite; the draw order (3.6) is in gfx.core.
+// Not yet: Label, Canvas.
+namespace gfx.g2d
+import gfx.core
+
+public class Sprite(@Texture texture) : Node2D {
+  public @Texture texture
+}
+
+public class FramedSprite(@Texture texture, r32 uvWidth, r32 uvHeight) : Node2D {
+  public @Texture texture
+  public texel { r32 uvWidth = uvWidth, r32 uvHeight = uvHeight }   // UV coordinates 0.5, 0.5 give 4 frames
+  public u32 frame
+}

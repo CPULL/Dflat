@@ -1,0 +1,3 @@
+name=SpriteCore
+source=main.df
+libdirs=../../Libs

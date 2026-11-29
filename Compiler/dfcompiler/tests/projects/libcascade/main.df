@@ -1,0 +1,8 @@
+// import lib cascade (spec 22): the program imports wrap only; wrap requires the binding dfcalc, built and linked by itself
+namespace app
+import Root
+import lib wrap
+
+arr<i32> values = [1, 2, 3, 4]
+Console.log(twiceSum(values))
+Console.log(product(6, 7))

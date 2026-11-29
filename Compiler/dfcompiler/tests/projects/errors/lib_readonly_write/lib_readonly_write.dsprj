@@ -1,2 +1,2 @@
 source=main.df
-include=prp
+libdirs=prp

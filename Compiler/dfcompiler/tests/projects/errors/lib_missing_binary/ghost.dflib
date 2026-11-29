@@ -1,7 +1,17 @@
-// the binary a LibName line names is not in libpath/<target>/ (spec 22)
-Name: ghost
-Namespace: tests.ghost
-LibName, win-*, static: ghost.lib
-LibName, linux-*, static: libghost.a
-
-native i32 ghost_value()
+DFLIB {
+ compiler: 0.0.283alpha
+ library: ghost
+ namespace: tests.ghost
+ runtime: 
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ binpath: libs
+ LibName, win-*, static: ghost.lib
+ LibName, linux-*, static: libghost.a
+}
+namespace tests.ghost
+public fun i32 ghost_value() -> f_ghost_dfx_ghost_value
+ids -> df_libids_ghost
+atLibStart -> df_libstart_ghost
+atEnd -> df_libend_ghost

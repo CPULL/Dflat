@@ -1,0 +1,20 @@
+DFLIB {
+ compiler: 0.0.283alpha
+ library: cnt
+ namespace: cnt
+ runtime: 
+ stdlib: 
+}
+namespace cnt
+class Counter -> df_cls_cnt__Counter {
+  layout-win-x64: { const df_class* cls; }
+  public static i32 made -> s_cnt_Counter_made
+  public static string label -> s_cnt_Counter_label
+  public static const i32 LIMIT -> s_cnt_Counter_LIMIT
+  public static fun i32 total() -> f_cnt_Counter_total
+  public static fun ->string describe() -> f_cnt_Counter_describe
+  public Counter() -> f_cnt_Counter
+}
+ids -> df_libids_cnt
+atLibStart -> df_libstart_cnt
+atEnd -> df_libend_cnt

@@ -1,19 +1,28 @@
-// callbacks (spec 22): csrc/dfcallbacks.c
-Name: dfcallbacks
-Namespace: tests.dfcallbacks
-Convention: cdecl
-LibName, win-*, static: dfcallbacks.lib
-LibName, linux-*, static: libdfcallbacks.a
-
-public struct<fixed> Point { r32 x, r32 y }
-
-// the types of the callbacks: the library convention, or the one in brackets
-alias fun i32(i32, i32) as Combine
-alias [stdcall] fun i64(*char, i64) as Visit
-alias fun(r64) as Notify
-alias fun r32(Point) as Measure
-
-native i32 dfc_apply(pointer<Combine> fn, i32 a, i32 b)
-native i32 dfc_each(pointer<Visit> fn, i64 data)
-native dfc_notify(pointer<Notify> fn, r64 value)
-native r32 dfc_measure(pointer<Measure> fn, r32 x, r32 y)
+DFLIB {
+ compiler: 0.0.283alpha
+ library: dfcallbacks
+ namespace: tests.dfcallbacks
+ runtime: 
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ binpath: libs
+ LibName, win-*, static: dfcallbacks.lib
+ LibName, linux-*, static: libdfcallbacks.a
+}
+namespace tests.dfcallbacks
+alias [cdecl] fun i32(i32, i32) as Combine
+alias [stdcall] fun i64(pointer<char>, i64) as Visit
+alias [cdecl] fun(r64) as Notify
+alias [cdecl] fun r32(Point) as Measure
+public struct<fixed> Point {
+  r32 x,
+  r32 y
+}
+public fun i32 dfc_apply(pointer<Combine> fn, i32 a, i32 b) -> f_dfcallbacks_dfx_dfc_apply
+public fun i32 dfc_each(pointer<Visit> fn, i64 data) -> f_dfcallbacks_dfx_dfc_each
+public fun dfc_notify(pointer<Notify> fn, r64 value) -> f_dfcallbacks_dfx_dfc_notify
+public fun r32 dfc_measure(pointer<Measure> fn, r32 x, r32 y) -> f_dfcallbacks_dfx_dfc_measure
+ids -> df_libids_dfcallbacks
+atLibStart -> df_libstart_dfcallbacks
+atEnd -> df_libend_dfcallbacks

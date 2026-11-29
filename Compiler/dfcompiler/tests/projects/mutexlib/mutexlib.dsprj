@@ -1,3 +1,3 @@
 ; a mutex in lib.df is a variable of the library, seen by every file of its namespace (spec 20.13, 16)
 source=main.df
-include=cnt
+libdirs=cnt

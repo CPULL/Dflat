@@ -1,0 +1,23 @@
+DFLIB {
+ compiler: 0.0.283alpha
+ library: prp
+ namespace: prp
+ runtime: 
+ stdlib: 
+}
+namespace prp
+class Gauge -> df_cls_prp__Gauge {
+  layout-win-x64: { const df_class* cls; int32_t m_raw; int32_t m_made; int32_t m_level; int32_t m_peek; }
+  public readonly i32 made
+  public i32 level property RW
+  public i32 peek property R
+  public static i32 count property R -> s_prp_Gauge_count
+  public fun i32 get_level() -> f_prp_Gauge_get_level
+  public fun set_level(i32 value) -> f_prp_Gauge_set_level
+  public fun i32 get_peek() -> f_prp_Gauge_get_peek
+  public static fun i32 get_count() -> f_prp_Gauge_get_count
+  public Gauge() -> f_prp_Gauge
+}
+ids -> df_libids_prp
+atLibStart -> df_libstart_prp
+atEnd -> df_libend_prp

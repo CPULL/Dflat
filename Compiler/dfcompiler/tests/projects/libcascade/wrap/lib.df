@@ -1,0 +1,10 @@
+// a Dflat library over the dfcalc binding (spec 22): its interface requires dfcalc, so a program that imports it links dfcalc too
+namespace tests.wrap
+import lib dfcalc
+
+public fun i32 twiceSum(arr<i32> values) {
+  return dfc_add(sum(values), sum(values))
+}
+public fun i32 product(i32 a, i32 b) {
+  return times(a, b)
+}

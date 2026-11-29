@@ -1,6 +1,10 @@
-Compiler version 0.0.279 alpha for version 0.0.41 of the specs 2026/11/29
+Compiler version 0.0.283 alpha for version 0.0.41 of the specs 2026/11/29
 
 Changes from the previous version -----------------------
+0.0.283: library files (spec 22, 15.8): the C binding is a .dfbind, built into a .dflib (the interface, was .dfi) and <name>.dfbind.lib, by dfcompiler x.dfbind or by itself when missing, stale or built by another compiler; .dfpack (was .dfc); libraries found by name in the project folder and its subfolders and in libdirs= / --libdirs (include= and libpath= are errors that name the new keys); binpath: in the .dfbind header; requires: lines, import lib links what a library requires at any depth (a gfx program imports only lib gfx); the interface carries handles, callback types, constants, C variables, struct buffers, unsafe, and the C variadic part as source
+0.0.282: the interface of a compiled library (spec 15.8) writes what gfx exports: traits with their fields and methods (default bodies exported with their symbol), public structs with their methods, the markers of counted and weak fields (@T, &@T, %T, &%T), field groups, the imports between its namespaces; the C bindings (.dflib) it uses stay out of it; a &@T, &%T or &T result of a library function is read/write in the program (it was read-only); a handle given (->) to a class header parameter; the gfx steps hardcoded in the compiler (NativeLibraries, keys vulkan-sdk= and glfw=) removed: gfx is a compiled library with its .dflib files
+0.0.281: the executable takes the name of the project (name=), else of the project file, else of the source file (it was always the source file: a project gave main.exe); an output that ends with a separator is a folder that receives it (it was "not built yet")
+0.0.280: .dflib header key Credits: (spec 22): the authors, the license and the links of the library on one line; the // of the links are text, not a comment
 
 Done -----------------------
 

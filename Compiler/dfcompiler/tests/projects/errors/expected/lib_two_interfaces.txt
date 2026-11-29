@@ -1,1 +1,1 @@
-lib_two_interfaces.dsprj: error: the library folder both has more than one interface (.dfi, .dfc): both.dfc, both.dfi (spec 15.8)
+main.df(3): error: two libraries both: both/both.dflib and both/both.dfpack (spec 22)

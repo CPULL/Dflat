@@ -1,1 +1,1 @@
-main.df(3): error: no .dflib with Name: nothere in the project folder (spec 22)
+main.df(3): error: no library nothere (.dflib, .dfpack or .dfbind) in the project folder or in the libdirs folders (spec 22)

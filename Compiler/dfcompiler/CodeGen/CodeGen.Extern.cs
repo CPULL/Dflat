@@ -176,6 +176,7 @@ public sealed partial class CodeGen {
   sealed record NativeVariable(string Type, string Symbol, bool Writable);
 
   readonly Dictionary<string, NativeVariable> nativeVars = new();
+  readonly List<Node> funNodesWithNativeVar = new();   // their declarations, for the interface of a built binding
   readonly StringBuilder nativeVarDecls = new();
 
   // the Fun nodes LowerVariables made for T x -> native T x: a variable, not a function
@@ -188,6 +189,7 @@ public sealed partial class CodeGen {
       throw Error($"a C variable is a number, bool, addr or a handle, not {DisplayName(type)} (spec 22)", statement);
     }
     nativeVars[statement.Text!] = new NativeVariable(type, marker.Text!, marker.Children.Any(child => child.Kind == "ReadWrite"));
+    funNodesWithNativeVar.Add(statement);
     nativeVarDecls.Append($"extern {CType(type)} {marker.Text};\n");
     return true;
   }

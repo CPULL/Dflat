@@ -1,0 +1,17 @@
+DFLIB {
+ compiler: 0.0.283alpha
+ library: loc
+ namespace: loc
+ runtime: 
+ stdlib: vec<(u32,bool)>,vec<u32>,vecIterator<(u32,bool)>,vecIterator<u32>
+}
+namespace loc
+class Box -> df_cls_loc__Box {
+  layout-win-x64: { const df_class* cls; c_vec__Pair* m_pairs; c_vec__Bag* m_bags; c_vec___u32_bool_* m_marks; }
+  public fun add(u32 a) -> f_loc_Box_add error
+  public fun u32 total() -> f_loc_Box_total error
+  public Box() -> f_loc_Box
+}
+ids -> df_libids_loc
+atLibStart -> df_libstart_loc
+atEnd -> df_libend_loc

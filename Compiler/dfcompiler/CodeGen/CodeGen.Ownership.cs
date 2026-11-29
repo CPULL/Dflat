@@ -792,7 +792,8 @@ public sealed partial class CodeGen {
   }
 
   // the functions a call can reach, by name (every overload, every class with that method); empty for the functions of the runtime
-  List<FunSig> CalleesOf(Node call) {
+  // withImported: also the functions of compiled libraries (their declarations: what they give, not how their bodies use the arguments)
+  List<FunSig> CalleesOf(Node call, bool withImported = false) {
     var callee = call.Children[0];
     string? name = callee.Kind is "Name" or "Member" ? callee.Text : null;
     if (name == null) {
@@ -801,7 +802,7 @@ public sealed partial class CodeGen {
     int count = call.Children.Count > 1 ? call.Children[1].Children.Count : 0;
     return funs.Values.SelectMany(list => list)
       .Where(f => (f.Name == name || f.Name.EndsWith("." + name)) && count <= f.Params.Count && f.Params.Skip(count).All(p => p.Default != null)
-        && !f.IsExtern && !f.IsImported && !f.IsAbstract).ToList();   // the parameters left out have a default
+        && !f.IsExtern && (withImported || !f.IsImported) && !f.IsAbstract).ToList();   // the parameters left out have a default
   }
 
   // plain: the array has plain items, so a ->arr<T> (or ->T) parameter gets a copy of it and the argument is only read
@@ -1173,7 +1174,7 @@ public sealed partial class CodeGen {
     if (node.Kind == "Decl" && !IsCountedDecl(node) && node.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind)) is { Kind: "Type", Text: "var", Children.Count: 0 }
         && node.Children.FirstOrDefault(child => child.Kind == "Init")?.Children[0] is { Kind: "Call" } call && CallReturnsCounted(call)) {
       node.Add(Synthetic("Counted", node));
-      if (CalleesOf(call) is { Count: > 0 } callees && callees.All(f => f.RetWritable)) {
+      if (CalleesOf(call, true) is { Count: > 0 } callees && callees.All(f => f.RetWritable)) {
         node.Add(Synthetic("ReadWrite", node));   // var x = make() with fun &@T make(): x is &@T
       }
     } else if (node.Kind == "Decl" && !node.Children.Any(child => child.Kind == "Weak") && node.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind)) is { Kind: "Type", Text: "var", Children.Count: 0 }
@@ -1183,7 +1184,7 @@ public sealed partial class CodeGen {
       // weak variable; &%T with fun &%T or a &%T property (spec 13.1, 11.1.4, 12.7)
       node.Add(Synthetic("Weak", node));
       weakInit.Kind = "WeakInit";
-      bool readWrite = weakValue.Kind == "Call" ? CalleesOf(weakValue) is { Count: > 0 } weakCallees && weakCallees.All(f => f.RetWritable)
+      bool readWrite = weakValue.Kind == "Call" ? CalleesOf(weakValue, true) is { Count: > 0 } weakCallees && weakCallees.All(f => f.RetWritable)
         : WeakPropertiesNamed(weakValue.Text)!.All(f => f.IsWritable);
       if (readWrite) {
         node.Add(Synthetic("ReadWrite", node));
@@ -1444,7 +1445,7 @@ public sealed partial class CodeGen {
         return false;
       }
     }
-    return CalleesOf(value) is { Count: > 0 } callees && callees.All(f => f.RetWritable);
+    return CalleesOf(value, true) is { Count: > 0 } callees && callees.All(f => f.RetWritable);   // fun &@T of a compiled library too
   }
 
   // x.name = v through a &@T x, or through the read/write usage of a &%T in its enforce: the lock must be held, otherwise the write raises
@@ -2049,7 +2050,7 @@ public sealed partial class CodeGen {
       var read = ExprOf(inner, scope);
       return IsWeakType(read.Type) ? (read, property.IsWritable) : null;
     }
-    if (inner.Kind != "Call" || !(CalleesOf(inner) is { Count: > 0 } callees && callees.All(f => IsWeakType(f.Ret)))) {
+    if (inner.Kind != "Call" || !(CalleesOf(inner, true) is { Count: > 0 } callees && callees.All(f => IsWeakType(f.Ret)))) {
       return null;
     }
     var got = ExprOf(inner, scope);

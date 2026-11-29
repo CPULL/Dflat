@@ -88,7 +88,7 @@ public sealed partial class CodeGen {
       if (node.Children.Any(child => child.Kind is "GenericParams" or "Where")) {
         throw NotSupported("Generic traits", node);
       }
-      traits[name] = new ClassInfo(name, node, traits.Count) { IsTrait = true };
+      traits[name] = new ClassInfo(name, node, traits.Count) { IsTrait = true, ImportedRecord = node.Children.FirstOrDefault(child => child.Kind == "ImportedRecord")?.Text };
     }
   }
 
@@ -262,7 +262,7 @@ public sealed partial class CodeGen {
       }
       var f = RegisterFun(member, null, trait)!;
       f.Class = trait;
-      f.IsAbstract = member.Children.Any(child => child.Kind == "NoBody");
+      f.IsAbstract = member.Children.Any(child => child.Kind == "NoBody") && !member.Children.Any(child => child.Kind == "Imported");   // a default body in a compiled library
       if (member.Text == "==") {
         // fun bool ==(Shape o) in a trait: required of its classes, called by the class of the left object (spec 11.2)
         CheckOperatorEquals(f, member);
@@ -628,7 +628,7 @@ public sealed partial class CodeGen {
     int index = trait.Fields.Where(f => !f.IsStatic).ToList().IndexOf(field);
     string temp = NewTemp();
     string ctype = field.IsCounted || field.IsWeak ? "df_rc*" : CType(field.Type);   // a counted property holds its counting block (spec 12.7)
-    return $"(*({{ void* {temp} = (void*)({objectCode}); ({ctype}*)((char*){temp} + df_impl_of({temp}, &df_trait_{trait.Name})->offsets[{index}]); }}))";
+    return $"(*({{ void* {temp} = (void*)({objectCode}); ({ctype}*)((char*){temp} + df_impl_of({temp}, &{trait.TraitSymbol})->offsets[{index}]); }}))";
   }
 
   // TraitName.name(args) inside a class that implements the trait: the function of the trait itself
@@ -753,7 +753,11 @@ public sealed partial class CodeGen {
 
   void EmitTraitTables() {
     foreach (var trait in traitOrder) {
-      classCode.Append($"static const df_trait df_trait_{trait.Name} = {{ {2048 + trait.Index}, \"{trait.Name}\" }};\n");
+      if (trait.IsImported) {
+        classCode.Append($"extern const df_trait {trait.TraitSymbol};   /* a trait of a compiled library: its descriptor is the library's (spec 15.8) */\n");
+        continue;
+      }
+      classCode.Append($"static const df_trait {trait.TraitSymbol} = {{ {2048 + trait.Index}, \"{trait.Name}\" }};\n");
     }
     classCode.Append('\n');
   }
@@ -777,7 +781,7 @@ public sealed partial class CodeGen {
         offsets = $"df_of_{cls.Name}_{impl.Trait.Name}";
         sb.Append($"static const uint32_t {offsets}[] = {{ {string.Join(", ", properties.Select(field => $"(uint32_t)offsetof(struct {cls.StructName}, {field.CName})"))} }};\n");
       }
-      entries.Add($"{{ &df_trait_{impl.Trait.Name}, {methods}, {offsets} }}");
+      entries.Add($"{{ &{impl.Trait.TraitSymbol}, {methods}, {offsets} }}");
     }
     sb.Append($"static const df_impl df_impls_{cls.Name}[] = {{ {string.Join(", ", entries)} }};\n");
     return $"df_impls_{cls.Name}, {cls.Impls.Count}";

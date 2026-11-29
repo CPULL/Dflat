@@ -1,2 +1,2 @@
 source=main.df
-include=cnt
+libdirs=cnt

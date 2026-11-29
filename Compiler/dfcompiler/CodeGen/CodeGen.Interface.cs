@@ -36,7 +36,11 @@ public sealed partial class CodeGen {
   public static string? LibraryBuild { get; set; }
 
   // the C symbol a program uses for a public function of the library being built: an exported wrapper of the function
-  string ExportName(FunSig f) => LibraryBuild == null ? f.CName : $"f_{LibraryBuild}_{f.CName["f_".Length..]}";
+  string ExportName(FunSig f) => LibraryBuild == null ? f.CName
+    : f.CName.StartsWith("f_") ? $"f_{LibraryBuild}_{f.CName["f_".Length..]}" : $"f_{LibraryBuild}_{f.CName}";   // a 1 to 1 native of a binding: its C name
+
+  // the lines a build adds to the DFLIB block (spec 15.8, 22): requires:, and for a binding its binpath and LibName lines
+  public static List<string> InterfaceHeaderLines { get; } = new();
 
   // the public items of a library: the functions outside the classes, the classes (public, or named by a public declaration) with
   // their public methods, the public globals and the public variables
@@ -45,8 +49,11 @@ public sealed partial class CodeGen {
     bool Mine(int line) => SourceMap.LibraryOf(line) == library;
     var topFuns = funs.Values.SelectMany(list => list)
       .Where(f => f.Class == null && f.Struct == null && Mine(f.Node.Line) && ModsOf(f.Node).Any(mod => mod is "public" or "unrestricted") && f.LambdaCtx == null && !f.IsStaticInit
-        && f.Name is not ("__libstart" or "__libend"))
+        && f.Name is not ("__libstart" or "__libend") && !f.Name[(f.Name.LastIndexOf('.') + 1)..].StartsWith("__n_")   // not the hidden natives of a binding
+        && !(f.IsExtern && f.Params.Any(p => p.Ref == 2 || p.IsWritable || p.IsVariadic))   // nor a native with out parameters: its mappings use it
+        && !f.Node.Children.Any(child => child.Kind == "NativeVar"))   // a C variable is written as one (cvar)
       .ToList();
+    topFuns.RemoveAll(IsCVariadic);   // a C variadic native or mapping travels as source (VariadicSource): a copy for each shape of its calls
     var publicGlobals = globalOrder.Where(global => global.Library == library && global.IsPublic).ToList();
     var publicVars = libraryVarOrder.Where(variable => variable.Library == library && ModsOf(VarDecl(variable.Name)).Contains("public")).ToList();
     var named = new HashSet<string>();
@@ -63,11 +70,72 @@ public sealed partial class CodeGen {
     publicVars.ForEach(variable => Names(variable.Type));
     var classes = classOrder.Where(cls => !cls.IsTrait && Mine(cls.Node.Line) && !IsStdlibClass(cls)
       && (ModsOf(cls.Node).Contains("public") || named.Contains(cls.Name))).ToList();
+    // the traits the classes implement are named by them: they are written too (spec 15.8)
+    foreach (var cls in classes) {
+      foreach (var trait in AllTraits(cls)) {
+        named.Add(trait.Name);
+      }
+    }
     var methods = funs.Values.SelectMany(list => list)
       .Where(f => f.Class != null && classes.Contains(f.Class) && f.Visibility == Vis.Public && !f.IsInit && !f.IsDtor && !f.IsStaticInit && f.LambdaCtx == null && !f.IsAbstract)
       .ToList();
+    methods.AddRange(PublicStructMethods(library));   // the methods of the public structs (spec 11.1.5.2, 15.8)
     return (topFuns, classes, methods, publicGlobals, publicVars);
   }
+
+  // a line of the source of the library: its .df files, or the .dfbind of a binding build (a library uses the bindings it imports as built
+  // libraries, spec 22: their declarations are in their own interface)
+  static bool InLibrarySource(int line, string library) => SourceMap.LibraryOf(line) == library;
+
+  // the public structs of the library and their public methods
+  List<StructInfo> PublicStructs(string library) =>
+    structs.Values.Where(info => info.Node != null && InLibrarySource(info.Node.Line, library) && ModsOf(info.Node).Contains("public")).ToList();
+
+  List<FunSig> PublicStructMethods(string library) {
+    var mine = PublicStructs(library).ToHashSet();
+    return funs.Values.SelectMany(list => list).Where(f => f.Struct != null && mine.Contains(f.Struct) && f.Visibility == Vis.Public && f.LambdaCtx == null).ToList();
+  }
+
+  // the traits of the library that its interface writes: the public ones and the ones its public classes implement
+  List<ClassInfo> InterfaceTraits(string library) {
+    var (_, classes, _, _, _) = InterfaceItems(library);
+    var used = classes.SelectMany(AllTraits).ToHashSet();
+    return traitOrder.Where(trait => InLibrarySource(trait.Node.Line, library) && !IsStdlibClass(trait)
+      && (ModsOf(trait.Node).Contains("public") || used.Contains(trait))).ToList();
+  }
+
+  // the public fields of a class, a trait or a struct, as Dflat declarations: the markers of counted and weak fields, the fields of a
+  // group written as the group (pos { r32 x, r32 y }), a property with its access
+  string FieldLines(IEnumerable<FieldInfo> fields, string pad) {
+    var sb = new StringBuilder();
+    var list = fields.ToList();
+    var groupsDone = new HashSet<string>();
+    foreach (var field in list) {
+      int dot = field.Name.IndexOf('.');
+      string mods = $"{(field.IsStatic ? "static " : "")}{(field.IsConst ? "const " : "")}{(field.IsReadOnly ? "readonly " : "")}";
+      if (dot > 0) {
+        string group = field.Name[..dot];
+        if (!groupsDone.Add(group)) {
+          continue;
+        }
+        var members = list.Where(other => other.Name.StartsWith(group + ".")).Select(other => $"{FieldType(other)} {other.Name[(dot + 1)..]}{FieldDefault(other)}");
+        sb.Append($"{pad}public {mods}{group} {{ {string.Join(", ", members)} }}\n");
+        continue;
+      }
+      // readonly: the program reads it, only the class writes it (spec 11.1.4); property R / W / RW: a property with accessor blocks,
+      // read and written through its exported get_ and set_ (its storage is the class's)
+      string access = !field.HasAccessors ? "" : " property " + (field.CanRead ? "R" : "") + (field.CanWrite ? "W" : "");
+      sb.Append($"{pad}public {mods}{FieldType(field)} {field.Name}{(field.HasAccessors ? "" : FieldDefault(field))}{access}{(field.IsStatic ? " -> " + field.CName : "")}\n");
+    }
+    return sb.ToString();
+  }
+
+  // @T, &@T, %T, &%T: the marker of a counted or a weak field (spec 12.7)
+  string FieldType(FieldInfo field) =>
+    (field.IsCounted ? (field.IsWritable ? "&@" : "@") : field.IsWeak ? (field.IsWritable ? "&%" : "%") : "") + DisplayName(field.Type);
+
+  // the start value of a field, when it is a constant (a struct field: the program builds the value, so it needs it)
+  static string FieldDefault(FieldInfo field) => "";   // a class or trait field: its start value is the library's (it runs in its constructor)
 
   // a library build: the exported symbols (the records, globals and variables of the interface) and the exported wrappers of its
   // public functions, which call the functions of the library (their own names stay inside the library)
@@ -76,17 +144,19 @@ public sealed partial class CodeGen {
   string LibraryExports() {
     var (topFuns, classes, methods, publicGlobals, publicVars) = InterfaceItems(LibraryBuild!);
     classes.ForEach(cls => exportedSymbols.Add(cls.Descriptor));
+    InterfaceTraits(LibraryBuild!).ForEach(trait => exportedSymbols.Add(trait.TraitSymbol));   // the program uses the descriptor of the library
     classes.Where(cls => cls.IsException).ToList().ForEach(cls => exportedSymbols.Add(cls.ExcDescriptor));   // a program catches them (spec 15.8)
     publicGlobals.ForEach(global => exportedSymbols.Add(global.CName));
     publicVars.ForEach(variable => exportedSymbols.Add(globalConsts[variable.Name].CName));
     // the public static fields of its classes: the program reads and writes the variable of the library (spec 15.8)
     classes.ForEach(cls => cls.Fields.Where(field => field.IsStatic && field.Visibility == Vis.Public && !field.Hidden).ToList().ForEach(field => exportedSymbols.Add(field.CName)));
     var sb = new StringBuilder("/* the public functions of the library, exported with its name (spec 15.8) */\n");
-    foreach (var f in topFuns.Concat(methods)) {
+    var traitMethods = InterfaceTraits(LibraryBuild!).SelectMany(InterfaceTraitMethods).Where(f => !f.IsAbstract);   // their default bodies
+    foreach (var f in topFuns.Concat(methods).Concat(traitMethods)) {
       string head = Signature(f)["static ".Length..].Replace($" {f.CName}(", $" {ExportName(f)}(");
       var args = f.Params.Select(ParamName).ToList();
-      if (f.Class != null && !f.IsStatic && !f.IsCtor) {
-        args.Insert(0, "self");
+      if (f.Class != null && !f.IsStatic && !f.IsCtor || f.Struct != null && !f.IsStatic) {
+        args.Insert(0, "self");   // the object, or the struct of a struct method (spec 11.1.5.2)
       }
       string call = $"{f.CName}({string.Join(", ", args)})";
       if (f.Class != null && !f.IsStatic && !f.IsCtor && f.Slot >= 0 && f.Root.GroupSize > 0) {
@@ -129,18 +199,36 @@ public sealed partial class CodeGen {
     var sb = new StringBuilder();
     var runtime = needs.OrderBy(need => need, StringComparer.Ordinal).Concat(unicodeNeeds.OrderBy(need => need, StringComparer.Ordinal).Select(table => "unicode-" + table));
     var stdlib = classOrder.Where(IsStdlibClass).Select(cls => DisplayName(cls.Name)).Concat(stdlibEnums).Distinct().OrderBy(name => name, StringComparer.Ordinal);
-    sb.Append("DFI {\n");
+    sb.Append("DFLIB {\n");
     sb.Append($" compiler: {Program.Version}\n");
     sb.Append($" library: {library}\n");
     sb.Append($" namespace: {ns}\n");
     sb.Append($" runtime: {string.Join(",", runtime)}\n");
     sb.Append($" stdlib: {string.Join(",", stdlib)}\n");
+    foreach (string extra in InterfaceHeaderLines) {
+      sb.Append(' ').Append(extra).Append('\n');
+    }
+    // the natives only the mappings of a binding call: a program that names one is told so (spec 22)
+    foreach (string hidden in funs.Keys.Select(key => key[(key.LastIndexOf('.') + 1)..]).Where(key => key.StartsWith("__n_")).Distinct().OrderBy(key => key, StringComparer.Ordinal)) {
+      sb.Append($" hidden-native: {hidden["__n_".Length..]}\n");
+    }
     sb.Append("}\n");
     // each declaration goes under its own namespace (the root namespace of the library, or a sub-namespace of its folders)
     var entries = new List<(string Ns, string Text)>();
     string NsOf(int line) => SourceMap.NamespaceOf(line) ?? ns;
 
     var (topFuns, classes, allMethods, publicGlobals, publicVars) = InterfaceItems(library);
+    // the handles of a binding (spec 22): as they are declared
+    foreach (var handle in handles.Values.Where(handle => Mine(handle.Node.Line))) {
+      string invalid = handle.Node.Children.FirstOrDefault(child => child.Kind == "Invalid") is Node given
+        ? " invalid " + (given.Children[0].Kind == "Neg" ? "-" + given.Children[0].Children[0].Text : given.Children[0].Text) : "";
+      entries.Add((NsOf(handle.Node.Line), $"handle {handle.Name} {handle.Base}{invalid}\n"));
+    }
+    // the callback types of a binding, with their calling convention (spec 22)
+    foreach (var (fun, at) in callbackAliasNodes.Where(alias => Mine(alias.At.Line))) {
+      string shown = DisplayName(fun);
+      entries.Add((NsOf(at.Line), $"alias [{callbackConventions[at.Text!]}] {(shown.StartsWith("fun") ? shown : "fun " + shown)} as {at.Text}\n"));
+    }
     // the public enums and bitfields, with the value of each entry (the bit position of a flag)
     foreach (var (enumName, node) in enumNodes.Where(pair => Mine(pair.Value.Line) && ModsOf(pair.Value).Contains("public"))) {
       var info = enums[enumName];
@@ -155,20 +243,55 @@ public sealed partial class CodeGen {
       string parents = string.Join(", ", new[] { cls.Parent?.Name ?? (cls.IsException ? "Exception" : null) }.Concat(cls.Traits.Select(trait => trait.Name)).Where(name => name != null).Select(name => DisplayName(name!)));
       cb.Append($"class {DisplayName(cls.Name)}{(parents == "" ? "" : " : " + parents)} -> {cls.Descriptor} {{\n");
       cb.Append($"  layout-{TargetName}: {{ {Layout(cls, cCode)} }}\n");
-      foreach (var field in cls.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden)) {
-        // readonly: the program reads it, only the class writes it (spec 11.1.4); property R / W / RW: a property with accessor blocks,
-        // read and written through its exported get_ and set_ (its storage is the class's)
-        string access = !field.HasAccessors ? "" : " property " + (field.CanRead ? "R" : "") + (field.CanWrite ? "W" : "");
-        cb.Append($"  public {(field.IsStatic ? "static " : "")}{(field.IsConst ? "const " : "")}{(field.IsReadOnly ? "readonly " : "")}{DisplayName(field.Type)} {field.Name}{access}{(field.IsStatic ? " -> " + field.CName : "")}\n");
-      }
+      // the fields the class declares (the ones of its traits are written with the traits)
+      cb.Append(FieldLines(cls.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden && field.Owner == cls), "  "));
       foreach (var method in allMethods.Where(f => f.Class == cls)) {
         cb.Append("  ").Append(FunLine(method)).Append('\n');
       }
       cb.Append("}\n");
       entries.Add((NsOf(cls.Node.Line), cb.ToString()));
     }
+    // the traits (spec 15.8): their fields and their methods (declarations: a call finds the implementation in the class of the object)
+    foreach (var trait in InterfaceTraits(library)) {
+      var tb = new StringBuilder();
+      string super = trait.Super != null ? " : " + DisplayName(trait.Super.Name) : "";
+      tb.Append($"trait {DisplayName(trait.Name)}{super} -> {trait.TraitSymbol} {{\n");
+      tb.Append(FieldLines(trait.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden && !field.IsStatic), "  "));
+      foreach (var method in InterfaceTraitMethods(trait)) {
+        tb.Append("  ").Append(TraitMethodLine(method)).Append('\n');
+      }
+      tb.Append("}\n");
+      entries.Add((NsOf(trait.Node.Line), tb.ToString()));
+    }
+    // the public structs: their fields (a struct is a value: the program builds it, so it needs its layout, spec 11.1.5)
+    var structMethods = PublicStructMethods(library);
+    foreach (var info in PublicStructs(library)) {
+      string layoutTag = info.Layout != null ? $"<{info.Layout}>" : "";
+      var fields = string.Join(",\n", info.Fields.Select(field => $"  {DisplayName(field.Type)}{(field.Buffer is long size ? $"[{size}]" : "")} {field.Name}{(field.Init != null && ConstantText(field.Init) is string text ? " = " + text : "")}"));
+      var methodLines = string.Concat(structMethods.Where(f => f.Struct == info).Select(f => "\n  " + FunLine(f)));
+      entries.Add((NsOf(info.Node.Line), $"public struct{layoutTag} {SourceMap.PrintName(info.Name)} {{\n{fields}{methodLines}\n}}\n"));
+    }
     foreach (var global in publicGlobals) {
       entries.Add((NsOf(global.Decl.Line), $"public global {DisplayName(global.Type)} {SourceMap.PrintName(global.Name)} -> {global.CName} lock {global.Rank}\n"));
+    }
+    // the C variadic natives of a binding and the mappings that give their arguments on (spec 22): a copy is made for each shape of the
+    // calls, so they travel as source, as the public generics do (spec 15.8), with the Generic sets they take
+    var variadicText = VariadicSource(library);
+    if (variadicText != null) {
+      entries.Add((ns, variadicText));
+    }
+    // the C variables of a binding mapped 1 to 1 (spec 22): the program reads (and with rw writes) the variable of the C library
+    foreach (var node in funNodesWithNativeVar.Where(node => Mine(node.Line))) {
+      var variable = nativeVars[node.Text!];
+      entries.Add((NsOf(node.Line), $"cvar {DisplayName(variable.Type)} {node.Text} -> {variable.Symbol}{(variable.Writable ? " rw" : "")}\n"));
+    }
+    // the public constants: their value, the program has its own copy (spec 15.8)
+    foreach (string name in globalConstOrder.Where(name => constDecls.TryGetValue(name, out var constDecl) && Mine(constDecl.Line) && ModsOf(constDecl).Contains("public"))) {
+      var constDecl = constDecls[name];
+      var value = constDecl.Children.First(child => child.Kind == "Init").Children[0];
+      string text = IntLiteralValue(value) is System.Numerics.BigInteger number ? number.ToString() : ConstantText(value)
+        ?? throw NotSupported("a public constant whose value is not a literal, in the interface of a compiled library", constDecl);
+      entries.Add((NsOf(constDecl.Line), $"public const {DisplayName(globalConsts[name].Type)} {SourceMap.PrintName(name)} = {text}\n"));
     }
     foreach (var (name, type, _) in publicVars) {
       entries.Add((NsOf(VarDecl(name).Line), $"public {DisplayName(type)} {SourceMap.PrintName(name)} -> {globalConsts[name].CName}\n"));
@@ -190,13 +313,55 @@ public sealed partial class CodeGen {
       }
     }
     // the root namespace first, then the others in the order they come
-    foreach (string group in new[] { ns }.Concat(entries.Select(entry => entry.Ns)).Distinct()) {
+    var groups = new[] { ns }.Concat(entries.Select(entry => entry.Ns)).Distinct().ToList();
+    foreach (string group in groups) {
       sb.Append($"namespace {group}\n");
+      foreach (string other in groups.Where(other => other != group)) {
+        sb.Append($"import {other}\n");   // the declarations of a namespace can name the ones of the others (gfx.core names gfx.g2d.Sprite)
+      }
       foreach (var entry in entries.Where(entry => entry.Ns == group)) {
         sb.Append(entry.Text);
       }
     }
     return sb.ToString();
+  }
+
+  string? VariadicSource(string library) {
+    var variadic = funs.Values.SelectMany(list => list).Where(f => SourceMap.LibraryOf(f.Node.Line) == library && IsCVariadic(f)).ToList();
+    if (variadic.Count == 0) {
+      return null;
+    }
+    var lines = new SortedDictionary<int, string>();
+    var fileLines = new Dictionary<string, string[]>();
+    string[] TextOf(int line) {
+      string path = SourceMap.FullPathOf(line);
+      if (!fileLines.TryGetValue(path, out var text)) {
+        fileLines[path] = text = File.ReadAllLines(path);
+      }
+      return text;
+    }
+    foreach (var f in variadic) {
+      var text = TextOf(f.Node.Line);
+      // the statement: its line, and the lines of its block up to the brace that closes it
+      int row = SourceMap.RealLine(f.Node.Line) - 1;
+      int depth = 0;
+      for (int next = row; next < text.Length; next++) {
+        lines[f.Node.Line + (next - row)] = text[next];
+        depth += text[next].Count(c => c == '{') - text[next].Count(c => c == '}');
+        if (depth <= 0) {
+          break;
+        }
+      }
+      // the Generic set of its variadic part, as it is written in the binding
+      string elem = ArrElem(f.Params[^1].Type);
+      if (IsSetName(elem)) {
+        int at = Array.FindIndex(text, row => Regex.IsMatch(row, $@"^\s*(public\s+)?Generic\s+{Regex.Escape(SourceMap.PrintName(elem))}\b"));
+        if (at >= 0) {
+          lines[f.Node.Line - SourceMap.RealLine(f.Node.Line) + at + 1] = text[at];
+        }
+      }
+    }
+    return "source begin\n" + string.Concat(lines.Values.Select(row => row + "\n")) + "source end\n";   // the braces of a mapping stay inside
   }
 
   // the bit position of a flag of a bitfield (its value is 1 << position)
@@ -226,6 +391,9 @@ public sealed partial class CodeGen {
     var sb = new StringBuilder();
     var mods = ModsOf(f.Node);
     sb.Append(mods.Contains("unrestricted") ? "unrestricted " : "public ");
+    if (mods.Contains("unsafe")) {
+      sb.Append("unsafe ");   // its result reads memory the library keeps (spec 22)
+    }
     if (f.IsStatic) {
       sb.Append("static ");
     }
@@ -237,7 +405,7 @@ public sealed partial class CodeGen {
       if (IsMulti(f.Ret)) {
         sb.Append(string.Join(", ", TupleElems(f.Ret).Select((elem, index) => Marker(f, index) + DisplayName(elem.Type) + (elem.Name == null ? "" : " " + elem.Name)))).Append(' ');
       } else if (f.Ret != "void") {
-        sb.Append(Marker(f, 0)).Append(DisplayName(f.Ret)).Append(' ');
+        sb.Append(f.RetWritable && (IsCountedType(f.Ret) || IsWeakType(f.Ret)) ? "&" : Marker(f, 0)).Append(DisplayName(f.Ret)).Append(' ');   // fun &@T, fun &%T (spec 12.7)
       }
       sb.Append(name);
     }
@@ -246,18 +414,36 @@ public sealed partial class CodeGen {
     if (PairReturn(f)) {
       sb.Append(" error");
     }
+    if (f.Node.Children.Any(child => child.Kind == "VarGetter")) {
+      sb.Append(" getter");   // a C variable of a binding read through this function: the program writes x, not x() (spec 22)
+    }
     if (TasksMode && !f.IsCtor && (taskUnsafeCache ??= TaskUnsafeFuns()).Contains(f)) {
       sb.Append(" taskunsafe");   // it uses what the code of a task cannot see (spec 20.12)
     }
     return sb.ToString();
   }
 
+  // the public methods of a trait that its interface writes (not its accessors and init functions)
+  IEnumerable<FunSig> InterfaceTraitMethods(ClassInfo trait) =>
+    funs.Values.SelectMany(list => list).Where(f => f.Class == trait && f.Visibility == Vis.Public && !f.IsInit && !f.IsStaticInit
+      && f.LambdaCtx == null && !IsAccessorFun(f) && !f.Name.Split('.')[^1].StartsWith("__"));
+
+  // a method of a trait in the interface: an abstract one, the declaration only (a call goes through the class of the object); one with
+  // a body, with its symbol (the default implementation the classes of the trait use)
+  string TraitMethodLine(FunSig f) {
+    string line = FunLine(f);
+    return f.IsAbstract ? line[..line.LastIndexOf(" -> ")] : line;
+  }
+
+  // the get_ and set_ functions of a property: the property itself is written, as a field
+  static bool IsAccessorFun(FunSig f) => f.Node.Children.Any(child => child.Kind == "AccessorFun");
+
   // ->T for a result the caller owns, &T for one lent writable (spec 13.1.1)
   static string Marker(FunSig f, int index) => f.Gives.Contains(index) ? "->" : f.Writes.Contains(index) ? "&" : "";
 
   string ParamText(ParamSig p) {
-    string marker = p.IsGift || p.IsHandleGift ? "->" : p.Ref == 2 ? "&" : "";
-    string text = p.IsVariadic ? $"{DisplayName(ArrElem(p.Type))} {p.Name}..." : $"{marker}{DisplayName(p.Type)} {p.Name}";
+    string marker = p.IsGift || p.IsHandleGift ? "->" : p.Ref == 2 || p.IsWritable && (IsCountedType(p.Type) || IsWeakType(p.Type)) ? "&" : "";   // &@T, &%T (spec 12.7)
+    string text = p.IsVariadic ? $"{DisplayName(ArrElem(p.Type))} {p.Name}..." : p.Frees ? $"[~{DisplayName(p.Type)} {p.Name}]" : $"{marker}{DisplayName(p.Type)} {p.Name}";
     if (p.Default != null) {
       text += " = " + (ConstantText(p.Default) ?? throw NotSupported("a default value that is not a constant, in the interface of a compiled library", p.Default));
     }

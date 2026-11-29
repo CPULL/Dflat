@@ -2166,7 +2166,7 @@ public sealed partial class CodeGen {
           return nativeVariable;   // a C variable of a .dflib (spec 22)
         }
         if (BareEnumEntry(n.Text!) == null && OtherTargetNames.TryGetValue(n.Text!, out var otherTargets)) {
-          throw Error($"'{n.Text}' has no definition for this target in its .dflib, only for {otherTargets} (spec 22)", n);
+          throw Error($"'{n.Text}' has no definition for this target in its .dfbind, only for {otherTargets} (spec 22)", n);
         }
         if (scope.Find("this") is VarInfo self && (traits.TryGetValue(n.Text!, out var viewed)
             || classes.TryGetValue(self.Type, out var selfClass) && QualifiedTrait(selfClass, n.Text!, n) is ClassInfo copy && (viewed = copy) != null)
@@ -3311,11 +3311,14 @@ public sealed partial class CodeGen {
     }
     // log(...) where the stdlib has Root.Console.log: the member is reached through its class (spec 16.2)
     string? member = path != null && !path.Contains('.') ? StdlibPaths().Where(full => full.EndsWith("." + path) && full.Count(c => c == '.') == 2).OrderBy(full => full).FirstOrDefault() : null;
-    if (path != null && funs.Keys.Any(key => key == "__n_" + path || key.EndsWith(".__n_" + path))) {
-      throw Error($"'{path}' is a native of a .dflib: only the code on the right of a -> mapping calls it (spec 22)", n);
+    if (path != null && (funs.Keys.Any(key => key == "__n_" + path || key.EndsWith(".__n_" + path)) || HiddenNatives.Contains(path.Split('.')[^1]))) {
+      throw Error($"'{path}' is a native of a .dfbind: only the code on the right of a -> mapping calls it (spec 22)", n);
     }
     if (path != null && OtherTargetNames.TryGetValue(path.Split('.')[^1], out var otherTargets)) {
-      throw Error($"'{path}' has no definition for this target in its .dflib, only for {otherTargets} (spec 22)", n);
+      throw Error($"'{path}' has no definition for this target in its .dfbind, only for {otherTargets} (spec 22)", n);
+    }
+    if (path != null && path.Contains('.') && UnimportedLibraryNamespaces.FirstOrDefault(ns => path.ToLowerInvariant().StartsWith(ns + ".")) is string libraryNs) {
+      throw Error($"unknown namespace '{libraryNs}': if it is the namespace of a library, import the library first: import lib <name> (spec 16)", n);
     }
     throw Error($"unknown function '{path ?? callee.Kind}'" + (member != null ? $": the standard library has {member}, written {member[5..]} with import Root or import {member[..member.LastIndexOf('.')]}" : ""), n);
   }

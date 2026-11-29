@@ -1,0 +1,117 @@
+// The first gfx program: a window in Fit mode (800 x 600 units), a 2D viewport, sprites made from pixels written in code, and input
+// actions: the arrows or WASD move the hero, Space spins it, the mouse moves the cursor sprite, Escape ends it.
+namespace app
+import Root
+import lib gfx
+import gfx.core
+import gfx.g2d
+import gfx.input
+
+// a texture of size x size pixels in a checker of cells x cells, two straight colors stored premultiplied (2.5)
+fun arr<byte> checker(u32 size, u32 cells, u8 r1, u8 g1, u8 b1, u8 r2, u8 g2, u8 b2, u8 alpha) {
+  arr<byte> pixels = arr<byte>[size * size * 4]
+  u32 cell = size / cells
+  for y in 0..size {
+    for x in 0..size {
+      u32 r = r2
+      u32 g = g2
+      u32 b = b2
+      if ((x / cell) + (y / cell)) % 2 == 0 {
+        r = r1
+        g = g1
+        b = b1
+      }
+      uns at = (y * size + x) * 4
+      pixels[at] = (byte)(r * alpha / 255)
+      pixels[at + 1] = (byte)(g * alpha / 255)
+      pixels[at + 2] = (byte)(b * alpha / 255)
+      pixels[at + 3] = alpha
+    }
+  }
+  return ->pixels
+}
+
+GfxCtx ctx = GfxCtx()
+@Window win = ctx.createWindow("gfx: arrows or WASD move, Space spins, the mouse moves the cursor (Esc to quit)", 800, 600, ResizeMode.Fit)
+win.setBackground(Color(0.08, 0.08, 0.12, 1))
+&@Viewport2D vp = win.createViewport2D()
+
+@Texture floorTex = ctx.loadTexture(checker(64, 8, 70, 70, 90, 50, 50, 66, 255), PixelFormat.Rgba8Srgb, 64, 64, FilteringMode.NearestNeighbour)
+@Texture heroTex = ctx.loadTexture(checker(32, 4, 255, 200, 60, 230, 120, 30, 255), PixelFormat.Rgba8Srgb, 32, 32, FilteringMode.NearestNeighbour)
+@Texture cursorTex = ctx.loadTexture(checker(16, 1, 120, 220, 255, 120, 220, 255, 160), PixelFormat.Rgba8Srgb, 16, 16)
+
+&@Sprite floor = enforce vp.addSprite(@floorTex)
+&@Sprite hero = enforce vp.addSprite(@heroTex)
+&@Sprite cursor = enforce vp.addSprite(@cursorTex)
+enforce floor {
+  floor.scale.x = 800 / 64
+  floor.scale.y = 600 / 64
+  floor.zindex = -1                         // behind everything
+}
+enforce hero {
+  hero.pos.x = 400
+  hero.pos.y = 300
+  hero.pivot.offx = 16                      // turns around its center
+  hero.pivot.offy = 16
+  hero.scale.x = 2
+  hero.scale.y = 2
+}
+enforce cursor {
+  cursor.pivot.offx = 8
+  cursor.pivot.offy = 8
+  cursor.zindex = 10
+}
+
+&InputAction left = Input.defineAction("left", ActionType.Press)
+left.add(InputEvent.key(Key.Left))
+left.add(InputEvent.key(Key.A))
+&InputAction right = Input.defineAction("right", ActionType.Press)
+right.add(InputEvent.key(Key.Right))
+right.add(InputEvent.key(Key.D))
+&InputAction up = Input.defineAction("up", ActionType.Press)
+up.add(InputEvent.key(Key.Up))
+up.add(InputEvent.key(Key.W))
+&InputAction down = Input.defineAction("down", ActionType.Press)
+down.add(InputEvent.key(Key.Down))
+down.add(InputEvent.key(Key.S))
+&InputAction spin = Input.defineAction("spin", ActionType.Press)
+spin.add(InputEvent.key(Key.Space))
+spin.add(InputEvent.mouse(MouseButton.Left))
+&InputAction quit = Input.defineAction("quit", ActionType.Press)
+quit.add(InputEvent.key(Key.Escape))
+&InputAction aim = Input.defineAction("aim", ActionType.Vector2)
+aim.add(InputEvent.mousePositionNormalized())
+
+i64 limit = -1                              // --frames N: quit after N frames (for the checks)
+arr<string> args = Root.getArgs()
+for i in 0..args.len {
+  if args[i] == "--frames" && i + 1 < args.len {
+    limit = i64.parse(args[i + 1], -1)
+  }
+}
+
+i64 frames = 0
+bool running = true
+while running {
+  ctx.update()
+  frames++
+  if Input.isActionJustPressed(quit) || ctx.closeRequested(@win) || frames == limit {
+    running = false
+  }
+  if Input.isActionJustPressed(spin) { Console.log("spin pressed") }
+  if Input.isActionReleased(spin) { Console.log("spin released") }
+  enforce hero {
+    if Input.isActionPressed(left) { hero.pos.x -= 4 }
+    if Input.isActionPressed(right) { hero.pos.x += 4 }
+    if Input.isActionPressed(up) { hero.pos.y -= 4 }
+    if Input.isActionPressed(down) { hero.pos.y += 4 }
+    if Input.isActionPressed(spin) { hero.rotation += 0.1 }
+  }
+  Vec2 at = Input.getVectorActionValue(aim)   // 0..1 on both axes
+  enforce cursor {
+    cursor.pos.x = at.x * 800
+    cursor.pos.y = at.y * 600
+  }
+}
+Console.log($"frames {frames}")
+win.close()

@@ -1,0 +1,3 @@
+; a Dflat library that uses a C binding: the program imports only the library, the binding comes with it (spec 22)
+name=wrap
+libdirs=../bind

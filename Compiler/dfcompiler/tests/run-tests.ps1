@@ -17,7 +17,7 @@
 #  * tests\projects\<name>\ are programs of several files (spec 16), each folder with its .dsprj: the expected output is
 #    projects\expected\<name>.txt, as for the programs.
 #  * tests\libraries\<name>\ are libraries (lib.df, spec 15.8): each is built to its binary and its interface; the expected result is
-#    libraries\expected\<name>.dfi, the interface with its compiler line masked (the build must also report the binary).
+#    libraries\expected\<name>.dflib, the interface with its compiler line masked (the build must also report the binary).
 #  * tests\projects\errors\<name>\ are projects that must NOT compile: projects\errors\expected\<name>.txt holds the error lines,
 #    with the paths relative to the folder of the project and / as the separator.
 # A test is "new" when it has no expected file yet: it is run and reported, and saved only with -Update.
@@ -179,13 +179,13 @@ function Read-ErrorProject($run, [string]$folder) {
   return @{ Ok = $true; Text = ($lines -join "`n") }
 }
 
-# a library: its interface (.dfi), the compiler version masked, when the build wrote it and the binary
+# a library: its interface (.dflib or .dfpack), the compiler version masked, when the build wrote it and the binary
 function Read-Library($run) {
   if ($null -eq $run) { return @{ Ok = $false; Text = "TIMEOUT after $TimeoutSeconds seconds" } }
   $all = $run.Out + "`n" + $run.Err
-  $interface = if ($all -match 'Interface: (.+\.df[ic])') { $Matches[1].Trim() } else { $null }
+  $interface = if ($all -match 'Interface: (.+\.(dflib|dfpack))') { $Matches[1].Trim() } else { $null }
   $binary = if ($all -match 'Library: (.+)') { $Matches[1].Trim() } else { $null }
-  $packed = $null -ne $interface -and $interface.EndsWith('.dfc')   # a .dfc holds its binaries: no Library: line
+  $packed = $null -ne $interface -and $interface.EndsWith('.dfpack')   # a .dfpack holds its binaries: no Library: line
   if ($null -eq $interface -or -not (Test-Path $interface) -or (-not $packed -and ($null -eq $binary -or -not (Test-Path $binary)))) {
     $errors = ($all -split "`r?`n" | Where-Object { $_ -match 'error' } | Select-Object -First 5) -join "`n"
     return @{ Ok = $false; Text = "BUILD FAILED`n$errors" }
@@ -195,7 +195,7 @@ function Read-Library($run) {
   return @{ Ok = $true; Text = ($text -replace '(?m)^ compiler: .*$', ' compiler: <version>') }
 }
 
-# a .dfc (spec 15.8) as text: its header and its interface, the sizes masked (they change with the compiler), the binaries left out
+# a .dfpack (spec 15.8) as text: its header and its interface, the sizes masked (they change with the compiler), the binaries left out
 function Read-Dfc([string]$path) {
   $bytes = [System.IO.File]::ReadAllBytes($path)
   $at = 0
@@ -308,24 +308,24 @@ foreach ($test in $projects) {
     Expected = (Join-Path $projectsFolder ('expected\' + $test.Name + '.txt')) })
 }
 foreach ($test in $libraries) {
-  # a library built with embed-binaries gives a .dfc: its expected text is <name>.dfc.txt
+  # a library built with embed-binaries gives a .dfpack: its expected text is <name>.dfpack.txt
   $packedLibrary = @(Get-ChildItem $test.FullName -Filter '*.dsprj' | Where-Object { (Get-Content $_.FullName) -match '^\s*embed-binaries\s*=\s*true' }).Count -gt 0
   [void]$all.Add(@{ Name = 'libraries/' + $test.Name; Path = $test.FullName; Option = ''; Kind = 'library'
-    Expected = (Join-Path $librariesFolder ('expected\' + $test.Name + $(if ($packedLibrary) { '.dfc.txt' } else { '.dfi' }))) })
+    Expected = (Join-Path $librariesFolder ('expected\' + $test.Name + $(if ($packedLibrary) { '.dfpack.txt' } else { '.dflib' }))) })
 }
 foreach ($test in $errorProjects) {
   [void]$all.Add(@{ Name = 'projects/errors/' + $test.Name; Path = $test.FullName; Option = '--emit-c'; Kind = 'errorProject'
     Expected = (Join-Path $projectsFolder ('errors\expected\' + $test.Name + '.txt')) })
 }
 
-# the libraries the projects include (spec 15.8): a program links a compiled library, so every included folder with a lib.df is built
+# the libraries of the libdirs folders of the projects (spec 15.8, 22): a program links a compiled library, so every included folder with a lib.df is built
 # first, before any project runs; a library that does not build is a failed test (the projects that include it fail too)
 $prebuilt = New-Object System.Collections.ArrayList
 $seenLibraries = @{}
 foreach ($test in @($projects) + @($errorProjects)) {
   foreach ($projectFile in Get-ChildItem $test.FullName -Filter '*.dsprj') {
     foreach ($line in Get-Content $projectFile.FullName) {
-      if ($line -notmatch '^\s*include\s*=\s*(.+?)\s*$') { continue }
+      if ($line -notmatch '^\s*libdirs\s*=\s*(.+?)\s*$') { continue }
       $folder = [System.IO.Path]::GetFullPath((Join-Path $test.FullName $Matches[1]))
       if ($seenLibraries.ContainsKey($folder) -or -not (Test-Path (Join-Path $folder 'lib.df'))) { continue }
       $seenLibraries[$folder] = $true
@@ -336,7 +336,7 @@ foreach ($test in @($projects) + @($errorProjects)) {
   }
 }
 # a library test with extra-targets.txt (one target per line) is first built for those targets: its own build then adds its target to
-# the same .dfi / .dfc (spec 15.8)
+# the same .dflib / .dfpack (spec 15.8)
 foreach ($test in $libraries) {
   $extra = Join-Path $test.FullName 'extra-targets.txt'
   if (-not (Test-Path $extra)) { continue }

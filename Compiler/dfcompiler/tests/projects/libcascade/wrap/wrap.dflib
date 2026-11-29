@@ -1,0 +1,14 @@
+DFLIB {
+ compiler: 0.0.283alpha
+ library: wrap
+ namespace: tests.wrap
+ runtime: 
+ stdlib: 
+ requires: dfcalc 1.0
+}
+namespace tests.wrap
+public fun i32 twiceSum(arr<i32> values) -> f_wrap_twiceSum error
+public fun i32 product(i32 a, i32 b) -> f_wrap_product
+ids -> df_libids_wrap
+atLibStart -> df_libstart_wrap
+atEnd -> df_libend_wrap

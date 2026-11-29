@@ -1,0 +1,4 @@
+name=gfx
+source=lib.df
+libdirs=../Libs
+embed-binaries=true

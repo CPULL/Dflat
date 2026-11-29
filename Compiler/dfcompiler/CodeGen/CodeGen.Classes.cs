@@ -88,6 +88,8 @@ sealed class ClassInfo {
   public string? ImportedRecord { get; set; }
   public string? ImportedLayout { get; set; }
   public bool IsImported => ImportedRecord != null;
+  // the descriptor of a trait (df_impl_of compares its address): a trait of a compiled library is the library's (spec 15.8)
+  public string TraitSymbol => ImportedRecord ?? $"df_trait_{Name}";
   public string StructName => $"c_{Name}";
 }
 
@@ -267,9 +269,6 @@ public sealed partial class CodeGen {
         throw NotSupported($"a class of the program that inherits {DisplayName(cls.Parent.Name)}, a class of a compiled library", cls.Node);
       }
     }
-    foreach (var cls in classes.Values.Where(cls => cls.IsImported && cls.Traits.Count > 0)) {
-      throw NotSupported("the traits of a class of a compiled library", cls.Node);
-    }
     foreach (var cls in classes.Values) {
       for (var c = cls.Parent; c != null; c = c.Parent) {
         if (c == cls) {
@@ -431,7 +430,8 @@ public sealed partial class CodeGen {
         bool writableWeak = weakParam && p.Children.Any(child => child.Kind == "ReadWrite");
         cls.PrimaryParams.Add(new ParamSig(p.Text!, weakParam ? "_" + type : type, def?.Children[0]) {
           IsGift = (p.Kind == "GiftParam" || implicitGift) && (IsClass(type) || type == "string" || IsArr(type)) || p.Kind == "GiftParam" && IsFunType(type), IsWeak = weakParam, IsWritable = writableWeak,
-          IsImplicitGift = implicitGift, GivenTo = implicitGift ? $"the constructor of {DisplayName(cls.Name)}" : null
+          IsImplicitGift = implicitGift, GivenTo = implicitGift ? $"the constructor of {DisplayName(cls.Name)}" : null,
+          IsHandleGift = p.Kind == "GiftParam" && IsHandle(type)   // class Holder(->Db db): the field takes the handle (spec 22)
         });
         if (cls.IsException && cls.Parent != null && cls.Parent.PrimaryParams.Any(parentParam => parentParam.Name == p.Text)) {
           continue;   // an exception child repeats a header parameter of its parent: the parent's field takes it (spec 15.2)
@@ -851,8 +851,9 @@ public sealed partial class CodeGen {
     }
     foreach (var field in ctorFields.Where(field => field.FromParam)) {
       Node source = Synthetic("Name", at, field.Name);
-      if (cls.PrimaryParams.First(param => param.Name == field.Name).IsGift) {
-        source = Synthetic("Gift", at).Add(source);   // the object moves from the parameter into the field
+      var header = cls.PrimaryParams.First(param => param.Name == field.Name);
+      if (header.IsGift || header.IsHandleGift) {
+        source = Synthetic("Gift", at).Add(source);   // the object (or the handle, spec 22) moves from the parameter into the field
       }
       block.Add(Assignment(field.Name, source, at, false, field.IsWeak));
     }
@@ -1695,6 +1696,8 @@ public sealed partial class CodeGen {
 
   // top-level const: C globals set at program start, in source order, before the statics (which may read them);
   // they leave the top-level code, so their values can use literals, other consts, functions and statics only
+  readonly Dictionary<string, Node> constDecls = new();
+
   void DeclareGlobalConsts(Node program) {
     var decls = program.Children.Where(statement => statement.Kind == "Decl" && !IsGlobalDecl(statement)   // global const: an error of DeclareGlobals
       && (statement.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ').Contains("const") == true
@@ -1722,6 +1725,9 @@ public sealed partial class CodeGen {
       }
       string cname = LibraryPrefixed("g_", name, decl.Line);   // g_counters_label: a variable of a library (spec 15.8)
       globalConsts[name] = (cname, type);
+      if (!libraryVar) {
+        constDecls[name] = decl;   // a public one goes in the interface of a library (spec 15.8)
+      }
       if (init != null && IntLiteralValue(init.Children[0]) is System.Numerics.BigInteger constValue) {
         globalConstValues[name] = constValue;   // a tuple index can use it (spec 3.2)
       }
@@ -2436,7 +2442,7 @@ public sealed partial class CodeGen {
         paramTypes.AddRange(chosen.Params.Select(param => ParamCType(param)));
         codes.Insert(0, temp);
         call = $"({{ void* {temp} = (void*)({self}); (({RetCType(chosen)}(*)({string.Join(", ", paramTypes)}))"
-          + $"(df_impl_of({temp}, &df_trait_{chosen.Class.Name})->methods[{chosen.TSlot}]))({string.Join(", ", codes)}); }})";
+          + $"(df_impl_of({temp}, &{chosen.Class.TraitSymbol})->methods[{chosen.TSlot}]))({string.Join(", ", codes)}); }})";
         // the trait function and its implementations are one group (same name and parameters): they fail together
         return ArgsFirst(new Expr(UserCallCode(chosen, call), chosen.Ret, IsClass(chosen.Ret) && chosen.ReturnsOwned), prefix);
       }
@@ -2562,12 +2568,12 @@ public sealed partial class CodeGen {
       // the exception held by a catch: its descriptor chain, or the silent flag
       if (target.IsTrait) {
         // SilentException: the flag of the record; a trait of the program: the class of an exception object (spec 15.1)
-        return target.Name == "SilentException" ? $"(({subject})->descriptor->silent)" : $"(({subject})->cls != NULL && df_has_trait({subject}, &df_trait_{target.Name}))";
+        return target.Name == "SilentException" ? $"(({subject})->descriptor->silent)" : $"(({subject})->cls != NULL && df_has_trait({subject}, &{target.TraitSymbol}))";
       }
       return target.IsException ? $"df_exc_is({subject}, {ExceptionIdCode(customExceptionIds[target.Name])})" : throw Error($"{target.Name} is not an exception class", at);
     }
     return target.IsTrait
-      ? $"df_has_trait({subject}, &df_trait_{target.Name})"
+      ? $"df_has_trait({subject}, &{target.TraitSymbol})"
       : $"df_is({subject}, &{target.Descriptor})";
   }
 

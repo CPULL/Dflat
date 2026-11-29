@@ -12,6 +12,9 @@ sealed class CLibrary {
   public required int Line { get; init; }   // the import lib that brought it in
   public string? Kind { get; set; }         // static or dynamic, as written in the import (null: not written)
   public List<(string Target, string Kind, List<string> Files, int Line)> Binaries { get; } = new();
+  public string? BinPath { get; init; }     // binpath: of the .dfbind, as written (relative to it)
+  public string Convention { get; init; } = "cdecl";   // Convention: of the .dfbind
+  public string? BinFolder { get; init; }   // the folder of the binaries, one subfolder per target (spec 22)
 }
 
 // import lib <name> (spec 22): the .dflib is Dflat source with header lines first. The header lines are read here and taken out of the text
@@ -19,7 +22,14 @@ sealed class CLibrary {
 // .dflib mode: native declarations, named results and -> mappings. Then the natives are hidden or exposed and the mappings are lowered to
 // plain functions (LowerDflib)
 sealed partial class SourceLoader {
-  static readonly Regex HeaderLine = new(@"^\s*(Name|Namespace|Description|Version|Convention)\s*:\s*(.*?)\s*(//.*)?$");
+  static readonly Regex HeaderLine = new(@"^\s*(Name|Namespace|Description|Version|Convention|binpath)\s*:\s*(.*?)\s*(//.*)?$");
+  // Credits: the authors, the license and the links of the library on one line; its // are part of the text (the links), not a comment
+  static readonly Regex CreditsLine = new(@"^\s*(Credits)\s*:\s*(.*?)\s*$");
+
+  static Match MatchHeader(string line) {
+    var credits = CreditsLine.Match(line);
+    return credits.Success ? credits : HeaderLine.Match(line);
+  }
   static readonly Regex LibNameLine = new(@"^\s*LibName\s*,\s*([^,]+?)\s*,\s*(static|dynamic)\s*:\s*(.+?)\s*(//.*)?$");
   static readonly HashSet<string> Conventions = new() { "cdecl", "stdcall", "fastcall", "vectorcall" };
 
@@ -66,7 +76,7 @@ sealed partial class SourceLoader {
   static Dictionary<string, string> ReadHeader(IEnumerable<string> lines) {
     var header = new Dictionary<string, string>();
     foreach (string line in lines) {
-      var match = HeaderLine.Match(line);
+      var match = MatchHeader(line);
       if (match.Success) {
         header.TryAdd(match.Groups[1].Value, match.Groups[2].Value);
       }
@@ -82,7 +92,7 @@ sealed partial class SourceLoader {
     int index = parsed.TryGetValue(full, out var known) ? known.Index : SourceMap.Add(full);
     int lineBase = SourceMap.Base(index);
     for (int i = 0; i < lines.Length; i++) {
-      var match = HeaderLine.Match(lines[i]);
+      var match = MatchHeader(lines[i]);
       if (match.Success) {
         string key = match.Groups[1].Value;
         if (!header.TryAdd(key, match.Groups[2].Value)) {
@@ -108,7 +118,8 @@ sealed partial class SourceLoader {
     if (!Conventions.Contains(convention)) {
       throw new CompileException($"unknown calling convention '{convention}': cdecl, stdcall, fastcall or vectorcall (spec 22)", lineBase + 1);
     }
-    library = new CLibrary { Name = name, Namespace = ns.ToLowerInvariant(), Version = header.GetValueOrDefault("Version"), Path = full, Line = importLine };
+    library = new CLibrary { Name = name, Namespace = ns.ToLowerInvariant(), Version = header.GetValueOrDefault("Version"), Path = full, Line = importLine,
+      BinPath = header.GetValueOrDefault("binpath"), Convention = convention };
     library.Binaries.AddRange(binaries);
     if (known != null) {
       return known;

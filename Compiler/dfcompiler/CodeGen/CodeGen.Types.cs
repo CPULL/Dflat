@@ -81,6 +81,8 @@ public sealed partial class CodeGen {
 
   // the names a .dflib defines only in the target blocks of other targets (spec 22): set from the loader
   public static Dictionary<string, string> OtherTargetNames { get; set; } = new();
+  public static HashSet<string> HiddenNatives { get; set; } = new();
+  public static HashSet<string> UnimportedLibraryNamespaces { get; set; } = new();   // found by the scan, not imported (spec 16)   // the natives of the built bindings that only their mappings call (spec 22)
   public static string NativeUns { get; set; } = "u64";
 
   // true in a release build: an index outside a collection is a panic (spec 6.1)

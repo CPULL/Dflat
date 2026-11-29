@@ -1,2 +1,2 @@
 source=main.df
-include=../../libstate/counters
+libdirs=../../libstate/counters

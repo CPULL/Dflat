@@ -1,1 +1,2 @@
-dfcalc.dflib(9): error: 'dfc_sum' is a native of a .dflib: only the code on the right of a -> mapping calls it (spec 22)
+dfcalc.dfbind(10): error: 'dfc_sum' is a native of a .dfbind: only the code on the right of a -> mapping calls it (spec 22)
+dfcalc.dfbind: error: the binding dfcalc does not build (spec 22)

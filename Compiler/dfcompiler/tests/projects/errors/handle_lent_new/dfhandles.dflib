@@ -1,36 +1,34 @@
-// handles (spec 22): csrc/dfhandles.c counts what is opened and freed
-Name: dfhandles
-Namespace: tests.dfhandles
-Convention: cdecl
-LibName, win-*, static: dfhandles.lib
-LibName, linux-*, static: libdfhandles.a
-
+DFLIB {
+ compiler: 0.0.283alpha
+ library: dfhandles
+ namespace: tests.dfhandles
+ runtime: 
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ binpath: ../../dflibhandles/libs
+ LibName, win-*, static: dfhandles.lib
+ LibName, linux-*, static: libdfhandles.a
+}
+namespace tests.dfhandles
 handle Res addr
 handle Buf u64
 handle Fd i32 invalid -1
-
-native Res dfh_open(i32 id)
-native i32 dfh_id(Res r)
-
-// the freeing function of Res
-native i32 dfh_close(Res r)
-public fun i32 res close([~Res r]) -> res = dfh_close(r)
-
-native i32 dfh_closed()
-native i32 dfh_last()
-
-native Buf dfh_buf(u64 n)
-native dfh_buf_free(Buf b)
-public fun release([~Buf b]) -> dfh_buf_free(b)
-native i32 dfh_bufs_freed()
-
-native Fd dfh_file(i32 ok)
-native dfh_file_close(Fd f)
-public fun shut([~Fd f]) -> dfh_file_close(f)
-native i32 dfh_files_closed()
-
-// a handle and a number as named results
-public fun Res r, i32 code openWith(i32 id) -> {
-  r = dfh_open(id)
-  code = id * 10
-}
+public fun Res dfh_open(i32 id) -> f_dfhandles_dfx_dfh_open
+public fun i32 dfh_id(Res r) -> f_dfhandles_dfx_dfh_id
+public fun i32 dfh_close(Res r) -> f_dfhandles_dfx_dfh_close
+public fun i32 close([~Res r]) -> f_dfhandles_close
+public fun i32 dfh_closed() -> f_dfhandles_dfx_dfh_closed
+public fun i32 dfh_last() -> f_dfhandles_dfx_dfh_last
+public fun Buf dfh_buf(u64 n) -> f_dfhandles_dfx_dfh_buf
+public fun dfh_buf_free(Buf b) -> f_dfhandles_dfx_dfh_buf_free
+public fun release([~Buf b]) -> f_dfhandles_release
+public fun i32 dfh_bufs_freed() -> f_dfhandles_dfx_dfh_bufs_freed
+public fun Fd dfh_file(i32 ok) -> f_dfhandles_dfx_dfh_file
+public fun dfh_file_close(Fd f) -> f_dfhandles_dfx_dfh_file_close
+public fun shut([~Fd f]) -> f_dfhandles_shut
+public fun i32 dfh_files_closed() -> f_dfhandles_dfx_dfh_files_closed
+public fun Res, i32 openWith(i32 id) -> f_dfhandles_openWith
+ids -> df_libids_dfhandles
+atLibStart -> df_libstart_dfhandles
+atEnd -> df_libend_dfhandles

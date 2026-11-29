@@ -1,0 +1,212 @@
+// GLFW - windows and input for gfx (draft 0.0.1, 2026-11-29)
+// The subset gfx needs: windows for Vulkan (no OpenGL context), the events, the keyboard, the typed text, the mouse, the gamepads,
+// and the Vulkan surface of a window. Only gfx imports it: no GLFW type reaches a program (specs-gfx-input.md 8).
+// The values are the ones of glfw3.h 3.4.
+Name: glfw
+Namespace: gfx.glfw
+Description: GLFW 3.4, windows and input (the subset used by gfx)
+Version: 3.4
+Credits: GLFW 3.4 by Marcus Geelnard and Camilla Löwy, zlib/libpng license (https://www.glfw.org, https://www.glfw.org/license)
+Convention: cdecl
+binpath: .
+LibName, win-*, static: glfw3.lib
+LibName, win-*, dynamic: glfw3dll.lib, glfw3.dll
+LibName, linux-*, static: libglfw3.a
+LibName, linux-*, dynamic: libglfw.so.3
+LibName, osx-*, static: libglfw3.a
+LibName, osx-*, dynamic: libglfw.3.dylib
+
+// ---------------------------------------------------------------- handles
+
+handle GlfwWindow addr                     // GLFWwindow*: owned, freed by destroyWindow
+handle GlfwMonitor addr                    // GLFWmonitor*: owned by GLFW, never freed by the program
+
+// ---------------------------------------------------------------- constants
+
+public const i32 GLFW_TRUE = 1
+public const i32 GLFW_FALSE = 0
+
+// window hints
+public const i32 GLFW_FOCUSED = 0x00020001
+public const i32 GLFW_RESIZABLE = 0x00020003
+public const i32 GLFW_VISIBLE = 0x00020004
+public const i32 GLFW_CLIENT_API = 0x00022001
+public const i32 GLFW_NO_API = 0                  // with GLFW_CLIENT_API: no OpenGL context, the window is for Vulkan
+
+// input modes
+public const i32 GLFW_CURSOR = 0x00033001
+public const i32 GLFW_RAW_MOUSE_MOTION = 0x00033005
+public const i32 GLFW_CURSOR_NORMAL = 0x00034001
+public const i32 GLFW_CURSOR_HIDDEN = 0x00034002
+public const i32 GLFW_CURSOR_DISABLED = 0x00034003
+
+// joystick connection events
+public const i32 GLFW_CONNECTED = 0x00040001
+public const i32 GLFW_DISCONNECTED = 0x00040002
+public const i32 GLFW_JOYSTICK_LAST = 15          // joysticks 0 to 15
+
+// the state of a key or a button
+public enum i32 GlfwAction { Release: 0, Press: 1, Repeat: 2 }
+
+// modifier keys held during a key or a button event
+public bitfield32 GlfwMods { Shift: 0, Control: 1, Alt: 2, Super: 3, CapsLock: 4, NumLock: 5 }
+
+public enum i32 GlfwMouseButton { Left: 0, Right: 1, Middle: 2, Button4: 3, Button5: 4, Button6: 5, Button7: 6, Button8: 7 }
+
+// the keys (the values of GLFW_KEY_*); a printable key has the code of its US layout character
+public enum i32 GlfwKey {
+  Unknown: -1,
+  Space: 32, Apostrophe: 39, Comma: 44, Minus: 45, Period: 46, Slash: 47,
+  Num0: 48, Num1: 49, Num2: 50, Num3: 51, Num4: 52, Num5: 53, Num6: 54, Num7: 55, Num8: 56, Num9: 57,
+  Semicolon: 59, Equal: 61,
+  A: 65, B: 66, C: 67, D: 68, E: 69, F: 70, G: 71, H: 72, I: 73, J: 74, K: 75, L: 76, M: 77,
+  N: 78, O: 79, P: 80, Q: 81, R: 82, S: 83, T: 84, U: 85, V: 86, W: 87, X: 88, Y: 89, Z: 90,
+  LeftBracket: 91, Backslash: 92, RightBracket: 93, GraveAccent: 96, World1: 161, World2: 162,
+  Escape: 256, Enter: 257, Tab: 258, Backspace: 259, Insert: 260, Delete: 261,
+  Right: 262, Left: 263, Down: 264, Up: 265, PageUp: 266, PageDown: 267, Home: 268, End: 269,
+  CapsLock: 280, ScrollLock: 281, NumLock: 282, PrintScreen: 283, Pause: 284,
+  F1: 290, F2: 291, F3: 292, F4: 293, F5: 294, F6: 295, F7: 296, F8: 297, F9: 298, F10: 299,
+  F11: 300, F12: 301, F13: 302, F14: 303, F15: 304, F16: 305, F17: 306, F18: 307, F19: 308,
+  F20: 309, F21: 310, F22: 311, F23: 312, F24: 313, F25: 314,
+  Kp0: 320, Kp1: 321, Kp2: 322, Kp3: 323, Kp4: 324, Kp5: 325, Kp6: 326, Kp7: 327, Kp8: 328, Kp9: 329,
+  KpDecimal: 330, KpDivide: 331, KpMultiply: 332, KpSubtract: 333, KpAdd: 334, KpEnter: 335, KpEqual: 336,
+  LeftShift: 340, LeftControl: 341, LeftAlt: 342, LeftSuper: 343,
+  RightShift: 344, RightControl: 345, RightAlt: 346, RightSuper: 347, Menu: 348
+}
+
+// the buttons and the axes of a gamepad (the standard layout of the GLFW gamepad mappings)
+public enum i32 GlfwGamepadButton {
+  A: 0, B: 1, X: 2, Y: 3, LeftBumper: 4, RightBumper: 5, Back: 6, Start: 7, Guide: 8,
+  LeftThumb: 9, RightThumb: 10, DpadUp: 11, DpadRight: 12, DpadDown: 13, DpadLeft: 14
+}
+public enum i32 GlfwGamepadAxis { LeftX: 0, LeftY: 1, RightX: 2, RightY: 3, LeftTrigger: 4, RightTrigger: 5 }
+
+// GLFWgamepadstate: 15 buttons (GLFW_PRESS or GLFW_RELEASE) and 6 axes (-1 to 1; the triggers -1 released, 1 fully pressed)
+public struct<fixed> GlfwGamepadState {
+  arr<u8>[15] buttons,
+  arr<r32>[6] axes
+}
+
+// ---------------------------------------------------------------- callbacks
+
+alias fun(i32, *char) as GlfwErrorFun                         // error code, description
+alias fun(GlfwWindow, i32, i32, i32, i32) as GlfwKeyFun        // window, key, scancode, action, mods
+alias fun(GlfwWindow, u32) as GlfwCharFun                      // window, the Unicode code point typed
+alias fun(GlfwWindow, i32, i32, i32) as GlfwMouseButtonFun     // window, button, action, mods
+alias fun(GlfwWindow, r64, r64) as GlfwCursorPosFun            // window, x, y (in screen coordinates, from the top-left corner)
+alias fun(GlfwWindow, r64, r64) as GlfwScrollFun               // window, x offset, y offset
+alias fun(i32, i32) as GlfwJoystickFun                         // joystick id, GLFW_CONNECTED or GLFW_DISCONNECTED
+alias fun(GlfwWindow) as GlfwWindowCloseFun                    // the close button (gfx.core 2.3)
+alias fun(GlfwWindow, i32, i32) as GlfwFramebufferSizeFun      // window, width, height in pixels (gfx.core 2.3)
+alias fun(GlfwWindow, i32) as GlfwWindowFocusFun               // window, GLFW_TRUE when it gets the focus
+alias fun(GlfwWindow, i32) as GlfwWindowIconifyFun             // window, GLFW_TRUE when minimized
+
+// The setters give back the previous callback; a callback pointer is not returned by a native (22), so it is read as an addr and dropped
+native addr glfwSetErrorCallback(pointer<GlfwErrorFun> fn)
+public fun setErrorCallback(pointer<GlfwErrorFun> fn) -> glfwSetErrorCallback(fn)
+native addr glfwSetKeyCallback(GlfwWindow w, pointer<GlfwKeyFun> fn)
+public fun setKeyCallback(GlfwWindow w, pointer<GlfwKeyFun> fn) -> glfwSetKeyCallback(w, fn)
+native addr glfwSetCharCallback(GlfwWindow w, pointer<GlfwCharFun> fn)
+public fun setCharCallback(GlfwWindow w, pointer<GlfwCharFun> fn) -> glfwSetCharCallback(w, fn)
+native addr glfwSetMouseButtonCallback(GlfwWindow w, pointer<GlfwMouseButtonFun> fn)
+public fun setMouseButtonCallback(GlfwWindow w, pointer<GlfwMouseButtonFun> fn) -> glfwSetMouseButtonCallback(w, fn)
+native addr glfwSetCursorPosCallback(GlfwWindow w, pointer<GlfwCursorPosFun> fn)
+public fun setCursorPosCallback(GlfwWindow w, pointer<GlfwCursorPosFun> fn) -> glfwSetCursorPosCallback(w, fn)
+native addr glfwSetScrollCallback(GlfwWindow w, pointer<GlfwScrollFun> fn)
+public fun setScrollCallback(GlfwWindow w, pointer<GlfwScrollFun> fn) -> glfwSetScrollCallback(w, fn)
+native addr glfwSetJoystickCallback(pointer<GlfwJoystickFun> fn)
+public fun setJoystickCallback(pointer<GlfwJoystickFun> fn) -> glfwSetJoystickCallback(fn)
+native addr glfwSetWindowCloseCallback(GlfwWindow w, pointer<GlfwWindowCloseFun> fn)
+public fun setWindowCloseCallback(GlfwWindow w, pointer<GlfwWindowCloseFun> fn) -> glfwSetWindowCloseCallback(w, fn)
+native addr glfwSetFramebufferSizeCallback(GlfwWindow w, pointer<GlfwFramebufferSizeFun> fn)
+public fun setFramebufferSizeCallback(GlfwWindow w, pointer<GlfwFramebufferSizeFun> fn) -> glfwSetFramebufferSizeCallback(w, fn)
+native addr glfwSetWindowFocusCallback(GlfwWindow w, pointer<GlfwWindowFocusFun> fn)
+public fun setWindowFocusCallback(GlfwWindow w, pointer<GlfwWindowFocusFun> fn) -> glfwSetWindowFocusCallback(w, fn)
+native addr glfwSetWindowIconifyCallback(GlfwWindow w, pointer<GlfwWindowIconifyFun> fn)
+public fun setWindowIconifyCallback(GlfwWindow w, pointer<GlfwWindowIconifyFun> fn) -> glfwSetWindowIconifyCallback(w, fn)
+
+// ---------------------------------------------------------------- library
+
+native i32 glfwInit()
+public fun bool ok init() -> ok = glfwInit() == GLFW_TRUE
+native glfwTerminate()                     // 1 to 1: called as glfwTerminate()
+native *char glfwGetVersionString()        // a static text: borrowed
+public unsafe fun string v versionString() -> v = string(glfwGetVersionString())
+
+// ---------------------------------------------------------------- windows
+
+native glfwDefaultWindowHints()
+native glfwWindowHint(i32 hint, i32 value)
+public fun windowHint(i32 hint, i32 value) -> glfwWindowHint(hint, value)
+
+// a window for Vulkan: call windowHint(GLFW_CLIENT_API, GLFW_NO_API) first; null when it cannot be created
+native GlfwWindow glfwCreateWindow(i32 width, i32 height, *char title, GlfwMonitor monitor, GlfwWindow share)
+public fun GlfwWindow w createWindow(i32 width, i32 height, string title) -> w = glfwCreateWindow(width, height, title, null, null)
+
+// close a window: its callbacks stop, the OS window is destroyed
+native glfwDestroyWindow(GlfwWindow w)
+public fun destroyWindow([~GlfwWindow w]) -> glfwDestroyWindow(w)
+
+native i32 glfwWindowShouldClose(GlfwWindow w)
+public fun bool c windowShouldClose(GlfwWindow w) -> c = glfwWindowShouldClose(w) == GLFW_TRUE
+native glfwSetWindowShouldClose(GlfwWindow w, i32 value)
+public fun setWindowShouldClose(GlfwWindow w, bool value) -> glfwSetWindowShouldClose(w, (i32)value)   // GLFW_TRUE is 1, GLFW_FALSE 0
+
+native glfwSetWindowTitle(GlfwWindow w, *char title)
+public fun setWindowTitle(GlfwWindow w, string title) -> glfwSetWindowTitle(w, title)
+native glfwSetWindowSize(GlfwWindow w, i32 width, i32 height)
+public fun setWindowSize(GlfwWindow w, i32 width, i32 height) -> glfwSetWindowSize(w, width, height)
+native glfwGetFramebufferSize(GlfwWindow w, &*i32 width, &*i32 height)
+public fun i32 width, i32 height framebufferSize(GlfwWindow w) -> glfwGetFramebufferSize(w, =width, =height)
+native glfwGetWindowSize(GlfwWindow w, &*i32 width, &*i32 height)   // in screen coordinates, as the cursor position
+public fun i32 width, i32 height windowSize(GlfwWindow w) -> glfwGetWindowSize(w, =width, =height)
+
+// ---------------------------------------------------------------- events
+
+// runs the callbacks of the events that arrived (gfx: once per ctx.update(), specs-gfx-input.md 8.5)
+native glfwPollEvents()
+native glfwWaitEventsTimeout(r64 seconds)
+public fun waitEventsTimeout(r64 seconds) -> glfwWaitEventsTimeout(seconds)
+native glfwPostEmptyEvent()                // wakes a thread blocked in waitEventsTimeout
+
+// ---------------------------------------------------------------- keyboard and mouse state
+
+native i32 glfwGetKey(GlfwWindow w, i32 key)
+public fun GlfwAction a getKey(GlfwWindow w, GlfwKey key) -> a = (GlfwAction)glfwGetKey(w, (i32)key)
+native i32 glfwGetMouseButton(GlfwWindow w, i32 button)
+public fun GlfwAction a getMouseButton(GlfwWindow w, GlfwMouseButton button) -> a = (GlfwAction)glfwGetMouseButton(w, (i32)button)
+native glfwGetCursorPos(GlfwWindow w, &*r64 x, &*r64 y)
+public fun r64 x, r64 y cursorPos(GlfwWindow w) -> glfwGetCursorPos(w, =x, =y)
+
+native glfwSetInputMode(GlfwWindow w, i32 mode, i32 value)
+public fun setInputMode(GlfwWindow w, i32 mode, i32 value) -> glfwSetInputMode(w, mode, value)
+native i32 glfwRawMouseMotionSupported()
+public fun bool s rawMouseMotionSupported() -> s = glfwRawMouseMotionSupported() == GLFW_TRUE
+
+// ---------------------------------------------------------------- joysticks and gamepads
+
+native i32 glfwJoystickPresent(i32 jid)
+public fun bool p joystickPresent(i32 jid) -> p = glfwJoystickPresent(jid) == GLFW_TRUE
+native i32 glfwJoystickIsGamepad(i32 jid)
+public fun bool g joystickIsGamepad(i32 jid) -> g = glfwJoystickIsGamepad(jid) == GLFW_TRUE
+native *char glfwGetGamepadName(i32 jid)   // a text GLFW keeps: copied
+public unsafe fun string n gamepadName(i32 jid) -> n = string(glfwGetGamepadName(jid)!)
+native i32 glfwGetGamepadState(i32 jid, &*GlfwGamepadState state)
+public fun bool ok, GlfwGamepadState state gamepadState(i32 jid) -> {
+    state = GlfwGamepadState()
+    ok = glfwGetGamepadState(jid, &*state) == GLFW_TRUE   // C writes the struct in place
+  }
+native i32 glfwUpdateGamepadMappings(*char mappings)
+public fun bool ok updateGamepadMappings(string mappings) -> ok = glfwUpdateGamepadMappings(mappings) == GLFW_TRUE
+
+// ---------------------------------------------------------------- Vulkan
+
+native i32 glfwVulkanSupported()
+public fun bool s vulkanSupported() -> s = glfwVulkanSupported() == GLFW_TRUE
+
+// Open: the Vulkan types come from vulkan.dfbind (not written yet), and the two functions below need them:
+// - glfwGetRequiredInstanceExtensions(uint32_t* count) gives a const char** (an array of C texts kept by GLFW)
+// - glfwCreateWindowSurface(VkInstance instance, GLFWwindow* window, const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface)
+//   gives a VkResult and the surface
+// native addr glfwGetRequiredInstanceExtensions(&*u32 count)
+// native i32 glfwCreateWindowSurface(VkInstance instance, GlfwWindow w, addr allocator, &VkSurfaceKHR surface)

@@ -4,7 +4,7 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.279alpha";
+  public const string Version = "0.0.283alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
   public const string LanguageVersion = "0.0.41";
@@ -47,14 +47,11 @@ public static class Program {
     public bool Run { get; set; }
     public string? Dump { get; set; }                // --tokens / --ast: print the tokens or the syntax tree of the file, compile nothing
     public List<string> ProgramArgs { get; } = new();
-    public List<string> Includes { get; } = new();   // include= of the project file: the folders of the libraries
+    public List<string> LibDirs { get; } = new();    // libdirs= / --libdirs: folders added to the scan for libraries (spec 22)
     public List<string> CSources { get; } = new();   // csource= of the project file: C files compiled with the program (temporary, spec 15.9)
-    public string? VulkanSdk { get; set; }           // vulkan-sdk= and glfw= of the project file: the folders the gfx library needs
-    public string? Glfw { get; set; }
     public string? Name { get; set; }                // name= of the project file: the name of a library (spec 16)
     public bool ForceLib { get; set; }               // --force-lib: build the folder as a library (spec 19)
-    public bool? EmbedBinaries { get; set; }         // --embed-binaries: a library build gives one .dfc (spec 15.8)
-    public string? LibPath { get; set; }             // libpath= of the project file: the binaries of the C libraries, one subfolder per target (spec 22)
+    public bool? EmbedBinaries { get; set; }         // --embed-binaries: a library build gives one .dfpack (spec 15.8)
     public Dictionary<string, int> Limits { get; } = new();
     public long? DoubleGrowLimit { get; set; }   // --double-grow-limit 8mb (spec 6.8.2)
     public long? GrowStep { get; set; }          // --fixed-grow-step 64: a vec grows by this many items each time, for small targets (spec 6.8.2)
@@ -167,7 +164,9 @@ public static class Program {
     string build = cli.Build ?? project.Build ?? "debug";
     bool run = cli.Run;
     // a lib.df root builds a library (spec 19): its binary and its interface (spec 15.8); --force-lib for another root
-    bool libraryBuild = string.Equals(Path.GetFileName(path), "lib.df", StringComparison.OrdinalIgnoreCase) || cli.ForceLib || project.ForceLib;
+    // a .dfbind builds the binding of a C library into a library (spec 22)
+    bool bindingBuild = path.EndsWith(".dfbind", StringComparison.OrdinalIgnoreCase);
+    bool libraryBuild = bindingBuild || string.Equals(Path.GetFileName(path), "lib.df", StringComparison.OrdinalIgnoreCase) || cli.ForceLib || project.ForceLib;
     string? libraryName = null;
     string? libraryInterface = null;   // a library build: its interface, written with its binary
     string? libraryFolder = null;
@@ -233,7 +232,14 @@ public static class Program {
     string sourceDir = Path.GetDirectoryName(Path.GetFullPath(path))!;
     string name = Path.GetFileNameWithoutExtension(path);
     string cPath = Path.Combine(sourceDir, ".compilation", name + ".c");
-    output ??= Path.Combine(sourceDir, "build." + effective, forWindows ? name + ".exe" : name);
+    // the name of the executable (Compiler_Options.md, --output): the name of the project, else the name of the project file, else the
+    // name of the source file; an output that ends with a separator is a folder that receives it
+    string exeName = libraryBuild ? name : project.Name ?? (projectFile != null ? Path.GetFileNameWithoutExtension(projectFile) : name);
+    string exeFile = forWindows ? exeName + ".exe" : exeName;
+    if (output != null && (output.EndsWith('/') || output.EndsWith('\\'))) {
+      output = Path.Combine(output, exeFile);
+    }
+    output ??= Path.Combine(sourceDir, "build." + effective, exeFile);
 
     var importedLibraries = new Dictionary<string, string>();
     var libraryArgs = new List<string>();   // the binaries of the C libraries (spec 22): given to clang after the generated C
@@ -257,7 +263,7 @@ public static class Program {
       bool multiFile = SourceLoader.IsMultiFile(projectFile, path);
       Node tree;
       try {
-        tree = loader.Load(path, multiFile, project.Includes, projectFile);
+        tree = loader.Load(path, multiFile, project.LibDirs.Concat(cli.LibDirs).ToList(), projectFile);
         importedLibraries = loader.ImportedLibraries;
         CodeGen.LinkedLibraries = loader.CompiledLibraries;
         // DFLAT_FORCE_TASKS=1 (environment variable, for the tests): every program gets the multitasking runtime, to check that it changes nothing
@@ -266,11 +272,42 @@ public static class Program {
           // spec 15.8, 20.0: a library binary built without the multitasking runtime cannot run in a program that has it
           throw new SourceException($"{projectFile}: error: the library {withoutTasks.Name} was built without Root.Tasks, and this program uses it ({(loader.TasksImported ? "import Root.Tasks" : "a library built with Root.Tasks")}): build the library again with import Root.Tasks (spec 15.8)");
         }
-        libraryArgs.AddRange(loader.CompiledLibraries.Select(library => library.Binary));   // the binaries of the compiled Dflat libraries (spec 15.8)
+        if (!libraryBuild) {
+          libraryArgs.AddRange(loader.CompiledLibraries.Select(library => library.Binary));   // the binaries of the compiled libraries (spec 15.8); a library build only archives its own
+        }
         CodeGen.OtherTargetNames = loader.OtherTargetNames;
-        if (loader.CLibraries.Count > 0) {
-          string libFolder = project.LibPath ?? Path.GetDirectoryName(Path.GetFullPath(projectFile ?? path))!;
-          LibraryBinaries(loader.CLibraries, effective, libFolder, Path.GetDirectoryName(Path.GetFullPath(projectFile ?? path))!, os, libraryArgs, runFiles, loader.Warnings);
+        CodeGen.HiddenNatives = loader.HiddenNatives;
+        CodeGen.UnimportedLibraryNamespaces = loader.UnimportedLibraryNamespaces;
+        if (!libraryBuild) {
+          // the C binaries of the bindings the program links (spec 22), directly or through the libraries that require them
+          var cLibraries = loader.CompiledLibraries.Where(library => library.CBinaries.Count > 0).Select(library => {
+            var cLibrary = new CLibrary { Name = library.Name, Namespace = library.Namespace, Path = library.DfiPath, Line = library.Line, Kind = library.Kind,
+              BinFolder = library.BinPath ?? library.Folder };
+            cLibrary.Binaries.AddRange(library.CBinaries);
+            return cLibrary;
+          }).ToList();
+          LibraryBinaries(cLibraries, effective, Path.GetDirectoryName(Path.GetFullPath(projectFile ?? path))!, os, libraryArgs, runFiles, loader.Warnings, loader.FindBinary);
+        }
+        // the lines the interface of a library build adds to its DFLIB block (spec 15.8, 22)
+        CodeGen.InterfaceHeaderLines.Clear();
+        if (loader.BindingBuild is CLibrary binding) {
+          CodeGen.InterfaceHeaderLines.Add("source: dfbind");
+          CodeGen.InterfaceHeaderLines.Add("convention: " + binding.Convention);
+          if (binding.Version != null) {
+            CodeGen.InterfaceHeaderLines.Add("version: " + binding.Version);
+          }
+          if (binding.BinPath != null) {
+            CodeGen.InterfaceHeaderLines.Add("binpath: " + binding.BinPath);
+          }
+          foreach (var (binTarget, binKind, binFiles, _) in binding.Binaries) {
+            CodeGen.InterfaceHeaderLines.Add($"LibName, {binTarget}, {binKind}: {string.Join(", ", binFiles)}");
+          }
+          foreach (var (otherName, otherTargets) in loader.OtherTargetNames) {
+            CodeGen.InterfaceHeaderLines.Add($"other-target: {otherName} {otherTargets}");
+          }
+        }
+        foreach (var required in loader.CompiledLibraries.Where(library => loader.DirectLibraries.Contains(library.Name))) {
+          CodeGen.InterfaceHeaderLines.Add($"requires: {required.Name}{(required.Kind != null ? " " + required.Kind : "")}{(required.Version != null ? " " + required.Version : "")}");
         }
       } finally {
         foreach (var warning in loader.Warnings) {
@@ -298,7 +335,7 @@ public static class Program {
         libraryInterface = CodeGen.InterfaceText;   // written when the binary is built (spec 15.8)
         libraryFolder = dfiRoot?.Folder;
       } else if (dfiRoot != null && CodeGen.InterfaceText != null) {
-        string dfiPath = Path.Combine(dfiRoot.Value.Folder, dfiRoot.Value.Name + ".dfi");
+        string dfiPath = Path.Combine(dfiRoot.Value.Folder, dfiRoot.Value.Name + ".dflib");
         File.WriteAllText(dfiPath, CodeGen.InterfaceText);
         Console.WriteLine($"Interface: {dfiPath}");
       }
@@ -318,14 +355,6 @@ public static class Program {
       return 0;
     }
 
-    // the C side of the imported libraries (hardcoded for gfx: its C files, the Vulkan SDK and GLFW)
-    NativeLibraries.NativeArgs native;
-    try {
-      native = NativeLibraries.Collect(importedLibraries, os, project.VulkanSdk, project.Glfw, projectFile);
-    } catch (NativeLibraries.NativeException ex) {
-      Console.Error.WriteLine(ex.Message);
-      return 1;
-    }
 
     string? clang = FindClang(cc);
     if (clang == null) {
@@ -348,7 +377,6 @@ public static class Program {
       }
       ccArgs.Add(cSource);   // the C functions declared with extern fun (spec 15.9)
     }
-    ccArgs.AddRange(native.Args);
     ccArgs.AddRange(libraryArgs);
     if (build == "release") {
       ccArgs.Insert(0, "-DDF_RELEASE");   // an index outside a collection is a panic (spec 6.1)
@@ -372,16 +400,17 @@ public static class Program {
     // the system headers (windows.h above all) come from a header precompiled once for this clang and these flags: parsing them is
     // a large part of the time of a small program. Only for a program alone (no C files, no libraries, no CL: target)
     if (libraryBuild) {
-      // a .dfc takes the binary inside: it is built in .compilation; otherwise in <libpath>/<target>/ next to the .dfi
-      string binaryRoot = embedBinaries ? Path.GetDirectoryName(cPath)! : project.LibPath ?? sourceDir;
-      int built = BuildLibraryBinary(clang, ccArgs, output, cPath, binaryRoot, effective, libraryName!, forWindows, !embedBinaries, out string binaryPath);
+      // a .dfpack takes the binary inside: it is built in .compilation; otherwise in <target>/ next to the .dflib; the binary of a binding is
+      // <name>.dfbind.lib, never the name of its C binary (spec 22)
+      string binaryRoot = embedBinaries && !bindingBuild ? Path.GetDirectoryName(cPath)! : sourceDir;
+      int built = BuildLibraryBinary(clang, ccArgs, output, cPath, binaryRoot, effective, libraryName! + (bindingBuild ? ".dfbind" : ""), forWindows, !embedBinaries || bindingBuild, out string binaryPath);
       if (built != 0 || libraryInterface == null || libraryFolder == null) {
         return built;
       }
-      WriteLibraryInterface(libraryFolder, libraryName!, effective, libraryInterface, embedBinaries ? binaryPath : null);
+      WriteLibraryInterface(libraryFolder, libraryName!, effective, libraryInterface, embedBinaries && !bindingBuild ? binaryPath : null);
       return 0;
     }
-    string? pch = custom || project.CSources.Count > 0 || native.Args.Count > 0 ? null : SystemHeaderPch(clang, ccArgs, cPath, output);
+    string? pch = custom || project.CSources.Count > 0 ? null : SystemHeaderPch(clang, ccArgs, cPath, output);
     int code;
     if (pch != null) {
       code = RunProcess(clang, new List<string>(ccArgs) { "-include-pch", pch });
@@ -479,6 +508,9 @@ public static class Program {
           break;
         case "--embed-binaries":
           settings.EmbedBinaries = true;
+          break;
+        case "--libdirs":
+          settings.LibDirs.Add(Path.GetFullPath(Value(ref i, "--libdirs")));
           break;
         case "--run":
           settings.Run = true;
@@ -667,8 +699,8 @@ public static class Program {
   // the interface of a library build (spec 15.8): <name>.dfi, or <name>.dfc with the binary inside (embedded: the path of the binary).
   // What the file already holds for the other targets is kept when the same compiler built it and the interface did not change
   static void WriteLibraryInterface(string folder, string name, string target, string built, string? embedded) {
-    string dfi = Path.Combine(folder, name + ".dfi");
-    string dfc = Path.Combine(folder, name + ".dfc");
+    string dfi = Path.Combine(folder, name + ".dflib");
+    string dfc = Path.Combine(folder, name + ".dfpack");
     string path = embedded != null ? dfc : dfi;
     string other = embedded != null ? dfi : dfc;
     if (File.Exists(other)) {
@@ -733,7 +765,7 @@ public static class Program {
             settings.Source = Path.Combine(folder, value);
             break;
           case "output":
-            settings.Output = value.EndsWith('/') || value.EndsWith('\\') ? throw new UsageException("an output folder is not built yet: give the file") : Path.Combine(folder, value);
+            settings.Output = Path.Combine(folder, value);   // a trailing separator keeps it a folder (the executable goes inside it)
             break;
           case "target":
             settings.Target = value;
@@ -771,21 +803,16 @@ public static class Program {
           case "compilervar":
             DefineVariable(value, variables);
             break;
-          case "include":
-            settings.Includes.Add(Path.Combine(folder, value));
+          case "libdirs":
+            settings.LibDirs.Add(Path.Combine(folder, value));
             break;
+          case "include":
+            throw new UsageException("include= is now libdirs=: the libraries are found by their name in the project folder and in the libdirs folders (spec 22)");
           case "csource":
             settings.CSources.Add(Path.GetFullPath(Path.Combine(folder, value)));
             break;
-          case "vulkan-sdk":
-            settings.VulkanSdk = Path.GetFullPath(Path.Combine(folder, value));
-            break;
           case "libpath":
-            settings.LibPath = Path.GetFullPath(Path.Combine(folder, value));
-            break;
-          case "glfw":
-            settings.Glfw = Path.GetFullPath(Path.Combine(folder, value));
-            break;
+            throw new UsageException("libpath= is now binpath, a key of the .dfbind header (spec 22)");
           case "run":
           case "version":
             throw new UsageException($"{key} cannot be used in a project file");
@@ -874,15 +901,15 @@ public static class Program {
   // the binaries of the imported C libraries for the target (spec 22): the LibName lines that match it (the most specific pattern, then the
   // first written), the kind (written in the import, or the only one there is, or static with a warning), the files in libpath/<target>/.
   // A file in square brackets is part of the system: given to the linker by its name, never looked for and never copied
-  static void LibraryBinaries(List<CLibrary> libraries, string target, string libFolder, string projectFolder, string os, List<string> args, List<string> runFiles,
-      List<string> warnings) {
+  static void LibraryBinaries(List<CLibrary> libraries, string target, string projectFolder, string os, List<string> args, List<string> runFiles,
+      List<string> warnings, Func<string, string, string?> findBinary) {
     static int Wildcards(string pattern) => pattern.Count(c => c == '*');
     static bool Matches(string pattern, string target) =>
       System.Text.RegularExpressions.Regex.IsMatch(target, "^" + System.Text.RegularExpressions.Regex.Escape(pattern).Replace(@"\*", ".*") + "$");
     foreach (var library in libraries) {
       var matching = library.Binaries.Where(binary => Matches(binary.Target, target)).ToList();
       if (matching.Count == 0) {
-        throw new CompileException($"the library {library.Name} has no binary for {target}: its .dflib has no LibName line for it (spec 22)", library.Line);
+        throw new CompileException($"the library {library.Name} has no binary for {target}: its .dfbind has no LibName line for it (spec 22)", library.Line);
       }
       var kinds = matching.Select(binary => binary.Kind).Distinct().ToList();
       string kind;
@@ -898,10 +925,11 @@ public static class Program {
       }
       var chosen = matching.Where(binary => binary.Kind == kind).OrderBy(binary => Wildcards(binary.Target)).First();
       string Found(string file) {
-        string full = Path.Combine(libFolder, target, file);
-        return File.Exists(full) ? full
-          : throw new CompileException($"the library {library.Name} needs {file} for {target}: it is not in "
-            + $"{Path.GetRelativePath(projectFolder, Path.Combine(libFolder, target)).Replace(Path.DirectorySeparatorChar, '/')} (spec 22)", chosen.Line);
+        // in its binpath, else by its file name in the folders of the scan (spec 22)
+        string full = Path.Combine(library.BinFolder ?? projectFolder, target, file);
+        return File.Exists(full) ? full : findBinary(file, target)
+          ?? throw new CompileException($"the library {library.Name} needs {file} for {target}: it is not in "
+            + $"{Path.GetRelativePath(projectFolder, Path.Combine(library.BinFolder ?? projectFolder, target)).Replace(Path.DirectorySeparatorChar, '/')} nor in the folders of the scan (spec 22)", library.Line);
       }
       static bool IsSystem(string file) => file.StartsWith('[') && file.EndsWith(']');
       string LinkName(string file) {

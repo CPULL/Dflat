@@ -1,0 +1,3 @@
+; the libraries are found by their name in the project folder and its subfolders (spec 22); libdirs=wrap lets the tests build wrap first
+source=main.df
+libdirs=wrap

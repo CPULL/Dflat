@@ -1,0 +1,48 @@
+// A window with a few inputs, straight on glfw.dflib (no gfx.input yet): Space, the left mouse button and the mouse movement are
+// printed on the console. Escape or the close button ends the program.
+namespace app
+import lib dynamic glfw
+import Root
+
+fun onKey(GlfwWindow w, i32 key, i32 scancode, i32 action, i32 mods) {
+  if key == (i32)GlfwKey.Space {
+    if action == (i32)GlfwAction.Press { Console.log("Space pressed") }
+    if action == (i32)GlfwAction.Release { Console.log("Space released") }
+  }
+}
+
+fun onMouseButton(GlfwWindow w, i32 button, i32 action, i32 mods) {
+  if button == (i32)GlfwMouseButton.Left {
+    if action == (i32)GlfwAction.Press { Console.log("Left button pressed") }
+    if action == (i32)GlfwAction.Release { Console.log("Left button released") }
+  }
+}
+
+fun onCursor(GlfwWindow w, r64 x, r64 y) {
+  Console.log($"Mouse at {x:f1}, {y:f1}")
+}
+
+if !init() {
+  Console.log("GLFW cannot start")
+  Root.exit(1)
+}
+windowHint(GLFW_CLIENT_API, GLFW_NO_API)   // a window for Vulkan: no OpenGL context
+GlfwWindow win = createWindow(800, 600, "Dflat input: Space, left click, mouse move (Esc to quit)")
+if win == null {
+  Console.log("the window cannot be created")
+  glfwTerminate()
+  Root.exit(1)
+}
+setKeyCallback(win, pointer.to(onKey(GlfwWindow, i32, i32, i32, i32)))
+setMouseButtonCallback(win, pointer.to(onMouseButton(GlfwWindow, i32, i32, i32)))
+setCursorPosCallback(win, pointer.to(onCursor(GlfwWindow, r64, r64)))
+
+while !windowShouldClose(win) {
+  waitEventsTimeout(0.1)                   // runs the callbacks of the events that arrived
+  if getKey(win, GlfwKey.Escape) == GlfwAction.Press {
+    setWindowShouldClose(win, true)
+  }
+}
+destroyWindow(->win)
+glfwTerminate()
+Console.log("bye")

@@ -10,7 +10,7 @@ Option names are not case sensitive. The arguments after `CL:`, file names and p
 - `--tokens <file.df>` prints the tokens of the file (after the preprocessor, spec 19.1), one per line with its line and column; nothing is compiled.
 - `--ast <file.df>` prints the syntax tree of the file (after the preprocessor), with the warnings of the parser; nothing is compiled.
 - `--check-each <file|folder> ...` (for the tests) runs `--emit-c` on each file or project folder, one after the other, in the same process; what each one prints is written between `==== <file>` and `==== exit <code>`. It must be the first option.
-- `--embed-binaries` when building a compiled Dflat library (spec 15.8): one `.dfc` file with the interface and the binaries of each target inside; without it the interface is a `.dfi` and the binaries go in `libpath/<target>/`. A build for another target adds it to the file (spec 15.8). In the project file: `embed-binaries=true`.
+- `--embed-binaries` when building a compiled Dflat library (spec 15.8): one `.dfpack` file with the interface and the binaries of each target inside; without it the interface is a `.dflib` and the binaries go in `<target>/` next to it. A build for another target adds it to the file (spec 15.8). In the project file: `embed-binaries=true`.
 - `--run` run the program after the build. It must be the very last option; everything written after `--` is given to the program as its arguments: `dfcompiler source.df --target linux-x64 --run -- first second`. It can be used only in a direct compilation, not in a `.dsprj` file.
 - `--cc <path>` and environment variable `DFLAT_CC` the clang to use, by default is used the one specified on `PATH`
 - `--version` print the compiler version and exits
@@ -68,23 +68,21 @@ coptlev=2
 name=MyAwesomeExecutable
 target=linux-arm64
 native-int=16
-include=..\..\includes\a library I need\version 1.2.3\
+libdirs=..\..\includes\libraries I need\
 ```
 
+### Program
+- `name=<name>` the name of the executable (`<name>.exe` on Windows), in the default output folder or in the folder given by `output`. Without it the executable takes the name of the project file, then the name of the source file. A library build (lib.df) uses it as the name of the library (spec 15.8).
+
 ### Libraries
-- `include=<folder>` adds a library: a root folder whose root file declares the root namespace of the library (spec 16). Write one line per library: `include=a` and then `include=b`.
-- `import` looks for a namespace in the stdlib, in the folders of the program and in these libraries. Two roots with the same namespace, or one inside the namespace of another, are a compile error.
-- Libraries can be given only in the project file: there is no command line option.
-- `source=` names the root file. When it is `main.df`, `program.df` or `lib.df` the compilation is multi-file; any other name makes a single-file compilation (spec 16): it can import only its own subfolders and the stdlib, and the `include=` lines are ignored with a warning.
+- Libraries (`.dflib`, `.dfpack`, `.dfbind`) are found by their name in the project folder and its subfolders (not `.compilation` and `build.*`), with `import lib <name>` (spec 15.8, 22).
+- `libdirs=<folder>` (`--libdirs <folder>`) adds a folder to that scan, with its subfolders. One line per folder: `libdirs=a` and then `libdirs=b`.
+- `binpath=<folder>` in a `.dfbind` names the folder of its C binaries, one subfolder per target (spec 22).
+- `import` looks for a namespace in the stdlib, in the folders of the program and in the imported libraries. Two roots with the same namespace, or one inside the namespace of another, are a compile error.
+- `source=` names the root file. When it is `main.df`, `program.df` or `lib.df` the compilation is multi-file; any other name makes a single-file compilation (spec 16): it can import only its own subfolders and the stdlib, and the `libdirs=` lines are ignored with a warning.
 
 ### C files (temporary)
 - `csource=<file.c>` adds a C file to the build, compiled and linked with the program: it gives the functions declared with `extern fun` (spec 15.9). One line per file. It is temporary, until the libraries bring their own C files and link libraries.
-
-### Native libraries (hardcoded for gfx, temporary)
-A library can need C code and C libraries. Until the libraries can describe this themselves, the compiler knows it for the `gfx` library only: when a program imports `gfx`, it adds the `*.c` files of `<gfx library>/Src`, that folder as an include path, the Vulkan SDK and GLFW (and `user32`, `gdi32`, `shell32` on Windows, `dl`, `pthread` on Linux).
-- `vulkan-sdk=<folder>`: the Vulkan SDK (it has `Include/vulkan/vulkan.h` and `Lib`). Without it: `VULKAN_SDK`, then the newest `C:\VulkanSDK\<version>` on Windows, then the system package on Linux.
-- `glfw=<folder>`: GLFW (it has `include/GLFW/glfw3.h` and a lib folder; on Windows the newest `lib-vc<year>`, with `glfw3_mt.lib` when there is one). Without it: `GLFW_DIR`, then the system package on Linux.
-- A folder given in the project file wins over the search. Nothing found is a compiler error that names what is missing and the key to write. macOS is not supported yet (it needs MoltenVK).
 
 ### Claude proposals
 **Live silent exception classes.** Keep it as an internal limit, not an option. Today the mask has 64 bits, so at most 64 silent exception classes can be handled by catches at the same time (a compile error says so). On a small target it could follow the native size of `int` (16 bits would allow 16 classes).
@@ -96,9 +94,9 @@ A library can need C code and C libraries. Until the libraries can describe this
 **Project file (`.dsprj`) rules.**
 1. Paths are relative to the folder of the `.dsprj` file.
 2. Precedence, from the weakest to the strongest: default, `DFLAT_CC`, the `.dsprj`, the command line.
-3. An option with several values (for example `include`) is written on repeated lines: `include=a` and then `include=b`.
+3. An option with several values (for example `libdirs`) is written on repeated lines: `libdirs=a` and then `libdirs=b`.
 4. A line that starts with `;` is a comment.
-5. Keys used in the example but missing from the list of options: `name` and the file to compile (`source` or `root`). `include` is defined in "Libraries" above.
+5. `name` is defined in "Program", `libdirs` in "Libraries" and `source` (or `root`), the file to compile, in "Libraries" too.
 6. A folder with several `.dsprj` files is an error, unless the compiler is given the file to use.
 7. Keys are not case sensitive. Values and paths follow the rules of the operating system, and the arguments after `CL:` are passed as they are.
 8. `--emit-c` can be used in a `.dsprj`; `--run`, `--version`, `--tokens` and `--ast` cannot.

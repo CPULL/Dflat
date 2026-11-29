@@ -83,6 +83,8 @@ static class SourceMap {
   // the name of the file of a line, without its folder (the stack trace of a debug build, spec 15.2)
   public static string FileName(int line) => Path.GetFileName(FileOf(line));
 
+  public static string FullPathOf(int line) => FileOf(line);
+
   static string FileOf(int line) {
     int index = line / Stride;
     return index < files.Count ? files[index] : files[0];
@@ -125,7 +127,8 @@ sealed partial class SourceLoader {
 
     public string Folder { get; }
     public string? LibName { get; init; }   // a library: the name of its .dsprj, used by import lib (spec 16)
-    public bool Compiled { get; init; }     // a compiled library: its namespaces come from its .dfi (spec 15.8)
+    public bool Compiled { get; init; }     // a compiled library: its namespaces come from its .dflib (spec 15.8)
+    public bool Binding { get; init; }      // a built binding (spec 22): its namespace may be inside the one of the library that uses it
     public string Namespace { get; }    // lower case; "" for a program without a namespace line
     public string What { get; }         // for the messages
   }
@@ -170,7 +173,7 @@ sealed partial class SourceLoader {
   // the warnings with their files, ready to print
   public List<string> Warnings { get; } = new();
 
-  // the libraries reached through an import: their root namespace and folder (the native parts they need: NativeLibraries.cs)
+  // the libraries reached through an import: their root namespace and folder
   public Dictionary<string, string> ImportedLibraries { get; } = new();
 
   // a multi-file compilation: a project whose root file is main.df, program.df or lib.df (spec 16)
@@ -178,7 +181,13 @@ sealed partial class SourceLoader {
     return projectFile != null && RootFileNames.Contains(System.IO.Path.GetFileName(rootPath));
   }
 
-  public Node Load(string rootPath, bool multiFile, IReadOnlyList<string> includes, string? projectFile) {
+  // a binding build (spec 22): the .dfbind is the root file of a library
+  public CLibrary? BindingBuild { get; private set; }
+
+  public Node Load(string rootPath, bool multiFile, IReadOnlyList<string> libdirs, string? projectFile) {
+    if (rootPath.EndsWith(".dfbind", StringComparison.OrdinalIgnoreCase)) {
+      return LoadBinding(rootPath, libdirs);
+    }
     rootFile = Parse(rootPath, displayPath: rootPath);
     if (multiFile && Namespaces(rootFile).Count == 0) {
       int firstLine = rootFile.Tree.Children.Count > 0 ? rootFile.Tree.Children[0].Line : 1;
@@ -195,7 +204,7 @@ sealed partial class SourceLoader {
         throw new SourceException($"{rootPath}: error: a folder has one root file only, program.df, main.df or lib.df: it has {string.Join(" and ", rootFiles)} (spec 16)");
       }
     }
-    projectFolder = projectFile != null ? System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(projectFile))! : rootFolder;   // where the .dflib files are (spec 22)
+    projectFolder = projectFile != null ? System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(projectFile))! : rootFolder;   // where the libraries are (spec 22)
     if (LibraryBuild) {
       if (Namespaces(rootFile).Count == 0) {
         throw new SourceException($"{rootPath}: error: the root file of a library declares its root namespace");
@@ -210,12 +219,18 @@ sealed partial class SourceLoader {
     }
     roots.Add(new SourceRoot("", "root", "the standard library"));
 
+    // the libraries are found by their name in the project folder and in the folders of libdirs (spec 22)
+    LibraryFolders.Add(projectFolder);
+    SingleFileScan = !multiFile;
     if (multiFile) {
-      foreach (string include in includes) {
-        AddLibrary(include, projectFile!);
+      foreach (string folder in libdirs) {
+        if (!Directory.Exists(folder)) {
+          throw new SourceException($"{projectFile}: error: the libdirs folder {folder} does not exist");
+        }
+        LibraryFolders.Add(System.IO.Path.GetFullPath(folder));
       }
-    } else if (includes.Count > 0) {
-      Warnings.Add($"{projectFile}: warning L2: include= is ignored in a single-file compilation (the root file is not main.df, program.df or lib.df)");
+    } else if (libdirs.Count > 0) {
+      Warnings.Add($"{projectFile}: warning L2: libdirs= is ignored in a single-file compilation (the root file is not main.df, program.df or lib.df)");
     }
     CheckOverlaps();
 
@@ -247,6 +262,28 @@ sealed partial class SourceLoader {
       }
     }
 
+    return Finish(multiFile);
+  }
+
+  // the binding of a C library built into a library (spec 22): its .dfbind is the root file; its folder is where the .dflib goes
+  Node LoadBinding(string bindPath, IReadOnlyList<string> libdirs) {
+    string folder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(bindPath))!;
+    projectFolder = folder;
+    compilationFolder = System.IO.Path.Combine(folder, ".compilation");
+    LibraryFolders.Add(folder);
+    LibraryFolders.AddRange(libdirs.Select(System.IO.Path.GetFullPath));
+    rootFile = ParseDflib(bindPath, 1, out var binding);
+    BindingBuild = binding;
+    LibraryBuildName = binding.Name;
+    roots.Add(new SourceRoot(folder, binding.Namespace, "the library " + binding.Name) { LibName = binding.Name, Binding = true });
+    roots.Add(new SourceRoot("", "root", "the standard library"));
+    SourceMap.SetLibrary(rootFile.Index, binding.Name, false);
+    Visit(rootFile, true);
+    return Finish(true);
+  }
+
+  Node Finish(bool multiFile) {
+    var rootFile = this.rootFile!;
     // a fully qualified name brings in its namespace without an import (spec 16); then the names are resolved
     LoadQualified(multiFile);
     order.Remove(rootFile);
@@ -325,30 +362,16 @@ sealed partial class SourceLoader {
     return found[0].Text!.ToLowerInvariant();
   }
 
-  // a library of the program: a folder with its interface (.dfi) and its binaries (spec 15.8)
-  void AddLibrary(string folder, string projectFile) {
-    if (!Directory.Exists(folder)) {
-      throw new SourceException($"{projectFile}: error: the library folder {folder} does not exist");
-    }
-    // a program links a compiled library: its interface, a .dfi or a .dfc (spec 15.8); lib.df is only for building the library
-    var interfaces = Directory.GetFiles(folder, "*.dfi").Concat(Directory.GetFiles(folder, "*.dfc")).OrderBy(p => p, StringComparer.OrdinalIgnoreCase).ToArray();
-    if (interfaces.Length > 1) {
-      throw new SourceException($"{projectFile}: error: the library folder {folder} has more than one interface (.dfi, .dfc): {string.Join(", ", interfaces.Select(System.IO.Path.GetFileName))} (spec 15.8)");
-    }
-    if (interfaces.Length == 0) {
-      // lib.df is only for building the library: a program links it through its interface (spec 15.8)
-      throw new SourceException($"{projectFile}: error: the library folder {folder} has no .dfi or .dfc: build the library first (its lib.df), a program links a compiled library (spec 15.8)");
-    }
-    AddCompiledLibrary(folder, interfaces[0], projectFile);
-  }
+  // the libraries the files import with import lib (not the ones they require): the requires: lines of a library build (spec 22)
+  public HashSet<string> DirectLibraries { get; } = new(StringComparer.OrdinalIgnoreCase);
 
   // two roots with the same namespace, or one inside the other (the stdlib included), are an error
   void CheckOverlaps() {
     for (int i = 0; i < roots.Count; i++) {
       for (int j = i + 1; j < roots.Count; j++) {
         string a = roots[i].Namespace, b = roots[j].Namespace;
-        if (a == "" || b == "") {
-          continue;
+        if (a == "" || b == "" || roots[i].Binding || roots[j].Binding) {
+          continue;   // a binding of a library has its namespace inside the one of the library (gfx.glfw for gfx)
         }
         if (a == b || a.StartsWith(b + ".") || b.StartsWith(a + ".")) {
           throw new SourceException($"error: the namespace '{a}' of {roots[i].What} and '{b}' of {roots[j].What} overlap: "
@@ -365,6 +388,12 @@ sealed partial class SourceLoader {
     }
     CheckFile(file);
     foreach (var importLib in file.Tree.Children.Where(statement => statement.Kind == "ImportLib").ToList()) {
+      // import lib [static|dynamic] <name> [<version>]: the library found by its name, built first when it is a binding (spec 22)
+      if (!string.Equals(importLib.Text, LibraryBuildName, StringComparison.OrdinalIgnoreCase)) {
+        ResolveLibrary(importLib.Text!, importLib.Children.FirstOrDefault(child => child.Kind == "LibVersion")?.Text,
+          importLib.Children.FirstOrDefault(child => child.Kind == "LibKind")?.Text, importLib.Line, null);
+        DirectLibraries.Add(importLib.Text!);
+      }
       if (roots.FirstOrDefault(root => string.Equals(root.LibName, importLib.Text, StringComparison.OrdinalIgnoreCase)) is SourceRoot dflatLibrary) {
         file.ImportedLibs.Add(dflatLibrary.LibName!);   // a Dflat library: its namespaces can be imported in this file (spec 16)
         // and its root namespace is imported in this file (decided by the user 2026-11-28): the node becomes an import of it, unless the
@@ -378,7 +407,7 @@ sealed partial class SourceLoader {
         }
         continue;
       }
-      ImportLibrary(importLib, multiFile);   // import lib zlib: its .dflib, and an import of its namespace (spec 22, Dflib.cs)
+      throw new CompileException($"the library {importLib.Text} is not known (spec 22)", importLib.Line);
     }
     foreach (var import in file.Tree.Children.Where(statement => statement.Kind == "Import")) {
       string path = import.Text!;
@@ -386,7 +415,9 @@ sealed partial class SourceLoader {
       // a path that is not a folder may name one declaration of the namespace above it (import gfx.Context, spec 16.2): its folder is loaded
       var files = Resolve(path, import.Line, multiFile, quiet: path.Contains('.'))
         ?? Resolve(path[..path.LastIndexOf('.')], import.Line, multiFile, quiet: true)
-        ?? throw NotFound(path, import.Line, multiFile);
+        ?? (IsUnimportedLibraryNamespace(path)
+          ? throw new CompileException($"unknown namespace '{path}': if it is the namespace of a library, import the library first: import lib <name> (spec 16)", import.Line)
+          : throw NotFound(path, import.Line, multiFile));
       foreach (var imported in files) {
         Visit(imported, multiFile);
       }

@@ -1,0 +1,6 @@
+// gfx - the graphics library of Dflat (Libraries/Gfx/specs-gfx-library.md). FIRST IMPLEMENTATION (2026-11-29), on the TEMPORARY C core
+// (gfxcore.dflib) and on GLFW (glfw.dflib): a program that uses it keeps both .dflib files in its project folder (spec 22).
+// Built so far: gfx.core (context, windows with the resize modes, 2D viewports, textures from raw pixels, the frame cycle of 2.9),
+// gfx.g2d (Sprite, FramedSprite, the draw order), gfx.input (actions and their queries). Not yet: cameras, labels and fonts, canvas,
+// 3D, UI, the action events (8.7), linearBlending (only the default sRGB-space blending of 2D).
+namespace gfx

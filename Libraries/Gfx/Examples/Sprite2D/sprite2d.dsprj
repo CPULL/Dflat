@@ -1,0 +1,4 @@
+name=Sprite2D
+source=main.df
+libdirs=../../Source
+libdirs=../../Libs

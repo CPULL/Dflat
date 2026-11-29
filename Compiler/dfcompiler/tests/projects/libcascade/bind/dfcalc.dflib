@@ -1,0 +1,32 @@
+DFLIB {
+ compiler: 0.0.283alpha
+ library: dfcalc
+ namespace: tests.dfcalc
+ runtime: 
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ version: 1.0
+ binpath: ../../dflibbasic/libs
+ LibName, win-*, static: dfcalc.lib
+ LibName, linux-*, static: libdfcalc.a
+ hidden-native: dfc_div
+ hidden-native: dfc_name
+ hidden-native: dfc_sum
+}
+namespace tests.dfcalc
+class Calc -> df_cls_tests__dfcalc__Calc {
+  layout-win-x64: { const df_class* cls; int32_t m_start; int32_t m_value; }
+  public i32 value
+  public fun add(i32 n) -> f_dfcalc_Calc_add
+  public Calc(i32 start) -> f_dfcalc_Calc
+}
+public fun i32 dfc_add(i32 a, i32 b) -> f_dfcalc_dfx_dfc_add
+public fun i32 dfc_mul(i32 a, i32 b) -> f_dfcalc_dfx_dfc_mul
+public fun i32 times(i32 a, i32 b) -> f_dfcalc_times
+public fun i32 sum(arr<i32> values) -> f_dfcalc_sum error
+public unsafe fun ->string name() -> f_dfcalc_name
+public fun i32, i32 divide(i32 a, i32 b) -> f_dfcalc_divide
+ids -> df_libids_dfcalc
+atLibStart -> df_libstart_dfcalc
+atEnd -> df_libend_dfcalc

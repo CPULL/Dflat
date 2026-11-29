@@ -845,3 +845,8 @@
 - 11.3.3, 11.3.4 A parent trait with placeholders: the child trait inherits them, can fix them with `with` (its classes then do not write them) or leave them to its classes; declaring one again is a compile error
 - 20.13 A mutex declared at the top level is a global of its namespace (every file of the namespace sees it); in a library it is declared in lib.df
 - 16.1 Every import is case-insensitive: the namespace, the single name it imports, and the name of import lib
+- 16.1 Only the namespace part of an import is case-insensitive: the name it brings in is written as declared (`import root.Console` is `import Root.Console`, `import root.console` is a compile error); the name of `import lib` stays case-insensitive
+- 22, 15.8 Library files renamed: the binding of a C library is a `.dfbind` (was `.dflib`), the interface of a library is a `.dflib` (was `.dfi`), interface and binaries in one file is a `.dfpack` (was `.dfc`), `binpath` (was `libpath`), `libdirs` (was `include=`)
+- 22 A `.dfbind` is built into a `.dflib` and a binary, by `dfcompiler x.dfbind` or by itself when the `.dflib` is missing, built by another compiler or older than the `.dfbind`
+- 22, 15.8 Libraries are found by name in the project folder and its subfolders and in the folders of `libdirs`; the interface lists the libraries it requires (`requires:`), and `import lib` links them at any depth
+- 22 The binary of a built binding is `<name>.dfbind.lib`; its C variadic natives and their mappings travel as source in its `.dflib`

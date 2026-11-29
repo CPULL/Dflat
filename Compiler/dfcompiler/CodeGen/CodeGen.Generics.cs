@@ -154,7 +154,7 @@ public sealed partial class CodeGen {
     return name + "__" + string.Join("_", args.Select(SanitizeName));
   }
 
-  string DisplayName(string type) => displayNames.TryGetValue(type, out var shown) ? shown : boxInner.TryGetValue(type, out var boxed) ? "@" + DisplayName(boxed) : type.StartsWith('#') ? ValueShown(type) : type.StartsWith('_') ? "%" + type[1..]
+  string DisplayName(string type) => displayNames.TryGetValue(type, out var shown) ? shown : boxInner.TryGetValue(type, out var boxed) ? (writableBoxes.Contains(type) ? "&@" : "@") + DisplayName(boxed) : type.StartsWith('#') ? ValueShown(type) : type.StartsWith('_') ? "%" + type[1..]
     : type.StartsWith('^') ? "&@" + DisplayName(type[1..]) : type.StartsWith('~') ? "&%" + type[1..]
     : IsFunType(type) ? FunDisplay(type) : type;
 

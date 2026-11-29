@@ -47,6 +47,10 @@ public sealed class Parser {
 
   // a .dflib (spec 22): native declarations, named results and the -> mappings of the wrapper functions are allowed
   public bool DflibMode { get; set; }
+  // the interface of a library (.dflib, spec 15.8, 22): the handles, the conventions of the callback types and the [~T name] parameters
+  // of a built binding are written in it
+  public bool InterfaceMode { get; set; }
+  bool BindingSyntax => DflibMode || InterfaceMode;
 
   // "(line): warning L3: message"
   public List<string> Warnings { get; } = new();
@@ -477,7 +481,7 @@ public sealed class Parser {
         || IsOp("[") && PeekAt(1).Kind == TokenKind.Ident && PeekAt(2).Is("]") && PeekAt(3).Kind == TokenKind.Ident && PeekAt(3).Text == "native")) {
       return ParseNative();
     }
-    if (DflibMode && ownerName == null && Peek.Kind == TokenKind.Ident && Peek.Text == "handle" && PeekAt(1).Kind == TokenKind.Ident && PeekAt(1).Line == Peek.Line) {
+    if (BindingSyntax && ownerName == null && Peek.Kind == TokenKind.Ident && Peek.Text == "handle" && PeekAt(1).Kind == TokenKind.Ident && PeekAt(1).Line == Peek.Line) {
       return ParseHandle();
     }
     if (DflibMode && ownerName == null && IsTargetBlock()) {
@@ -959,8 +963,8 @@ public sealed class Parser {
       string? convention = null;
       if (AcceptOp("[")) {
         var conv = ExpectIdent();
-        if (!DflibMode) {
-          throw ErrorAt("a calling convention is written only in a .dflib, on a native or a callback type (spec 22)", conv);
+        if (!BindingSyntax) {
+          throw ErrorAt("a calling convention is written only in a .dfbind, on a native or a callback type (spec 22)", conv);
         }
         convention = conv.Text;
         ExpectOp("]");
@@ -975,7 +979,7 @@ public sealed class Parser {
       Next();
       var aliasName = ExpectIdent();
       var funAlias = new Node("Alias", aliasName, aliasName.Text).Add(funType);
-      if (DflibMode) {
+      if (BindingSyntax) {
         funAlias.Add(new Node("Native", start, convention));   // the library convention fills it when none is written
       }
       EndStatement(false);
@@ -2095,7 +2099,7 @@ public sealed class Parser {
       do {
         SkipNewlines();
         bool frees = false;
-        if (DflibMode && IsOp("[") && PeekAt(1).Is("~")) {
+        if (BindingSyntax && IsOp("[") && PeekAt(1).Is("~")) {
           Next();
           Next();
           frees = true;   // [~Db db]: the function that frees the handle (spec 22)

@@ -1,1 +1,2 @@
-dfout.dflib(49): error: =other fills a named result of the mapping: other is not one (spec 22)
+dfout.dfbind(50): error: =other fills a named result of the mapping: other is not one (spec 22)
+dfout.dfbind: error: the binding dfout does not build (spec 22)

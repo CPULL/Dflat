@@ -1,0 +1,31 @@
+DFLIB {
+ compiler: 0.0.283alpha
+ library: gfxcore
+ namespace: gfx.native
+ runtime: text
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ version: 0.0.1
+ binpath: .
+ LibName, win-*, dynamic: gfxcore.lib, gfxcore.dll
+ hidden-native: gfxc_frame_size
+ hidden-native: gfxc_last_error
+ hidden-native: gfxc_texture_create
+}
+namespace gfx.native
+public fun i32 gfxc_init() -> f_gfxcore_dfx_gfxc_init
+public fun gfxc_shutdown() -> f_gfxcore_dfx_gfxc_shutdown
+public unsafe fun ->string lastError() -> f_gfxcore_lastError
+public fun i32 gfxc_window_attach(addr glfwWindow) -> f_gfxcore_dfx_gfxc_window_attach
+public fun gfxc_window_detach(i32 window) -> f_gfxcore_dfx_gfxc_window_detach
+public fun i32 textureCreate(arr<u8> pixels, u32 width, u32 height, bool nearest) -> f_gfxcore_textureCreate
+public fun gfxc_texture_destroy(i32 texture) -> f_gfxcore_dfx_gfxc_texture_destroy
+public fun i32 gfxc_frame_begin(i32 window, r32 r, r32 g, r32 b, r32 a) -> f_gfxcore_dfx_gfxc_frame_begin
+public fun u32, u32 frameSize(i32 window) -> f_gfxcore_frameSize
+public fun gfxc_set_viewport(i32 window, r32 x, r32 y, r32 width, r32 height) -> f_gfxcore_dfx_gfxc_set_viewport
+public fun i32 gfxc_draw_quad(i32 window, i32 texture, r32 a, r32 b, r32 c, r32 d, r32 tx, r32 ty, r32 u0, r32 v0, r32 u1, r32 v1, r32 r, r32 g, r32 bl, r32 al) -> f_gfxcore_dfx_gfxc_draw_quad
+public fun i32 gfxc_frame_end(i32 window) -> f_gfxcore_dfx_gfxc_frame_end
+ids -> df_libids_gfxcore
+atLibStart -> df_libstart_gfxcore
+atEnd -> df_libend_gfxcore

@@ -1,0 +1,384 @@
+// gfx.core (specs-gfx-core.md): the context, the windows, the textures, the 2D viewports and the frame cycle (2.9). FIRST
+// IMPLEMENTATION on the TEMPORARY C core (gfxcore.dflib). Not yet: screens, cameras, fonts, 3D and UI viewports, render textures,
+// the window events (2.3), linearBlending (2.5).
+namespace gfx.core
+import lib dynamic glfw
+import lib dynamic gfxcore
+import Root
+import gfx.input
+import gfx.g2d
+
+// ---------------------------------------------------------------- values (4)
+
+public struct<fixed> Vec2 {
+  r32 x,
+  r32 y
+}
+
+public struct<fixed> Color {           // straight (not premultiplied, 2.5), from 0 to 1
+  r32 r,
+  r32 g,
+  r32 b,
+  r32 a = 1
+}
+
+public enum ResizeMode { None, KeepPixelSize, Stretch, Fit, FitWidth, FitHeight }
+public enum PixelFormat { Rgba8Srgb, Bgra8Srgb, Rgba8, Bgra8, Gray8, Bc7, Etc2, Default }
+public enum FilteringMode { NearestNeighbour, Linear }
+
+public class GfxException : Exception { }
+
+// a 2D affine transform: x' = a*x + c*y + tx, y' = b*x + d*y + ty
+internal struct Affine {
+  r32 a = 1,
+  r32 b = 0,
+  r32 c = 0,
+  r32 d = 1,
+  r32 tx = 0,
+  r32 ty = 0
+
+  unrestricted fun Affine after(Affine first) {   // this after first
+    return Affine(a * first.a + c * first.b, b * first.a + d * first.b, a * first.c + c * first.d, b * first.c + d * first.d,
+                  a * first.tx + c * first.ty + tx, b * first.tx + d * first.ty + ty)
+  }
+}
+
+// ---------------------------------------------------------------- textures (2.5)
+
+public class Texture(u32 width, u32 height, PixelFormat format, FilteringMode filtering, i32 core) {
+  public readonly u32 width
+  public readonly u32 height
+  public readonly PixelFormat format
+  public readonly FilteringMode filtering
+  internal readonly i32 core
+} atEnd {
+  gfxc_texture_destroy(core)
+}
+
+// ---------------------------------------------------------------- nodes (3.1) and the 2D viewport (2.4)
+
+public trait Node2D {
+  public vec<&@Node2D> children = vec<&@Node2D>()
+  public bool visible = true
+  public pos { r32 x, r32 y }
+  public r32 rotation
+  public scale { r32 x = 1, r32 y = 1 }
+  public pivot { r32 offx, r32 offy }
+  public i32 zindex
+  public Color tint = Color(1, 1, 1, 1)
+
+  // FIRST IMPLEMENTATION: addChild takes any Node2D (the spec has addChild<T : Node2D>), and the parent reference is not kept yet
+  public fun &@Node2D addChild(&@Node2D node) {
+    children.add(&@node)
+    return node
+  }
+  public uns childCount { R: { return children.len } }
+}
+
+public class Viewport2D {
+  public vec<&@Node2D> children = vec<&@Node2D>()
+  public bool linearBlending = false      // not built yet: only the sRGB-space blending (2.5)
+  internal bool closed
+
+  public fun &@Sprite addSprite(@Texture texture) {
+    &@Sprite s = Sprite(@texture)
+    children.add(&@s)
+    return s
+  }
+  public fun &@FramedSprite addFramedSprite(@Texture texture, r32 uvWidth, r32 uvHeight) {
+    &@FramedSprite s = FramedSprite(@texture, uvWidth, uvHeight)
+    children.add(&@s)
+    return s
+  }
+}
+
+// ---------------------------------------------------------------- windows (2.2)
+
+// what changes in a window, kept by the context (2.2): the window object holds only its base size
+internal class WindowState(->GlfwWindow os, string title, ResizeMode resizeMode) {
+  internal GlfwWindow os
+  internal string title
+  internal ResizeMode resizeMode
+  internal bool integerScale
+  internal Color background = Color(0, 0, 0, 1)
+  internal vec<&@Viewport2D> viewports = vec<&@Viewport2D>()
+  internal i32 core = -1
+}
+
+public class Window(u32 width, u32 height, i32 core) {
+  public readonly u32 width                 // the base size: the units of the world (2.2)
+  public readonly u32 height
+  internal readonly i32 core
+
+  public string title { R: { return GfxCtx.stateOf(core).title } }
+  public Color background { R: { return GfxCtx.stateOf(core).background } }
+  public ResizeMode resizeMode { R: { return GfxCtx.stateOf(core).resizeMode } }
+  public bool integerScale { R: { return GfxCtx.stateOf(core).integerScale } }
+
+  unrestricted fun setTitle(string title) { GfxCtx.setTitle(core, title) }
+  unrestricted fun setBackground(Color color) { GfxCtx.setBackground(core, color) }
+  unrestricted fun setResizeMode(ResizeMode mode) { GfxCtx.setResizeMode(core, mode) }
+  unrestricted fun setIntegerScale(bool on) { GfxCtx.setIntegerScale(core, on) }
+  unrestricted fun &@Viewport2D createViewport2D() { return GfxCtx.addViewport2D(core) }
+  unrestricted fun close() { GfxCtx.closeCore(core) }
+}
+
+// ---------------------------------------------------------------- the input of the windows (specs-gfx-input.md 8)
+
+// the GLFW callbacks of a window: what they get goes to gfx.input
+fun attachInput(GlfwWindow w) {
+  setKeyCallback(w, pointer.to(onKey(GlfwWindow, i32, i32, i32, i32)))
+  setMouseButtonCallback(w, pointer.to(onButton(GlfwWindow, i32, i32, i32)))
+  setCursorPosCallback(w, pointer.to(onCursor(GlfwWindow, r64, r64)))
+  r64 x, r64 y = cursorPos(w)
+  Input.feedCursor(x, y, true)
+}
+fun onKey(GlfwWindow w, i32 key, i32 scancode, i32 action, i32 mods) {
+  if action == 1 { Input.feedKey(key, true) }
+  if action == 0 { Input.feedKey(key, false) }
+  catch Exception { }   // a callback gives no exception to C (spec 22)
+}
+fun onButton(GlfwWindow w, i32 button, i32 action, i32 mods) {
+  Input.feedButton(button, action == 1)
+  catch Exception { }
+}
+fun onCursor(GlfwWindow w, r64 x, r64 y) {
+  Input.feedCursor(x, y, false)
+  catch Exception { }
+}
+
+// ---------------------------------------------------------------- the context (2)
+
+// the GLFW window: outside GfxCtx, where createWindow is the method of the context (a qualified gfx.glfw.createWindow inside the class
+// still finds the method: compiler bug, noted in TODO.md)
+fun ->GlfwWindow osWindow(i32 width, i32 height, string title) {
+  GlfwWindow w = createWindow(width, height, title)
+  return ->w
+}
+
+
+public class GfxCtx {
+  public vec<@Window> windows = vec<@Window>()
+  internal static map<i32, WindowState> states = map<i32, WindowState>()
+
+  public GfxCtx() {
+    if !init() {
+      throw GfxException("GLFW cannot start")
+    }
+    if gfxc_init() != 0 {
+      unsafe { throw GfxException(lastError()) }
+    }
+  }
+
+  // a texture from raw premultiplied pixels (2.5); FIRST IMPLEMENTATION: only Rgba8Srgb, and a window must exist first
+  public fun @Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) {
+    if format != PixelFormat.Rgba8Srgb && format != PixelFormat.Default {
+      throw GfxException("only Rgba8Srgb textures for now")
+    }
+    if data.len < (uns)width * height * 4 {
+      throw GfxException("the pixels are fewer than width * height * 4")
+    }
+    i32 id = textureCreate(data, width, height, filtering == FilteringMode.NearestNeighbour)
+    if id < 0 {
+      unsafe { throw GfxException(lastError()) }
+    }
+    return Texture(width, height, PixelFormat.Rgba8Srgb, filtering, id)
+  }
+
+  public fun @Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
+    windowHint(GLFW_CLIENT_API, GLFW_NO_API)
+    if resizeMode == ResizeMode.None {
+      windowHint(GLFW_RESIZABLE, GLFW_FALSE)
+    } else {
+      windowHint(GLFW_RESIZABLE, GLFW_TRUE)
+    }
+    GlfwWindow os = osWindow((i32)width, (i32)height, title)
+    if os == null {
+      throw GfxException("the window cannot be created")
+    }
+    i32 core = gfxc_window_attach(os)
+    if core < 0 {
+      unsafe { throw GfxException(lastError()) }
+    }
+    attachInput(os)
+    WindowState state = WindowState(->os, title, resizeMode)
+    state.core = core
+    states[core] = ->state
+    @Window w = Window(width, height, core)
+    windows.add(@w)
+    return w
+  }
+
+  public fun closeWindow(@Window window) {
+    closeCore(window.core)
+    for i in 0..windows.len {
+      if windows[i].core == window.core {
+        windows.removeAt(i)
+        break
+      }
+    }
+  }
+
+  // one frame (2.9): the events and the input, then each window is drawn and presented
+  public fun update() {
+    Input.beginFrame()
+    glfwPollEvents()
+    bool first = true
+    for k, s in states {
+      if first {
+        i32 ww, i32 wh = windowSize(s.os)
+        Input.endFrame((r64)ww, (r64)wh)
+        first = false
+      }
+      draw(s)
+    }
+  }
+
+  public fun bool closeRequested(@Window window) {
+    return states.hasKey(window.core) && windowShouldClose(states[window.core].os)
+  }
+
+  // ---------------------------------------------------------------- the state of the windows
+
+  internal static fun WindowState stateOf(i32 core) { return states[core] }
+  internal static fun setTitle(i32 core, string title) {
+    states[core].title = title
+    setWindowTitle(states[core].os, title)
+  }
+  internal static fun setBackground(i32 core, Color color) { states[core].background = color }
+  internal static fun setResizeMode(i32 core, ResizeMode mode) { states[core].resizeMode = mode }
+  internal static fun setIntegerScale(i32 core, bool on) { states[core].integerScale = on }
+  internal static fun &@Viewport2D addViewport2D(i32 core) {
+    &@Viewport2D vp = Viewport2D()
+    states[core].viewports.add(&@vp)
+    return vp
+  }
+  internal static fun closeCore(i32 core) {
+    if !states.hasKey(core) { return }
+    for vp in states[core].viewports {
+      enforce vp { vp.closed = true }
+    }
+    gfxc_window_detach(core)   // the surface and the swapchain end before the OS window (2.2)
+    states.removeAt(core)      // the state ends: its GLFW window is destroyed
+  }
+
+  // ---------------------------------------------------------------- drawing
+
+  // the rectangle of the world in the framebuffer and its scale, from the resize mode (2.2)
+  static fun r32, r32, r32, r32, r32, r32 fit(WindowState s, r32 baseW, r32 baseH, r32 fw, r32 fh) {
+    r32 sx = 1
+    r32 sy = 1
+    if s.resizeMode == ResizeMode.Stretch {
+      sx = fw / baseW
+      sy = fh / baseH
+    } else if s.resizeMode == ResizeMode.Fit {
+      sx = Math.min(fw / baseW, fh / baseH)
+      sy = sx
+    } else if s.resizeMode == ResizeMode.FitWidth {
+      sx = fw / baseW
+      sy = sx
+    } else if s.resizeMode == ResizeMode.FitHeight {
+      sx = fh / baseH
+      sy = sx
+    }
+    if s.integerScale && s.resizeMode != ResizeMode.KeepPixelSize && s.resizeMode != ResizeMode.None {
+      sx = Math.max(1, Math.floor(sx))
+      sy = Math.max(1, Math.floor(sy))
+    }
+    if s.resizeMode == ResizeMode.Fit || s.integerScale && s.resizeMode != ResizeMode.Stretch {
+      r32 w = Math.min(fw, baseW * sx)
+      r32 h = Math.min(fh, baseH * sy)
+      return (fw - w) / 2, (fh - h) / 2, w, h, sx, sy   // bars around the world
+    }
+    return 0, 0, fw, fh, sx, sy
+  }
+
+  fun draw(WindowState s) {
+    if gfxc_frame_begin(s.core, s.background.r, s.background.g, s.background.b, s.background.a) != 1 {
+      return   // minimized, or the swapchain was rebuilt: no frame this time
+    }
+    u32 fbw, u32 fbh = frameSize(s.core)
+    i32 bw, i32 bh = windowSize(s.os)
+    // the base size of the window is the one it was created with (the state does not keep it yet: the window object has it)
+    r32 baseW = (r32)bw
+    r32 baseH = (r32)bh
+    for w in windows {
+      if w.core == s.core {
+        baseW = (r32)w.width
+        baseH = (r32)w.height
+      }
+    }
+    // KeepPixelSize and None: one unit is one logical pixel, so the framebuffer pixels per unit is its content scale
+    r32 fw = (r32)fbw
+    r32 fh = (r32)fbh
+    r32 density = 1
+    if bw > 0 {
+      density = fw / (r32)bw
+    }
+    r32 x, r32 y, r32 rw, r32 rh, r32 sx, r32 sy = fit(s, baseW, baseH, fw, fh)
+    if s.resizeMode == ResizeMode.KeepPixelSize || s.resizeMode == ResizeMode.None {
+      sx = density
+      sy = density
+    }
+    gfxc_set_viewport(s.core, x, y, rw, rh)
+    // world units to clip space: the rectangle shows rw / sx by rh / sy units
+    Affine toClip = Affine(2 * sx / rw, 0, 0, 2 * sy / rh, -1, -1)
+    for i in 0..s.viewports.len {
+      uns at = s.viewports.len - 1 - i        // from the last to the first: the first is drawn in front (2.4)
+      &@Viewport2D vp = s.viewports[at]
+      enforce vp {
+        vec<DrawItem> items = vec<DrawItem>()
+        for n in vp.children {
+          collect(&@n, toClip, &items)
+        }
+        items.sort((DrawItem p, DrawItem q) { (p.z - q.z) * 65536 + ((i32)p.seq - (i32)q.seq) })   // zindex, then tree order (3.6)
+        for it in items {
+          gfxc_draw_quad(s.core, it.texture, it.m.a, it.m.b, it.m.c, it.m.d, it.m.tx, it.m.ty, it.u0, it.v0, it.u1, it.v1,
+                         it.tint.r, it.tint.g, it.tint.b, it.tint.a)
+        }
+      }
+    }
+    gfxc_frame_end(s.core)
+  }
+
+  // the visible nodes, depth-first: the global transform of each one (one pass per frame, 3.5)
+  static fun collect(&@Node2D n, Affine parent, &vec<DrawItem> items) {
+    enforce n {
+      if !n.visible { return }
+      r32 cosr = (r32)Math.cos(n.rotation)
+      r32 sinr = (r32)Math.sin(n.rotation)
+      // local: move to pos, rotate, scale, around the pivot
+      Affine local = Affine(cosr * n.scale.x, sinr * n.scale.x, -sinr * n.scale.y, cosr * n.scale.y, n.pos.x, n.pos.y)
+        .after(Affine(1, 0, 0, 1, -n.pivot.offx, -n.pivot.offy))
+      Affine global = parent.after(local)
+      if n is Sprite sprite {
+        r32 w = (r32)sprite.texture.width
+        r32 h = (r32)sprite.texture.height
+        items.add(DrawItem(n.zindex, (u32)items.len, sprite.texture.core, global.after(Affine(w, 0, 0, h, 0, 0)), 0, 0, 1, 1, n.tint))
+      } else if n is FramedSprite framed {
+        r32 w = (r32)framed.texture.width * framed.texel.uvWidth
+        r32 h = (r32)framed.texture.height * framed.texel.uvHeight
+        u32 perRow = (u32)Math.max(1, Math.floor(1 / framed.texel.uvWidth))
+        r32 u0 = (r32)(framed.frame % perRow) * framed.texel.uvWidth
+        r32 v0 = (r32)(framed.frame / perRow) * framed.texel.uvHeight
+        items.add(DrawItem(n.zindex, (u32)items.len, framed.texture.core, global.after(Affine(w, 0, 0, h, 0, 0)), u0, v0,
+                           u0 + framed.texel.uvWidth, v0 + framed.texel.uvHeight, n.tint))
+      }
+      for child in n.children {
+        collect(&@child, global, &items)
+      }
+    }
+  }
+}
+
+internal struct DrawItem {
+  i32 z,
+  u32 seq,
+  i32 texture,
+  Affine m,
+  r32 u0,
+  r32 v0,
+  r32 u1,
+  r32 v1,
+  Color tint
+}

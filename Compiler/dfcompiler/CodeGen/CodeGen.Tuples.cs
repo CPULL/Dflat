@@ -244,7 +244,7 @@ public sealed partial class CodeGen {
           if (BaseOf(partType) != BaseOf(CountedBase(elems[index].Type)) && !IsSubtype(CountedBase(elems[index].Type), partType)) {
             throw Error($"this value is a counted {CountedBase(elems[index].Type)}, not a {partType}", targets[index]);
           }
-          bool writableResult = values[0] is { Kind: "Call" } rwCall && CalleesOf(rwCall) is { Count: > 0 } rwCallees && rwCallees.All(f => f.WritableCounted.Contains(index));
+          bool writableResult = values[0] is { Kind: "Call" } rwCall && CalleesOf(rwCall, true) is { Count: > 0 } rwCallees && rwCallees.All(f => f.WritableCounted.Contains(index));
           if (partWritable && !writableResult) {
             throw Error($"this value is a read-only @{CountedBase(elems[index].Type)}: a read/write &@{partType} needs a &@T result (spec 12.7)", targets[index]);
           }
@@ -569,7 +569,7 @@ public sealed partial class CodeGen {
       throw Error($"&{DisplayName(type)} {target.Text}: a read/write lend is for objects; a {DisplayName(type)} is a copy (spec 13.1.1)", target);
     }
     var values = s.Children[1].Children;
-    bool writableLend = values.Count == 1 && values[0] is { Kind: "Call" } call && CalleesOf(call) is { Count: > 0 } callees
+    bool writableLend = values.Count == 1 && values[0] is { Kind: "Call" } call && CalleesOf(call, true) is { Count: > 0 } callees
       && callees.All(f => f.Writes.Contains(index) || f.Name.EndsWith(".tryGet") && f.Class != null && (IsMap(f.Class.Name) || IsHmap(f.Class.Name)));
     if (!writableLend) {
       throw Error($"&{DisplayName(type)} {target.Text}: this value is lent read-only; write {DisplayName(type)} {target.Text} (spec 13.1.1)", target);

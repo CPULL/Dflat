@@ -1,0 +1,9 @@
+4
+4
+107
+101
+20
+dog ends
+after
+60
+---- exit code 0 ----

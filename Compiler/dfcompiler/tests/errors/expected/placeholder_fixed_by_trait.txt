@@ -1,0 +1,1 @@
+placeholder_fixed_by_trait.df(9): error: 'Words' has no placeholders: 'with' does not apply

@@ -1,0 +1,2 @@
+wrote 40000, read some text: true, ends with !: true
+---- exit code 0 ----

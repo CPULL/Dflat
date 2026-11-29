@@ -181,6 +181,9 @@ public class Task(u64 handle) {
     if (type == "string") {
       return $"df_str_free({place});";
     }
+    if (type == "string?") {
+      return $"df_str_free(({place}).val);";
+    }
     if (IsMulti(type) || IsTuple(type)) {
       var elems = TupleElems(type);
       return string.Concat(elems.Select((elem, index) => DropValueCode(elem.Type, $"{place}.e{index}") + " "));
@@ -681,8 +684,11 @@ public class Task(u64 handle) {
     if (waited.Type == "SignalGroup") {
       return SignalGroupWait(n, waited, timeoutNode!, scope);   // spec 20.3 (CodeGen.Signals.cs)
     }
+    if (IsPromise(waited.Type)) {
+      return PromiseWait(n, waited, timeoutNode!, scope);   // spec 20.18 (CodeGen.Promises.cs)
+    }
     if (waited.Type is not ("Task" or "Thread")) {
-      throw Error($"wait takes a task, a thread, a signal, a token or a time, not {DisplayName(waited.Type)} (spec 20.2)", target);
+      throw Error($"wait takes a task, a thread, a signal, a token, a promise or a time, not {DisplayName(waited.Type)} (spec 20.2)", target);
     }
     if (!n.Children.Any(c => c.Kind == "WaitTaken")) {
       CheckCanWait(target, waited, scope);   // spec 20.2.6
@@ -866,7 +872,12 @@ public class Task(u64 handle) {
         throw Error($"'{p.Name}' of {f.Name.Split('.')[^1]}: a call through the handle does not lend a counted or weak reference read/write (&@T, &%T) yet (spec 20.12)", at);
       }
     }
-    if (f.Ret != "void" && !TaskCallResultType(f)) {
+    bool isAsync = IsAsyncMethod(f);
+    if (isAsync && !AsyncValueType(f.Ret)) {
+      throw Error(HoldsCountedOrWeak(f.Ret) ? $"{f.Name.Split('.')[^1]} gives promise<{DisplayName(f.Ret)}>: a promise cannot carry counted or weak values, or what holds them (spec 20.18)"
+        : $"{f.Name.Split('.')[^1]} gives promise<{DisplayName(f.Ret)}>: not built yet (spec 20.18)", at);
+    }
+    if (f.Ret != "void" && !isAsync && !TaskCallResultType(f)) {
       throw Error($"{f.Name.Split('.')[^1]} gives {DisplayName(f.Ret)}: a call through the handle gives back values and the objects, arrays and collections the method makes or gives (->), not lends (spec 20.12)", at);
     }
     string name = "df_tcr" + taskCallRecords.Count;
@@ -882,6 +893,9 @@ public class Task(u64 handle) {
     }
     if (f.Ret != "void") {
       fields.Append($"  {CType(f.Ret)} result;\n  bool taken;\n");
+    }
+    if (isAsync) {
+      fields.Append("  df_promise* promise;\n  bool fired;\n");   // the promise of the call (spec 20.18)
     }
     fields.Append($"}} {name};\n\n");
     typeDefs.Append(fields);
@@ -902,6 +916,12 @@ public class Task(u64 handle) {
       invoke.Append(f.Ret == "void" ? $"  {call};\n" : $"  r->result = {call};\n");
       invoke.Append("  if (df_pending) {\n    r->head.error = df_pending;\n    df_pending = NULL;\n  }\n");
     }
+    if (isAsync) {
+      // the value goes into the promise, which fires; a method that failed gives its exception to the promise (spec 20.18)
+      invoke.Append("  if (r->head.error) {\n    df_promise_fail(r->promise, r->head.error);\n    r->head.error = NULL;\n  } else {\n"
+        + $"    {AsyncResultCopy(f, "r->result", at)}\n"
+        + $"    df_promise_put(r->promise, &r->result, sizeof(r->result), {PromiseDropOf(f.Ret)});\n    r->taken = true;\n  }}\n  r->fired = true;\n");
+    }
     invoke.Append("}\n");
     var end = new StringBuilder($"static void {name}_end(df_task_call* c) {{\n  {name}* r = ({name}*)c;\n  (void)r;\n");
     for (int index = 0; index < f.Params.Count; index++) {
@@ -918,6 +938,9 @@ public class Task(u64 handle) {
       } else if (TaskCallOwnedParam(f.Params[index]) && f.Params[index].Ref != 2) {
         end.Append($"  if (r->o{index}) {{\n    {DropValueCode(f.Params[index].Type, $"r->a{index}")}\n  }}\n");   // a new value, not a lend
       }
+    }
+    if (isAsync) {
+      end.Append("  if (!r->fired && r->promise) {\n    df_promise_release((uint64_t)(uintptr_t)r->promise);\n  }\n");   // a call never served
     }
     if (f.Ret == "string") {
       end.Append("  if (!r->taken) {\n    df_str_free(r->result);\n  }\n");
@@ -947,7 +970,11 @@ public class Task(u64 handle) {
     if (f.Visibility == Vis.Internal) {
       CheckAccess(f.Visibility, f.Class!, name, call);   // internal: the namespace of the class and its sub-namespaces (spec 1.6.1, 20.1)
     }
-    if (!waited && f.Ret != "void") {
+    bool isAsync = IsAsyncMethod(f);
+    if (isAsync && waited) {
+      throw Error($"{name}() is async: it gives a promise; call it without wait, then wait on the promise (spec 20.18)", call);
+    }
+    if (!waited && f.Ret != "void" && !isAsync) {
       throw Error($"{name}() gives a value: it is waited for, wait {DisplayName(receiverNode.Text ?? "t")}.{name}() timeout n (spec 20.1)", call);
     }
     if (waited && f.Ret == "void") {
@@ -1042,6 +1069,9 @@ public class Task(u64 handle) {
     }
     if (lends) {
       code.Append($"{rec}->head.lends = true; ");   // the caller waits for the end once it has started (spec 20.12, temporary)
+    }
+    if (isAsync) {
+      return AsyncMethodCall(call, f, code.ToString(), record, rec, handle, scope);   // spec 20.18 (CodeGen.Promises.cs)
     }
     string refuse = $"if (!df_task_post_call({handle}, &{rec}->head)) {{ df_task_call_release(&{rec}->head); {(waited ? $"df_task_call_release(&{rec}->head); " : "")}"
       + $"df_raise(&df_desc_CalledANotRunningTaskException, {fn!.NameConst}); {RaiseJump} }} ";

@@ -12,7 +12,8 @@ public static class RuntimeArrIter {
 
 /* dead: the array ended while it was still open (a view or an iterator outlived it): its items ended, its block waits for the last close,
    so the address is not reused while a view still holds it; the view raises UsageOfDestroyedObjectException (spec 12.5) */
-typedef struct { const void* key; df_uns count; bool dead; } df_ait_slot;
+/* locked: the async reads that write into it (RuntimeIoAsync): a write of an item raises WritingOnALockedBufferException (stdlib 6.8.5) */
+typedef struct { const void* key; df_uns count; bool dead; df_uns locked; } df_ait_slot;
 
 #define DF_AIT_TOMB ((const void*)1)
 
@@ -20,6 +21,7 @@ static df_ait_slot* df_ait_slots = NULL;
 static df_uns df_ait_cap = 0;    /* a power of 2, or 0 */
 static df_uns df_ait_live = 0;   /* keys with a count above 0 */
 static df_uns df_ait_used = 0;   /* live keys and tombstones */
+static df_uns df_ait_held = 0;   /* the locked keys: 0 lets a write of an item pass with one comparison */
 #ifdef DF_TASKS
 static df_mutex df_ait_lock = DF_MUTEX_INIT;
 #endif
@@ -47,7 +49,7 @@ static df_ait_slot* df_ait_find(const void* key) {
   }
 }
 
-static void df_ait_put(df_ait_slot* slots, df_uns cap, const void* key, df_uns count, bool dead) {
+static void df_ait_put(df_ait_slot* slots, df_uns cap, const void* key, df_uns count, bool dead, df_uns locked) {
   df_uns mask = cap - 1;
   df_uns i = df_ait_hash(key) & mask;
   while (slots[i].key != NULL) {
@@ -56,6 +58,7 @@ static void df_ait_put(df_ait_slot* slots, df_uns cap, const void* key, df_uns c
   slots[i].key = key;
   slots[i].count = count;
   slots[i].dead = dead;
+  slots[i].locked = locked;
 }
 
 /* the table holds at most half live keys and tombstones; it grows (or is rebuilt without tombstones) before that */
@@ -67,7 +70,7 @@ static void df_ait_room(void) {
   df_ait_slot* slots = (df_ait_slot*)df_calloc(cap, sizeof(df_ait_slot));
   for (df_uns i = 0; i < df_ait_cap; i++) {
     if (df_ait_slots[i].key != NULL && df_ait_slots[i].key != DF_AIT_TOMB) {
-      df_ait_put(slots, cap, df_ait_slots[i].key, df_ait_slots[i].count, df_ait_slots[i].dead);
+      df_ait_put(slots, cap, df_ait_slots[i].key, df_ait_slots[i].count, df_ait_slots[i].dead, df_ait_slots[i].locked);
     }
   }
   free(df_ait_slots);
@@ -99,7 +102,7 @@ static void df_ait_open(const void* p) {
     s->count++;
   } else {
     df_ait_room();
-    df_ait_put(df_ait_slots, df_ait_cap, p, 1, false);
+    df_ait_put(df_ait_slots, df_ait_cap, p, 1, false, 0);
     df_ait_live++;
     df_ait_used++;
   }
@@ -119,6 +122,45 @@ static void df_ait_close(const void* p) {
     df_ait_live--;
   }
   DF_UNLOCK(df_ait_lock);
+}
+
+/* an async read writes into the array (stdlib 6.8.5): open, and locked for the writes of the program */
+static void df_ait_hold(const void* p) {
+  if (p == NULL) {
+    return;
+  }
+  df_ait_open(p);
+  DF_LOCK(df_ait_lock);
+  df_ait_find(p)->locked++;
+  df_ait_held++;
+  DF_UNLOCK(df_ait_lock);
+}
+
+/* ... and is done: unlocked and closed */
+static void df_ait_unhold(const void* p) {
+  if (p == NULL) {
+    return;
+  }
+  DF_LOCK(df_ait_lock);
+  df_ait_slot* s = df_ait_find(p);
+  if (s != NULL && s->locked > 0) {
+    s->locked--;
+    df_ait_held--;
+  }
+  DF_UNLOCK(df_ait_lock);
+  df_ait_close(p);
+}
+
+/* a write of an item of the array is refused: an async read writes into it */
+static bool df_buf_locked(const void* p) {
+  if (DF_ATOMIC_LOAD(df_ait_held) == 0) {
+    return false;
+  }
+  DF_LOCK(df_ait_lock);
+  df_ait_slot* s = df_ait_find(p);
+  bool locked = s != NULL && s->locked > 0;
+  DF_UNLOCK(df_ait_lock);
+  return locked;
 }
 
 /* the open iterators and views of the array (0: it can change) */

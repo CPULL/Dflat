@@ -334,7 +334,7 @@ File tempFile = File.getTempFile() atEnd of tempFile { tempFile.delete() }
 // buffer is an arr<byte>
 FileStream input = FileStream("/d:/data/in.bin", fs.StreamReadWriteAccessMode.Shared, fs.StreamReadWriteAccessMode.None, fs.StreamOpenMode.OpenExisting)
 if input != null {
-  uns count = input.read(buffer) ?? 0
+  uns count = input.read(&buffer) ?? 0
   uns newPosition = input.seek(-16, fs.StreamSeekOrigin.End)
   input is atEnd.     // closes the stream now (12.4); otherwise it closes at the end of the scope
 }
@@ -350,7 +350,7 @@ Status: the base class and `FileStream` are defined. Memory, console and text st
 - `FileStream : Stream` accesses the contents of a file. `MemoryStream` and `ConsoleStream` are other subclasses (later).
 - `TextStream` is a trait applicable to any stream; it adds the specific text methods (later).
 - All streams are binary; helpers convert them to text.
-- Sync and async are both supported. The async version is real async: a callback is called when the operation completes. Its syntax is defined in the rest of the language specification (not for now).
+- Sync and async are both supported. The async version is real async: it returns a `promise<T>` (spec 20.18) that fires when the OS completes the operation.
 - Sources considered: files, memory, console (standard input and output). Network (sockets, websockets) later: websockets are message based, so they may need a different shape.
 
 ### 6.8.2 Opening and closing
@@ -382,7 +382,8 @@ Status: the base class and `FileStream` are defined. Memory, console and text st
 | `bool hasLength` | True if the stream can tell its length |
 | `uns position` | Current position, always available; on a stream that cannot seek it grows as new data arrives |
 | `uns length` | Length of the stream; `0` if the stream cannot provide it (see `hasLength`) |
-| `uns? read(arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>, uns readAtLeast = 0)` | Reads into the buffer; returns the number of bytes read, `0` if nothing is available, `null` at the end of the stream |
+| `uns? read(&arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>, uns readAtLeast = 0)` | Reads into the buffer; returns the number of bytes read, `0` if nothing is available, `null` at the end of the stream |
+| `promise<uns?> readAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>, uns readAtLeast = 1)` | Reads into the buffer without blocking; the promise fires with the number of bytes read once at least `readAtLeast` bytes arrived, or with `null` at the end of the stream; a read error makes the promise fail with a `GenericIOErrorException` (spec 20.18) |
 | `uns write(arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>, uns writeAtLeast = 0)` | Writes from the buffer; returns the number of bytes written |
 | `byte? readByte()` | Reads one byte; `null` at the end of the stream |
 | `bool writeByte(byte value)` | Writes one byte; true if the byte was written |
@@ -390,11 +391,12 @@ Status: the base class and `FileStream` are defined. Memory, console and text st
 | `flush(bool forcePhysical = false)` | Writes any buffered data to the destination (the OS, for a file); with `forcePhysical` the OS is also asked to write it to the physical device |
 | `close()` | Closes the stream |
 
-`uns` and `int` are the target-dependent unsigned and signed sizes (64 bits on x64, 32 on x32, 16 on 8-bit machines). For now they are used everywhere; before 0.1.0 they will be split by use [6.9](#69-open-items). Async versions of `read` and `write` exist (for example `readAsync`); names and callback syntax come with the language async syntax.
+`uns` and `int` are the target-dependent unsigned and signed sizes (64 bits on x64, 32 on x32, 16 on 8-bit machines). For now they are used everywhere; before 0.1.0 they will be split by use [6.9](#69-open-items).
 
 ### 6.8.5 Behavior of read, write, seek and flush
 
-- `read`, `write`: the buffer can be a whole array (it is used from the beginning for its full length) or a view of it, such as `(&)buffer[10..20]`. `start` and `length` select a part and are relative to the buffer passed: if a view is passed, the view is the buffer. Example: `read((&)buffer[10..20], start: 2, length: 4)` fills the elements 12 to 15 of `buffer`.
+- `read`, `readAsync`, `write`: the buffer can be a whole array (it is used from the beginning for its full length) or a view of it, such as `&buffer[10..20]`. `start` and `length` select a part and are relative to the buffer passed: if a view is passed, the view is the buffer. Example: `read(&buffer[10..20], start: 2, length: 4)` fills the elements 12 to 15 of `buffer`.
+- `readAsync` (spec 20.18) needs `import Root.Tasks`, since only a `wait` takes its promise. The buffer is locked for writing until the promise fires: writing an item of it (`buffer[i] = x`, `buffer[i]++`, `&buffer[i]`) raises `WritingOnALockedBufferException` (15.3 #74); reading is allowed, and its content is not guaranteed to be valid before then. Its `readAtLeast` defaults to `1`, so the promise fires only when some data arrived (or at the end of the stream); `0` makes it fire at once with what is available.
 - `readAtLeast`: the minimum number of bytes to read before returning. The default `0` means do not wait: `read` returns what is available now, possibly nothing.
 - `writeAtLeast`: the minimum number of bytes to write before returning. The default `0` means write what you can, with no limitation; the returned value tells how much was written.
 - A timeout of a read raises a silent exception and `read` returns `0`.
@@ -404,7 +406,7 @@ Status: the base class and `FileStream` are defined. Memory, console and text st
 ## 6.9 Open items
 
 - Memory streams, console as streams (standard input and output), text streams (`TextStream` trait), network streams: later
-- Async: names and callback syntax for `read` and `write` (language async syntax): not for now
+- Async: `writeAsync` and the async forms of the other members (only `readAsync` is defined)
 - Streams: exact meaning of `Exclusive` and `Shared` (for example, with an exclusive write can others still read?); other invalid mode combinations (for example creating a file with the write mode `None`)
 - Streams: silent or not for each stream exception (for now all not silent); exceptions of the memory and text streams
 - Before 0.1.0: split `int` and `uns` by use (calculation, memory offsets, file offsets); parser and compiler support for `uns` in normal code (not in `dfoot`)

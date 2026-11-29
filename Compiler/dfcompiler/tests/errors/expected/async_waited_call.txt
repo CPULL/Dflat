@@ -1,0 +1,1 @@
+async_waited_call.df(11): error: nextAsync() is async: it gives a promise; call it without wait, then wait on the promise (spec 20.18)

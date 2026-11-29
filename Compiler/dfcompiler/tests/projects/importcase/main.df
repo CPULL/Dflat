@@ -1,0 +1,9 @@
+// imports in any case (spec 16.1): a namespace of the program and its single names, written in another case
+// import Root.Console gives Console only (Math is Root.Math)
+namespace app
+import App.Shapes.circle, APP.shapes.TWICE
+import root.console
+
+var c = Circle(1.5)
+var s = app.shapes.Square(2.0)
+Console.log($"{c.radius} {s.side} {twice(c.radius)} {Root.Math.sqrt(16.0)}")

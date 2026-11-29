@@ -1,0 +1,11 @@
+import Root
+import Root.Tasks
+// an async method gives a promise: it is called without wait (spec 20.18)
+class Worker {
+  public fun promise<i32> nextAsync() {
+    return 1
+  }
+  fun taskRun() { wait 10 }
+}
+Task<Worker> t = Task(Worker).start()
+i32 n = wait t.nextAsync() timeout 100

@@ -1,0 +1,1 @@
+trait_diamond_ctor_args.df(14): error: C gets the trait Base through A and B, which call its constructor with different arguments (1) and (2): a shared supertrait is initialized once (spec 11.2)

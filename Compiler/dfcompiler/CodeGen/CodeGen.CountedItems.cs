@@ -214,7 +214,7 @@ public sealed partial class CodeGen {
   static readonly HashSet<string> CountedItemsMembers = new() {
     "add", "insert", "removeAt", "clear", "truncate", "reserve", "shrinkToFit", "swap", "get_len", "get_capacity",
     "has", "indexOf", "remove", "removeAll", "replace", "takeAt", "pop", "fill", "transformTo", "reverse",
-    "sort", "sortUnstable", "resize", "fillAtCapacity", "getIterator"
+    "sort", "sortUnstable", "resize", "fillAtCapacity", "getIterator", "copyFrom"
   };
 
   void CheckCountedItemsMember(ClassInfo cls, string name, Node at) {

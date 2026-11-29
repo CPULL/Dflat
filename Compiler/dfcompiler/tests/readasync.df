@@ -1,0 +1,120 @@
+namespace readasync
+import Root.IO
+import Root.Tasks
+import Root
+alias Root.IO as fs
+
+// readAsync (stdlib 6.8.5) and its promise (spec 20.18)
+string base = File.combinePaths(File.getTempDir(), "dflat-readasync-test")
+File.delete(base, fs.DeleteOptions.Recursive)
+File.createDirectory(base)
+string path = File.combinePaths(base, "data.bin")
+
+// a file of 10000 bytes: i % 251
+arr<u8> data = arr<u8>[10000]
+for i in 0..10000 {
+  data[i] = (u8)(i % 251)
+}
+File(path).writeAll(data)
+u32 expected = 0
+for b in data {
+  expected = (expected + b) % 65521
+}
+
+// the checksum with the reads that overlap the sums: the next read starts before the chunk is summed
+FileStream input = FileStream(path, fs.StreamReadWriteAccessMode.Shared, fs.StreamReadWriteAccessMode.None, fs.StreamOpenMode.OpenExisting)
+arr<u8>[4096] first
+arr<u8>[4096] second
+u32 checksum = 0
+u64 total = 0
+u32 reads = 0
+bool useFirst = true
+promise<u64?> pending = input.readAsync(&first)
+while true {
+  u64? got = wait pending timeout 5000 {
+    Console.log("the read is too slow")
+    return null
+  }
+  if got == null {
+    break
+  }
+  reads++
+  u64 n = got ?? 0
+  total += n
+  if useFirst {
+    pending = input.readAsync(&second)
+    for i in 0..n {
+      checksum = (checksum + first[i]) % 65521
+    }
+  } else {
+    pending = input.readAsync(&first)
+    for i in 0..n {
+      checksum = (checksum + second[i]) % 65521
+    }
+  }
+  useFirst = !useFirst
+}
+Console.log($"read {total} bytes in {reads} reads, checksum {checksum == expected}")
+
+// taken once: a second wait on the same promise is skipped at once, with the value of its timeout block
+u64? again = wait pending timeout 5000 { 77 }
+Console.log($"again: {again}")
+
+// a wait with branches, a start and a length
+u64 back = input.seek(0, fs.StreamSeekOrigin.Begin)
+arr<u8>[10] part
+promise<u64?> reading = input.readAsync(&part, start: 2, length: 5)
+wait
+  on reading as count { Console.log($"branch: {count} bytes, {part[2]} {part[6]} {part[7]}") }
+  timeout 5000 { Console.log("no data") }
+
+// a sync read after an async one: the async one ends first
+promise<u64?> early = input.readAsync(&part, length: 3)
+u64? sync = input.read(&part, 3, 2)
+u64? late = wait early timeout 5000
+Console.log($"in order: {late} then {sync}, {part[0]} {part[3]}")
+
+// a promise that nobody waits for ends with its variable; the read still ends before the stream closes
+promise<u64?> dropped = input.readAsync(&part)
+dropped = input.readAsync(&part)
+u64? kept = wait dropped timeout 5000
+Console.log($"the second one: {kept}")
+
+input is atEnd.
+
+// the buffer of a pending read is locked for writing (stdlib 6.8.5): a large read goes first, so the second one is still in the queue
+string bigPath = File.combinePaths(base, "big.bin")
+File(bigPath).writeAll(arr<u8>[4194304])
+fun ->string writeWhilePending(string p) {
+  FileStream s = FileStream(p, Root.IO.StreamReadWriteAccessMode.Shared, Root.IO.StreamReadWriteAccessMode.None, Root.IO.StreamOpenMode.OpenExisting)
+  arr<u8>[4194304] large
+  arr<u8>[4] small
+  promise<u64?> first = s.readAsync(&large)
+  promise<u64?> second = s.readAsync(&small)
+  small[0] = 1
+  return "written"
+  catch WritingOnALockedBufferException ex { return $"{ex.id} WritingOnALockedBufferException" }
+}
+Console.log(writeWhilePending(bigPath))
+fun ->string fillWhilePending(string p) {
+  FileStream s = FileStream(p, Root.IO.StreamReadWriteAccessMode.Shared, Root.IO.StreamReadWriteAccessMode.None, Root.IO.StreamOpenMode.OpenExisting)
+  arr<u8>[4194304] large
+  arr<u8>[4] small
+  promise<u64?> first = s.readAsync(&large)
+  promise<u64?> second = s.readAsync(&small)
+  small.fill(9)
+  return "filled"
+  catch WritingOnALockedBufferException ex { return $"fill: {ex.id}" }
+}
+Console.log(fillWhilePending(bigPath))
+fun ->string writeAfterWait(string p) {
+  FileStream s = FileStream(p, Root.IO.StreamReadWriteAccessMode.Shared, Root.IO.StreamReadWriteAccessMode.None, Root.IO.StreamOpenMode.OpenExisting)
+  arr<u8>[4] small
+  promise<u64?> reading = s.readAsync(&small)
+  u64? n = wait reading timeout 5000
+  small[0]++
+  return $"after the wait: {n}, {small[0]}"
+}
+Console.log(writeAfterWait(bigPath))
+File.delete(base, fs.DeleteOptions.Recursive)
+Console.log("done")

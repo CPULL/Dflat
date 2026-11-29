@@ -1,0 +1,6 @@
+import Root.IO
+import Root
+// readAsync gives a promise, which only a wait takes: it needs import Root.Tasks (stdlib 6.8.5)
+FileStream s = FileStream("x.bin", Root.IO.StreamReadWriteAccessMode.Shared, Root.IO.StreamReadWriteAccessMode.None, Root.IO.StreamOpenMode.OpenExisting)
+arr<u8>[4] b
+var p = s.readAsync(&b)

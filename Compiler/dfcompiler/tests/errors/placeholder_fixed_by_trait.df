@@ -1,0 +1,11 @@
+// a placeholder the child trait fixed is not written again by its classes (spec 11.3.4)
+import Root
+trait Sequence {
+  placeholder Item
+  unrestricted fun Item first()
+}
+trait Words : Sequence with (Item is string) {
+}
+class Two : Words with (Item is string) {
+  replace fun string first() { return "a" }
+}

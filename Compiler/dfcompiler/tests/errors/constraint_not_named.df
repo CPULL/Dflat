@@ -1,0 +1,4 @@
+// a constraint is a trait, a class or a set, written by its name (spec 11.3.1): a tuple type is not one
+import Root
+fun i32 need<T : (i32, i32)>(T x) { return 1 }
+Console.log(need((1, 2)))

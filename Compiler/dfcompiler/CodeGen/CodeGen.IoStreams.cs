@@ -17,6 +17,34 @@ public sealed partial class CodeGen {
   }
 """;
 
+  // readAsync (stdlib 6.8.5, spec 20.18): only with import Root.Tasks (the wait). The promise is a class of the library over the handle of a
+  // df_promise (RuntimeTasks); the wait on it is compiled as the one on a token (CodeGen.WaitMulti.cs, PromiseValue)
+  const string PromisePrelude = """
+public class promise<T>(u64 handle) {
+} atEnd {
+  Root.Tasks.Native.PromiseRelease(handle)
+}
+""";
+
+  const string IoReadAsyncBase = """
+  public fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1) {
+    if get_canRead() then return promise<u64?>(0)   // never: a stream that can read replaces readAsync (the return says that it moves)
+    throw StreamModeNotAllowedException("This stream cannot be read")
+  }
+""";
+
+  const string IoReadAsync = """
+  replace fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1) {
+    requireOpen()
+    if readMode == Root.IO.StreamReadWriteAccessMode.None then throw StreamModeNotAllowedException("The read mode is None")
+    u64 count = span(buffer.len, start, length, 0)
+    if readAtLeast > count && count > 0 then throw InvalidBufferRangeException("the minimum is larger than the length")
+    u64 least = readAtLeast
+    if least > count then least = count
+    return promise<u64?>(Root.IO.Native.StreamReadAsync(handle, buffer, start, count, least))
+  }
+""";
+
   const string IoStreamPrelude = """
 public class Stream {
   // the modes the stream was opened with (read-only properties: s.readMode, s.writeMode, s.openMode)
@@ -29,12 +57,13 @@ public class Stream {
   public fun bool get_hasLength() { false }
   public fun u64 get_position() { 0 }
   public fun u64 get_length() { 0 }
-  public fun u64? read(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0) {
+  public fun u64? read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0) {
     throw StreamModeNotAllowedException("This stream cannot be read")
   }
   public fun u64 write(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 writeAtLeast = 0) {
     throw StreamModeNotAllowedException("This stream cannot be written")
   }
+//READ-ASYNC-BASE
   public fun u8? readByte() {
     throw StreamModeNotAllowedException("This stream cannot be read")
   }
@@ -88,7 +117,7 @@ public class FileStream(string path, Root.IO.StreamReadWriteAccessMode readMode,
     return Root.IO.Native.StreamLength(handle)
   }
 
-  replace fun u64? read(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0) {
+  replace fun u64? read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0) {
     requireOpen()
     if readMode == Root.IO.StreamReadWriteAccessMode.None then throw StreamModeNotAllowedException("The read mode is None")
     u64 count = span(buffer.len, start, length, readAtLeast)
@@ -97,6 +126,7 @@ public class FileStream(string path, Root.IO.StreamReadWriteAccessMode readMode,
     if got < 0 then return null
     return (u64)got
   }
+//READ-ASYNC
   replace fun u64 write(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 writeAtLeast = 0) {
     requireOpen()
     if writeMode == Root.IO.StreamReadWriteAccessMode.None then throw StreamModeNotAllowedException("The write mode is None")

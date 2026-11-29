@@ -174,6 +174,10 @@ public sealed partial class CodeGen {
   // i32 id, string name = getUser()   |   x, y = y, x   |   existing, _, i32 fresh = f()
   // Every value is evaluated before any target is written.
   void EmitMultiAssign(Node s, StringBuilder sb, Scope scope, string pad) {
+    if (s.Children.Count == 3 && s.Children[2] is { Kind: "GroupReceiver" } groupReceiver) {
+      EmitHeldGroupAssign(s, groupReceiver, sb, scope, pad);
+      return;
+    }
     var targets = s.Children[0].Children;
     var values = s.Children[1].Children;
     var resolved = new List<Expr?>();
@@ -407,13 +411,42 @@ public sealed partial class CodeGen {
       throw Error($"the tuple has {elems.Count} items, not {count}", value);
     }
     if (gift) {
-      throw NotSupported("Moving the parts out of a tuple (a, b = ->t; ->t.0)", value);
+      // a, b = ->t (F19): each part that has an owner (an object, a string, an array, a function value) moves with ->t.i and leaves its
+      // zero value; the plain values are copied
+      if (!RereadableSource(source)) {
+        throw Error("-> moves the parts out of a variable or a field: a, b = ->t", value);
+      }
+      return elems.Select((elem, index) => {
+        var part = Synthetic("Member", source, index.ToString()).Add(CopyTree(source));
+        return MovablePart(elem.Type) ? Synthetic("Gift", value).Add(part) : part;
+      }).ToList();
     }
     if (!RereadableSource(source)) {
       throw NotSupported("Tuple destructuring of the result of an expression (keep the tuple in a variable first)", value);
     }
     return Enumerable.Range(0, count).Select(index => Synthetic("Member", source, index.ToString()).Add(CopyTree(source))).ToList();
   }
+
+  int destructuredResults;
+
+  // i32 n, string s = make() with make giving a tuple (F19): the result is kept in a hidden local of the scope and its parts are moved out
+  // of it, as from ->t (TupleParts). Done before the owners of the frame are found (PrepareFrame), so the hidden local owns the tuple
+  List<Node> LowerDestructuredResults(List<Node> statements) {
+    var lowered = new List<Node>();
+    foreach (var statement in statements) {
+      if (statement.Kind == "MultiAssign" && statement.Children.Count == 2 && statement.Children[0].Children.Count > 1
+          && statement.Children[1].Children is [{ Kind: "Call" } call] && !LibraryCode
+          && CalleesOf(call) is { Count: > 0 } callees && callees.All(f => IsTuple(f.Ret) && !IsMulti(f.Ret))) {
+        string hidden = "__dt" + ++destructuredResults;
+        lowered.Add(Synthetic("Decl", statement, hidden).Add(Synthetic("Type", statement, "var")).Add(Synthetic("Init", statement).Add(call)));
+        statement.Children[1].Children[0] = Synthetic("Gift", call).Add(Synthetic("Name", call, hidden));
+      }
+      lowered.Add(statement);
+    }
+    return lowered;
+  }
+
+  bool MovablePart(string type) => IsClass(type) || type is "string" or "string?" || IsArr(type) || IsFunType(type);
 
   // a source read once for each part with no effect: a name, a field of one (k.info), an item at a literal or a variable (pairs[i])
   static bool RereadableSource(Node node) => node.Kind switch {
@@ -591,5 +624,23 @@ public sealed partial class CodeGen {
     string place = counted.Variable != null ? counted.Variable.CName : CountedFieldTarget(target, scope).Code;
     string old = NewTemp();
     sb.Append(pad).Append(CheckRaise($"({{ df_rc* {old} = {place}; {place} = {usage}; df_rc_release({old}); }})", "void")).Append(";\n");
+  }
+  // f().pos = (a, b), boxes[i].pos = p (H4, spec 11.1.4.1): the receiver is evaluated once into a holder that lends the object for the
+  // statement; a new object is a temporary of the statement and ends after it (as make().size++, spec 11.1.4)
+  void EmitHeldGroupAssign(Node s, Node held, StringBuilder sb, Scope scope, string pad) {
+    var obj = ExprOf(held.Children[0], scope);
+    if (!IsClass(obj.Type)) {
+      throw Error($"a field group is assigned on an object, not on {DisplayName(obj.Type)}", s);
+    }
+    if (obj.Fresh) {
+      obj = TempObject(obj);
+    }
+    string cname = NewTemp();
+    var inner = new Scope(scope);
+    inner.Vars[held.Text!] = new VarInfo(obj.Type, cname, false);
+    sb.Append(pad).Append("{ ").Append(CType(obj.Type)).Append(' ').Append(cname).Append(" = ").Append(obj.Code).Append(";\n");
+    var assign = Synthetic("MultiAssign", s).Add(s.Children[0]).Add(s.Children[1]);
+    EmitMultiAssign(assign, sb, inner, pad + "  ");
+    sb.Append(pad).Append("}\n");
   }
 }

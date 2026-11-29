@@ -285,6 +285,9 @@ public sealed partial class CodeGen {
   }
 
   bool GuessOwner(Node e, Dictionary<FunSig, int>? state) {
+    if (e is { Kind: "Call", Children: [{ Kind: "Member" } member, ..] } && asyncPromiseTypes.Keys.Any(f => f.Text == member.Text)) {
+      return true;   // t.m() of an async method gives a new promise (spec 20.18)
+    }
     return e.Kind switch {
       "Null" or "Gift" => true,
       "ZeroLike" => EnforcedGivesObject(e),   // the variable of an enforce expression moved before its statement (CodeGen.EnforceExpr.cs)
@@ -459,6 +462,26 @@ public sealed partial class CodeGen {
       declOwner[statement] = true;
       owners.Add(statement);
       drops.Add(DropNode(statement.Text!, statement));
+    }
+    // Dog d, i32 n = ...: an object target owns what it takes when that is new or moved: its own value (Dog d, i32 n = Dog(), 3), a part
+    // moved out of a tuple (= ->t, and = make() through its hidden local), or a result the function gives (fun ->Dog, i32 make()) (F19)
+    foreach (var statement in statements.Where(statement => statement.Kind == "MultiAssign" && statement.Children.Count == 2)) {
+      var targets = statement.Children[0].Children;
+      var values = statement.Children[1].Children;
+      for (int index = 0; index < targets.Count; index++) {
+        var target = targets[index];
+        if (target.Kind != "Decl" || IsCountedDecl(target) || ObjectTypeOf(target) is not string objectType || objectType != "var" && !IsClass(objectType)) {
+          continue;
+        }
+        bool owns = values.Count == targets.Count ? GuessOwner(values[index], null)
+          : values is [{ Kind: "Gift" }] ? true
+          : values is [{ Kind: "Call" } call] && CalleesOf(call) is { Count: > 0 } callees && callees.All(f => IsMulti(f.Ret) && f.Gives.Contains(index));
+        if (owns && !declOwner.ContainsKey(target)) {
+          declOwner[target] = true;
+          owners.Add(target);
+          drops.Add(DropNode(target.Text!, target));
+        }
+      }
     }
     for (int index = 0; index < statements.Count; index++) {
       var statement = statements[index];
@@ -776,7 +799,8 @@ public sealed partial class CodeGen {
     }
     int count = call.Children.Count > 1 ? call.Children[1].Children.Count : 0;
     return funs.Values.SelectMany(list => list)
-      .Where(f => (f.Name == name || f.Name.EndsWith("." + name)) && f.Params.Count == count && !f.IsExtern && !f.IsImported && !f.IsAbstract).ToList();
+      .Where(f => (f.Name == name || f.Name.EndsWith("." + name)) && count <= f.Params.Count && f.Params.Skip(count).All(p => p.Default != null)
+        && !f.IsExtern && !f.IsImported && !f.IsAbstract).ToList();   // the parameters left out have a default
   }
 
   // plain: the array has plain items, so a ->arr<T> (or ->T) parameter gets a copy of it and the argument is only read
@@ -980,6 +1004,13 @@ public sealed partial class CodeGen {
       string movedFn = NewTemp();
       return new Expr($"({{ df_fn {movedFn} = {held.Code}; {held.Code} = (df_fn){{0}}; {movedFn}; }})", value.Type, true);
     }
+    if (TupleHoldsArrays(value.Type) && !LibraryCode && operand.Kind == "Name" && scope.Find(operand.Text!) is VarInfo tupleOwner && tupleOwner.OwnsTuple) {
+      // ->t of a tuple that owns objects, arrays or function values: they move with it, t is left empty (F19, spec 3.2)
+      var place = LValue(operand, scope);
+      pendingMoves.Add((tupleOwner, $"moved away with ->{operand.Text}"));   // a later use is a compile error (spec 12.4)
+      string movedTuple = NewTemp();
+      return new Expr($"({{ {CType(value.Type)} {movedTuple} = {place.Code}; memset(&{place.Code}, 0, sizeof({movedTuple})); {movedTuple}; }})", value.Type, true);
+    }
     if (!IsClass(value.Type)) {
       if (GiftWarningApplies() && n.Text != "named-result") {   // the return of the named results of a .dflib mapping (spec 22) gives them all
         Warn("-> on a basic value is ignored: it is a copy", n, 1);
@@ -1017,7 +1048,8 @@ public sealed partial class CodeGen {
       while (root.Kind == "Member") {
         root = root.Children[0];
       }
-      if (root.Kind == "Name" && root.Text != "this" && scope.Find(root.Text!) is VarInfo holder && !holder.Own) {
+      if (root.Kind == "Name" && root.Text != "this" && scope.Find(root.Text!) is VarInfo holder && !holder.Own
+          && !(IsTuple(holder.Type) && (holder.OwnsTuple || holder.RefSlot || holder.IsWritable || holder is { IsParam: true, ReadOnlyRef: false }))) {   // ->t.0: a part out of a tuple that owns it, or of a & one (F19, spec 3.2)
         throw Error($"'{root.Text}' only borrows its object: a field cannot be moved out of it", operand);
       }
     }
@@ -1115,12 +1147,8 @@ public sealed partial class CodeGen {
   // ---------------------------------------------------------------- reference counting (spec 12.7)
 
   // @T x = @e and var x = @e are @T x = e with the marker kept on the Init (Text "marked"), so every pass sees a counted declaration
-  // as a Decl with a "Counted" child (local variables and fields). Multiple assignments are not built yet.
+  // as a Decl with a "Counted" child (local variables and fields). Several results into counted targets: spec 13.1.1.
   void LowerCountedDecls(Node node) {
-    if (node.Kind == "MultiAssign" && node.Children[0].Children.Any(target => target.Children.Any(child => child.Kind == "Counted"))
-        && node.Children[1].Children.Count != node.Children[0].Children.Count && node.Children[1].Children.Count != 1) {
-      throw NotSupported("Counted variables from several return values (a, b = f())", node);
-    }
     if (node.Kind == "Decl") {
       var init = node.Children.FirstOrDefault(child => child.Kind == "Init");
       if (init?.Children[0] is { Kind: "CountedOf" } marked) {
@@ -2076,9 +2104,13 @@ public sealed partial class CodeGen {
     if (cls.HasChildren) {
       sb.Append("  df_kids_release(&self->m_df_children);   /* the adopted children lose their reference to this parent (spec 12.5) */\n");
     }
+    foreach (var trait in IntroducedTraits(cls).Where(trait => trait.HasChildren && !cls.HasChildren)) {
+      // the parent is seen through a trait it implements (F8): the list is a field of that trait
+      sb.Append($"  df_kids_release(&self->{trait.Fields.First(field => field.Hidden && field.Name == "df_children").CName});   /* spec 12.5 */\n");
+    }
     if (cls.ParentField is FieldInfo parentField) {
       // an adopted child that ends before its parent leaves the list of the parent
-      sb.Append($"  if (self->m_df_slot != 0 && self->m_df_slot != DF_UNS_MAX && self->{parentField.CName} != NULL) {{ df_kids_remove(self->{parentField.CName}->m_df_children, self->m_df_slot); }}\n");
+      sb.Append($"  if (self->m_df_slot != 0 && self->m_df_slot != DF_UNS_MAX && self->{parentField.CName} != NULL) {{ df_kids_remove(*{KidsRef(parentField.Type, "self->" + parentField.CName)}, self->m_df_slot); }}\n");
     }
     foreach (var field in OwnedObjectFields(cls)) {
       sb.Append($"  if (self->{field.CName} != NULL) {{ void* o = (void*)self->{field.CName}; self->{field.CName} = NULL; df_drop(o); }}\n");

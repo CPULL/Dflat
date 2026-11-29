@@ -1,0 +1,32 @@
+// copyFrom on collections of counted objects (spec 6.6, 12.7): each copied item is one more user, the item written over loses one; a new source (v[0..1]!) ends after the copy
+import Root
+class Dog(i32 k) {
+  public i32 n = k
+} atEnd { Console.log("end " + n) }
+@Dog a = Dog(1)
+@Dog b = Dog(2)
+@Dog c = Dog(3)
+vec<@Dog> v = []
+v.add(@a)
+v.add(@b)
+list<@Dog> l = []
+l.add(@c)
+v.copyFrom(1, l, 0, 1)
+Console.log(v)
+Console.log(a.usersCount)
+Console.log(b.usersCount)
+Console.log(c.usersCount)
+v.copyFrom(2, v[0..1]!, 0..1)
+Console.log(v.len)
+Console.log(a.usersCount)
+arr<@Dog> r = [a, b]
+r.copyFrom(0, l, 0..)
+Console.log(c.usersCount)
+Console.log(a.usersCount)
+l.copyFrom(1, r, 0, 2)
+Console.log(l.len)
+Console.log(c.usersCount)
+Console.log("done")
+vec<Dog> plain = [Dog(10), Dog(20)]
+plain.copyFrom(2, plain[0..1]!, 0..1)
+Console.log(plain.len)

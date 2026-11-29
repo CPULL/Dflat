@@ -1,0 +1,1 @@
+util/deep.df(5): error: unknown variable 'counter'

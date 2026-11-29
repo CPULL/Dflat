@@ -1,0 +1,8 @@
+a!
+base!
+cbase!
+x1
+none2
+p1
+q2
+---- exit code 0 ----

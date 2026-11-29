@@ -1,0 +1,5 @@
+// a value parameter of a real type takes a number (spec 11.3.3)
+import Root
+class Scale<r64 F> {
+}
+Scale<'x'> s = Scale<'x'>()

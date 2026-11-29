@@ -19,6 +19,9 @@ public sealed partial class CodeGen {
     if (key == "strfmt") {
       unicodeNeeds.Add("space");
     }
+    if (key == "ioasync") {
+      needs.UnionWith(new[] { "io", "tasks", "arriter" });   // readAsync: the streams, the promises, the lock of the buffer
+    }
     if (key == "hmap") {
       needs.Add("hash");   // the hash functions of the keys (RuntimeHash.cs)
     }
@@ -50,6 +53,7 @@ public sealed partial class CodeGen {
       sb.Append(RuntimeArrIter.Source);   // spec 6.4: the open iterators and views of arr
     } else {
       sb.Append("#define df_ait_free(p) free(p)\n");   // no array is ever open: an array that ends frees its block at once
+      sb.Append("#define df_buf_locked(p) false\n");   // ... and no async read holds one (stdlib 6.8.5)
     }
     if (needs.Contains("map")) {
       sb.Append(RuntimeMap.Source);
@@ -77,6 +81,9 @@ public sealed partial class CodeGen {
     }
     if (needs.Contains("tasks")) {
       sb.Append(RuntimeTasks.Source);   // spec 20.1: the tasks (with DF_TASKS)
+    }
+    if (needs.Contains("ioasync")) {
+      sb.Append(RuntimeIoAsync.Source);   // stdlib 6.8.5, spec 20.18: readAsync (after io, tasks and arriter)
     }
     return sb.ToString();
   }
@@ -500,8 +507,16 @@ public sealed partial class CodeGen {
         .Replace("//OPEN-STATIC", usesStreams ? IoOpenStatic : "")
         .Replace("//OPEN-OBJECT", usesStreams ? IoOpenObject : ""));
     }
+    // promise<T> (spec 20.18): with import Root.Tasks only, since only a wait takes a promise; readAsync and the async methods of a task
+    bool promises = TasksMode && !userTypes.Contains("promise") && (usesStreams || Mentions(program, node => node.Text == "promise"));
+    if (promises) {
+      source.AppendLine(PromisePrelude);
+    }
     if (usesStreams) {
-      source.AppendLine(IoStreamPrelude);
+      bool readAsync = promises;
+      source.AppendLine(IoStreamPrelude
+        .Replace("//READ-ASYNC-BASE", readAsync ? IoReadAsyncBase : "")
+        .Replace("//READ-ASYNC", readAsync ? IoReadAsync : ""));
     }
     // Root.ExecProcess (stdlib 7): RunResult and the run and exec functions are a class written in Dflat (ExecPrelude)
     if (!userTypes.Contains("ExecProcess") && !userTypes.Contains("RunResult")

@@ -960,6 +960,7 @@ static bool df_task_linked(uint64_t handle) {
 #define DF_SIG_SINGLE 2
 #define DF_SIG_EXCLUSIVE_SAFE 3
 #define DF_SIG_TOKEN 4   /* not a signal: a Token (spec 20.3.2), which counts what was produced and not consumed */
+#define DF_SIG_PROMISE 5 /* not a signal: a promise (spec 20.18), a private token that fires once and is taken once (df_promise) */
 
 struct df_signal;
 struct df_event;
@@ -1239,6 +1240,114 @@ static void df_tokens_owner_ends(df_task* task) {
   }
   DF_SIG_WAKE();
   df_mutex_unlock(&df_sig_lock);
+}
+
+/* ---- promises (spec 20.18): a private token, outside the registry. It fires once (an external library gives its value: RuntimeIoAsync),
+   a wait takes it once, then waits skip it. It ends when nothing holds it: the Dflat object, the operation not done yet, the
+   registrations of the waits (refs, under the lock of the signals) ---- */
+typedef struct df_promise {
+  df_signal sig;   /* first: the handle of the promise is the one of its signal */
+  int64_t refs;
+  bool taken;
+  int64_t value;   /* the count of a read; -1: the end of the stream */
+  void* data;      /* the value of an async method of a task (spec 20.18): a copy that the wait takes, or that drop ends */
+  void (*drop)(void*);
+  df_exception* error;   /* a failed promise (spec 20.18): the wait that takes it gets the exception */
+} df_promise;
+
+/* a promise held by its Dflat object and by the operation that will fire it */
+static df_promise* df_promise_new(void) {
+  df_promise* p = (df_promise*)calloc(1, sizeof(df_promise));
+  if (!p) {
+    df_out_of_memory();
+  }
+  p->sig.mode = DF_SIG_PROMISE;
+  p->sig.registered = true;
+  p->refs = 2;
+  return p;
+}
+
+/* the lock is held */
+static void df_promise_unref(df_signal* sig) {
+  df_promise* p = (df_promise*)sig;
+  if (--p->refs == 0) {
+    if (p->data && p->drop) {
+      p->drop(p->data);   /* a value nobody took */
+    }
+    free(p->data);
+    if (p->error) {
+      df_exc_release(p->error);   /* a failure nobody took */
+    }
+    free(p);
+  }
+}
+
+/* the operation is done: the value, and the fire for the first waiter (kept for the next wait when nobody waits now) */
+static void df_promise_fire(df_promise* p, int64_t value) {
+  df_mutex_lock(&df_sig_lock);
+  p->value = value;
+  if (!df_sig_wake(&p->sig, false, false, NULL)) {
+    p->sig.stored = 1;
+  }
+  DF_SIG_WAKE();
+  df_promise_unref(&p->sig);
+  df_mutex_unlock(&df_sig_lock);
+}
+
+/* the async method is done (spec 20.18): the promise keeps a copy of its value (it owns what the value holds), then fires */
+static void df_promise_put(df_promise* p, const void* value, size_t size, void (*drop)(void*)) {
+  void* data = df_alloc(size);
+  memcpy(data, value, size);
+  df_mutex_lock(&df_sig_lock);
+  p->data = data;
+  p->drop = drop;
+  df_mutex_unlock(&df_sig_lock);
+  df_promise_fire(p, 0);
+}
+
+/* the operation failed (spec 20.18): the promise fires with the exception, which the wait that takes it gets */
+static void df_promise_fail(df_promise* p, df_exception* error) {
+  df_mutex_lock(&df_sig_lock);
+  p->error = error;
+  df_mutex_unlock(&df_sig_lock);
+  df_promise_fire(p, 0);
+}
+
+/* a wait took the promise: its value moves to the waiter; false when the promise has no data (a library gives a count) */
+static bool df_promise_take(uint64_t handle, void* out, size_t size) {
+  df_promise* p = (df_promise*)(uintptr_t)handle;
+  df_mutex_lock(&df_sig_lock);
+  void* data = p->data;
+  p->data = NULL;
+  df_mutex_unlock(&df_sig_lock);
+  if (data == NULL) {
+    return false;
+  }
+  memcpy(out, data, size);
+  free(data);
+  return true;
+}
+
+static uint64_t df_promise_make(void) {
+  return (uint64_t)(uintptr_t)df_promise_new();
+}
+
+/* the Dflat object of the promise ends */
+static void df_promise_release(uint64_t handle) {
+  if (handle == 0) {
+    return;
+  }
+  df_mutex_lock(&df_sig_lock);
+  df_promise_unref((df_signal*)(uintptr_t)handle);
+  df_mutex_unlock(&df_sig_lock);
+}
+
+/* the value of a promise that a wait took */
+static int64_t df_promise_value(uint64_t handle) {
+  df_mutex_lock(&df_sig_lock);
+  int64_t value = ((df_promise*)(uintptr_t)handle)->value;
+  df_mutex_unlock(&df_sig_lock);
+  return value;
 }
 
 static int32_t df_signal_mode(uint64_t handle) {
@@ -1678,7 +1787,7 @@ static void df_ev_done(df_event* ev, df_ev_item* item) {
 static DF_TLS df_reg* df_regs = NULL;
 
 static bool df_sig_kept(int32_t mode) {
-  return mode == DF_SIG_TOKEN || mode == DF_SIG_EXCLUSIVE_SAFE;
+  return mode == DF_SIG_TOKEN || mode == DF_SIG_EXCLUSIVE_SAFE || mode == DF_SIG_PROMISE;
 }
 
 static bool df_reg_offer(df_reg* reg, int32_t mode) {
@@ -1715,6 +1824,11 @@ static df_reg* df_reg_signal(df_signal* sig) {
   }
   df_reg* made = df_reg_new(DF_WS_SIGNAL);   /* it enters the queue in df_ws_register */
   made->sig = sig;
+  if (sig->mode == DF_SIG_PROMISE) {
+    df_mutex_lock(&df_sig_lock);
+    ((df_promise*)sig)->refs++;   /* the registration holds the promise (spec 20.18) */
+    df_mutex_unlock(&df_sig_lock);
+  }
   return made;
 }
 
@@ -1787,6 +1901,9 @@ static void df_reg_release(df_reg* reg) {
     df_mutex_lock(&df_sig_lock);
     if (reg->kind == DF_WS_SIGNAL) {
       df_sig_leave(reg->sig, reg);
+      if (reg->sig->mode == DF_SIG_PROMISE) {
+        df_promise_unref(reg->sig);
+      }
     } else if (reg->inLine) {
       df_ev_leave(reg->ev, reg);
       df_ev_sweep(reg->ev);
@@ -2042,6 +2159,17 @@ static int32_t df_ws_try(df_waitset* ws, int32_t branch, int64_t* member, df_ev_
         df_reg* reg = slot->regs[k];
         if (reg->pending || df_sig_take_stored(reg->sig)) {   /* the one that is kept, or a send nobody waited for (Stable, ExclusiveSafe) */
           reg->pending = false;
+          if (reg->sig->mode == DF_SIG_PROMISE) {
+            df_promise* taken = (df_promise*)reg->sig;
+            taken->taken = true;   /* taken once (spec 20.18) */
+            if (taken->error) {
+              *error = taken->error;   /* a failed promise: the wait gets its exception (catch E on p, spec 20.18) */
+              taken->error = NULL;
+              ws->failed = i;
+              df_mutex_unlock(&df_sig_lock);
+              return -1;
+            }
+          }
           *member = (int64_t)k;
           df_mutex_unlock(&df_sig_lock);
           return i;
@@ -2076,6 +2204,12 @@ static bool df_ws_useless(df_waitset* ws) {
     bool registered = slot->regs[0]->ev->registered;
     df_mutex_unlock(&df_sig_lock);
     return !registered;
+  }
+  if (slot->kind == DF_WS_SIGNAL && slot->regs[0]->sig->mode == DF_SIG_PROMISE) {
+    df_mutex_lock(&df_sig_lock);
+    bool taken = ((df_promise*)slot->regs[0]->sig)->taken;
+    df_mutex_unlock(&df_sig_lock);
+    return taken;   /* skipped, as a null waitable (spec 20.18) */
   }
   if (slot->kind == DF_WS_SIGNAL && slot->regs[0]->sig->mode == DF_SIG_TOKEN) {
     df_mutex_lock(&df_sig_lock);

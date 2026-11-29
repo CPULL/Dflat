@@ -1,0 +1,9 @@
+import Root
+// ->t moves the tuple away: a later use in the same block is a compile error (spec 3.2, 12.4)
+class Dog(string name) { }
+fun go() {
+  (Dog, i32) u = (Dog("Fido"), 4)
+  (Dog, i32) w = ->u
+  Console.log(u.1)
+}
+go()

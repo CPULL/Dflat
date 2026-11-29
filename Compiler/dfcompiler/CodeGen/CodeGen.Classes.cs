@@ -412,6 +412,11 @@ public sealed partial class CodeGen {
           // class Button(fun() handler) kept as a field: written ->fun() handler (decided by the user 2026-11-28, spec 11.1.1, 13.3)
           throw Error($"'{p.Text}' is kept as a field: write ->{DisplayName(type)} {p.Text} (the field takes a usage of its own; spec 11.1.1)", p);
         }
+        if (IsFunType(type) && p.Kind != "GiftParam" && !weakParam) {
+          // class Counter(fun i32() start) { i32 n = start() }: used only during the construction, a lend as for any function, and no field (spec 11.1.1)
+          cls.PrimaryParams.Add(new ParamSig(p.Text!, type, def?.Children[0]));
+          continue;
+        }
         bool implicitGift = false;
         if (IsClass(type) && p.Kind != "GiftParam" && !weakParam) {
           if (!PrimaryParamUsedAsField(cls, p.Text!)) {
@@ -518,8 +523,8 @@ public sealed partial class CodeGen {
         case "Class":
         case "Trait":
         case "Enum":
-          // no types inside a class (decided by the user 2026-11-28, spec 11.1): only a set, which is a type of the class (11.3.6)
-          throw Error($"a {member.Kind.ToLowerInvariant()} is declared at the top level, not inside a class (spec 11.1)", member);
+          // types are declared only at namespace level (user 2026-11-28 and 2026-11-29, spec 11.1)
+          throw Error($"{(member.Kind == "Enum" ? "an" : "a")} {member.Kind.ToLowerInvariant()} is declared at namespace level, not inside a class: types are never nested (spec 11.1)", member);
         case "AtEnd":
           throw Error("an atEnd in a class body: the destructor of a class is the atEnd written after its closing brace, } atEnd { } (spec 11.4)", member);
         default:
@@ -574,7 +579,7 @@ public sealed partial class CodeGen {
     string taken = NewTemp();
     string parent = $"{taken}->{parentField.CName}";
     return new Expr($"({{ {CType(value.Type)} {taken} = {value.Code}; if ({taken} != NULL && {parent} != NULL && {taken}->m_df_slot == 0) {{ "
-      + $"df_kids_add(&{parent}->m_df_children, (void**)&{parent}, &{taken}->m_df_slot); }} {taken}; }})", value.Type, true);
+      + $"df_kids_add({KidsRef(parentField.Type, parent)}, (void**)&{parent}, &{taken}->m_df_slot); }} {taken}; }})", value.Type, true);
   }
 
   // the child classes that change owner somewhere (adopted children): only their functions check the parent (DF_ADOPTED_<class>, Assemble)
@@ -620,8 +625,9 @@ public sealed partial class CodeGen {
     if (def != null) {
       throw Error("the parent cannot have a default value", p);
     }
-    if (!classes.TryGetValue(type, out var parentClass)) {
-      throw traits.ContainsKey(type) ? NotSupported("A trait as the type of the parent", p) : Error($"the parent must be an object, not {type}", p);
+    // the parent is a class, or a trait (F8): then every class of the trait keeps the list of its adopted children (a field of the trait)
+    if (!classes.TryGetValue(type, out var parentClass) && !traits.TryGetValue(type, out parentClass)) {
+      throw Error($"the parent must be an object, not {type}", p);
     }
     CheckFieldName(cls, p.Text!, p);
     cls.PrimaryParams.Add(new ParamSig(p.Text!, type, null) { Ref = p.Kind == "Param" ? 1 : 2, IsParent = true });
@@ -1552,7 +1558,8 @@ public sealed partial class CodeGen {
   }
 
   bool IsFileVarHere(string name, Node at) =>
-    !fileVars.TryGetValue(name, out int line) || line / SourceMap.Stride == at.Line / SourceMap.Stride;
+    !fileVars.TryGetValue(name, out int line) || line / SourceMap.Stride == at.Line / SourceMap.Stride
+    || topMutexes.ContainsKey(name) && (SourceMap.NamespaceOf(line) ?? "") == (SourceMap.NamespaceOf(at.Line) ?? "");   // a top-level mutex: a global of its namespace (spec 20.13)
 
   void DeclareFileVars(Node program) {
     var decls = program.Children.Where(statement => statement.Kind == "Decl" && statement.Text != null && statement.Line < LibraryLine
@@ -1637,6 +1644,16 @@ public sealed partial class CodeGen {
       classGlobals.Append($"static df_rc* g_{name};\n");
       var sharedInit = decl.Children.FirstOrDefault(child => child.Kind is "Init" or "WeakInit");
       int at = program.Children.IndexOf(decl);
+      if (counted && IsCountedValueType(baseType)) {
+        // @i32 n = 5, &@i32 rw = 1, @i32 ro = rw: the line makes the cell as a local declaration does (a new cell, or a usage of the source's
+        // cell); = would write the cell of a &@T, which does not exist yet, and copy where a new variable shares (spec 12.7, 14.1)
+        var cell = Synthetic("FileVarCell", decl, name);
+        if (sharedInit != null) {
+          cell.Add(sharedInit);
+        }
+        program.Children[at] = cell;
+        return;
+      }
       if (sharedInit == null || sharedInit.Text == "default") {
         program.Children.RemoveAt(at);
       } else {
@@ -1692,6 +1709,9 @@ public sealed partial class CodeGen {
         throw Error($"'{name}' is already declared in this scope", decl);
       }
       bool libraryVar = ModsOf(decl).Contains("const") == false;
+      if (libraryVar && (IsCountedDecl(decl) || decl.Children.Any(child => child.Kind is "Weak" or "WeakInit"))) {
+        throw Error("Reference Counted variables and Weak Reference variables in libraries cannot be declared in the main file outside classes (spec 16)", decl);
+      }
       var init = decl.Children.FirstOrDefault(child => child.Kind == "Init") ?? (libraryVar ? null : throw Error("a const needs a value", decl));
       string type = ResolveDeclType(decl, null);
       if (libraryVar) {
@@ -2122,7 +2142,7 @@ public sealed partial class CodeGen {
       string array = NewTemp();
       string position = NewTemp();
       return $"({{ {CType(obj.Type)} {array} = {obj.Code}; df_uns {position} = {IndexValue(index, target)}; "
-        + $"if (!df_idx_ok({array}.len, {position}, {fn!.NameConst})) {RaiseJump} &{array}.p[{position}]; }})";
+        + $"if (!df_idx_ok({array}.len, {position}, {fn!.NameConst})) {RaiseJump} {BufferLockCheck(array)}&{array}.p[{position}]; }})";
     }
     if (target is { Kind: "Name", Text: "this" }) {
       throw Error("&this is not allowed: the function could replace the object while its method runs; pass the fields that change", at);
@@ -2378,6 +2398,9 @@ public sealed partial class CodeGen {
     CheckCountedItemsMember(cls, name, at);
     var all = LookupMethods(cls, name);
     if (all.Count == 0) {
+      if (name == "readAsync" && !TasksMode && cls.Name is "FileStream" or "Stream") {
+        throw Error("readAsync gives a promise, which only a wait takes: it needs import Root.Tasks (stdlib 6.8.5, spec 20.18)", at);
+      }
       throw Error($"{DisplayName(cls.Name)} has no function '{name}'", at);
     }
     var candidates = all.Where(f => f.IsStatic == (receiver == null)).ToList();
@@ -2559,6 +2582,9 @@ public sealed partial class CodeGen {
       throw Error($"'is' needs an object, not {subject.Type}", n);
     }
     string targetName = n.Children[1].Kind is "Type" or "ResolvedType" ? n.Children[1].Text! : "";
+    if (n.Children[1] is { Kind: "Type", Children.Count: > 0 } generic && genericClasses.ContainsKey(targetName)) {
+      targetName = ResolveType(generic);   // x is Stack<i32> s: the copy of the generic class or trait for those arguments (F6, spec 11.3)
+    }
     if (!classes.TryGetValue(targetName, out var target) && !traits.TryGetValue(targetName, out target)) {
       throw Error($"'is' needs a class or trait name, not '{targetName}'", n);
     }

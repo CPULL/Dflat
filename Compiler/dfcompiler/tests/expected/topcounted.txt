@@ -1,0 +1,9 @@
+6
+6
+3
+2
+3
+null
+started
+start
+---- exit code 0 ----

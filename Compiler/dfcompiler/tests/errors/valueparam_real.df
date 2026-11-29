@@ -7,5 +7,5 @@ public class Grid<u64 Width, Cell>() {
 public class Box<Item>() {
 }
 
-class Real<r64 N>() {
+class Real<r128 N>() {
 }

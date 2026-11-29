@@ -1,0 +1,58 @@
+// Writes that cannot go through W: directly (spec 11.1.4, H3): &obj.prop to a & parameter works on a copy written back by W:; x, b.size = b.size, x through W:; op= and ++ on a property of a new object
+import Root
+
+class Box {
+  i32 raw = 1
+  public i32 writes
+  public i32 size {
+    R: { return raw }
+    W: { raw = value; writes++ }
+  }
+  public string label {
+    R: { return "[" + field + "]" }
+    W: { field = value.trim() }
+  } = "box"
+  public fun grow() { bump(&size) }
+}
+
+class Shelf {
+  public Box box = Box()
+}
+
+fun bump(&i32 n) { n += 10 }
+fun shout(&string s) { s = "  " + s.toUpper() + "  " }
+
+fun Box make() {
+  Box b = Box()
+  b.size = 5
+  return b
+}
+
+Box b = Box()
+bump(&b.size)
+Console.log(b.size)
+Console.log(b.writes)
+
+b.grow()
+Console.log(b.size)
+Console.log(b.writes)
+
+shout(&b.label)
+Console.log(b.label)
+
+i32 x = 99
+b.size, x = x, b.size
+Console.log(b.size)
+Console.log(x)
+Console.log(b.writes)
+
+Shelf sh = Shelf()
+bump(&sh.box.size)
+x, sh.box.size = sh.box.size, x
+Console.log(sh.box.size)
+Console.log(x)
+Console.log(sh.box.writes)
+
+make().size++
+make().size += 3
+Console.log(make().size)

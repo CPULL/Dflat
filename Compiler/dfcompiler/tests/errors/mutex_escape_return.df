@@ -1,0 +1,12 @@
+// a reference to mutex data that escapes the enforce block is a compile error (spec 20.13): the function lends it as its result
+import Root
+import Root.Tasks
+class Dog {
+  public i32 n = 4
+  public Dog next
+}
+mutex Dog shared = Dog() timeout 500
+fun Dog peek(Dog d) {
+  enforce shared { return shared.next }
+  return d
+}

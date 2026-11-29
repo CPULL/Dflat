@@ -1,0 +1,15 @@
+import Root
+import Root.Tasks
+// a promise cannot carry counted or weak values, or what holds them (spec 20.18)
+class Item { }
+class Holder {
+  @Item shared = @Item()
+}
+class Worker {
+  public fun promise<Holder> nextAsync() {
+    return Holder()
+  }
+  fun taskRun() { wait 10 }
+}
+Task<Worker> t = Task(Worker).start()
+promise<Holder> p = t.nextAsync()

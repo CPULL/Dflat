@@ -1,0 +1,7 @@
+stack of i32, top 7
+stack of strings
+container ann
+true
+false
+switch i32
+---- exit code 0 ----

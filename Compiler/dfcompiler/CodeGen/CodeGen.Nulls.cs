@@ -317,6 +317,7 @@ public sealed partial class CodeGen {
     var upgrades = new Dictionary<string, (string Flag, string Held)>();   // the weak references made strong by the check (spec 12.7)
     var heldNow = new List<string>();   // the locks this enforce holds while its block runs (a &@string is read there, spec 12.7)
     var mutexesHere = new List<string>();
+    var mutexNamesHere = new List<string>();   // their names: a reference to their data must not escape the block (spec 20.13)
     foreach (var name in names) {
       if (SemaphoreLockOf(name, scope) is string semLock) {
         // a semaphore (spec 20.14): one permit, or take(n); the timeout of the enforce, else the one of the semaphore
@@ -348,6 +349,7 @@ public sealed partial class CodeGen {
         locks.Add((mutexFlag, $"df_mtx_unlock(&{mutexLock})"));
         locked.Add(name.Text!);
         mutexesHere.Add(mutexLock);
+        mutexNamesHere.Add(name.Text!);
         continue;
       }
       var variable = scope.Find(name.Text!);
@@ -462,6 +464,8 @@ public sealed partial class CodeGen {
     var before = assign.Clone();
     var addedLocks = heldNow.Where(heldLocks.Add).ToList();
     var addedNames = known.Where(enforcedNames.Add).ToList();
+    CheckMutexEscapes(block, mutexNamesHere, scope);   // spec 20.13, CodeGen.Mutex.cs
+    CheckLockOrder(mutexesHere, mutexNamesHere, s);   // the locks are always taken in the same order (spec 20.13)
     activeMutexes.UnionWith(mutexesHere);   // the mutexes are used inside the block (spec 20.13)
     try {
       EmitBlock(block, sb, unwrapped, indent + 1);

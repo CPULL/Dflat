@@ -1,0 +1,8 @@
+import Root.Tasks
+import Root.IO
+import Root
+// a promise comes from the call that makes it (spec 20.18)
+FileStream s = FileStream("x.bin", Root.IO.StreamReadWriteAccessMode.Shared, Root.IO.StreamReadWriteAccessMode.None, Root.IO.StreamOpenMode.OpenExisting)
+promise<u64?> p = promise<u64?>(12345)
+var n = wait p timeout 100
+Console.log(n)

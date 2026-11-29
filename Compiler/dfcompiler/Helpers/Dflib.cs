@@ -38,7 +38,7 @@ sealed partial class SourceLoader {
     var candidates = new List<(string Path, Dictionary<string, string> Header)>();
     foreach (string path in Directory.GetFiles(projectFolder, "*.dflib").OrderBy(p => p, StringComparer.OrdinalIgnoreCase)) {
       var header = ReadHeader(File.ReadAllLines(path));
-      if (header.TryGetValue("Name", out var found) && found == name && (version == null || header.GetValueOrDefault("Version") == version)) {
+      if (header.TryGetValue("Name", out var found) && string.Equals(found, name, StringComparison.OrdinalIgnoreCase) && (version == null || header.GetValueOrDefault("Version") == version)) {
         candidates.Add((path, header));
       }
     }

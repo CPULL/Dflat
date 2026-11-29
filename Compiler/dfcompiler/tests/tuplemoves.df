@@ -1,0 +1,37 @@
+// moving the parts out of a tuple (F19, spec 3.2): ->t.0 takes an object out and leaves null; ->t moves the whole tuple, its objects with it
+import Root
+
+class Dog(string name) {
+  public fun string get_label() { return name }
+} atEnd { Console.log($"end {name}") }
+
+class Box {
+  (Dog, i32) pair = (Dog("Inbox"), 1)
+  public fun ->Dog take() {
+    return ->pair.0
+  }
+}
+
+// a & parameter: the part leaves the tuple of the caller
+fun ->Dog grab(&(Dog, i32) t) {
+  return ->t.0
+}
+
+fun go() {
+  (Dog, i32) t = (Dog("Rex"), 3)
+  Dog d = ->t.0
+  Console.log($"{d.label} {t.0 == null} {t.1}")
+  (Dog, i32) u = (Dog("Fido"), 4)
+  (Dog, i32) w = ->u
+  Console.log($"{w.0.label} {w.1}")
+  (arr<i32>, string) a = ([1, 2, 3], "nums")
+  (arr<i32>, string) b = ->a
+  Console.log($"{b.0.len} {b.1}")
+  Box box = Box()
+  Dog fromField = box.take()
+  (Dog, i32) local = (Dog("Local"), 2)
+  Dog fromParam = grab(&local)
+  Console.log($"{fromField.label} {fromParam.label} {local.0 == null}")
+  Console.log("end of go")
+}
+go()

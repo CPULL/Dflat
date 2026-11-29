@@ -1,0 +1,6 @@
+namespace app.util
+import Root
+import Root.Tasks
+public fun deeper() {
+  enforce counter { counter += 10 }
+}

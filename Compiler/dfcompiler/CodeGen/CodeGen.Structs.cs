@@ -47,7 +47,7 @@ public sealed partial class CodeGen {
     foreach (var child in node.Children) {
       if (child.Kind == "Struct") {
         if (!topLevel) {
-          throw Error("a struct is declared at the top level, not inside a class, a function or a block", child);
+          throw Error("a struct is declared at namespace level, not inside a class, a function or a block: types are never nested (spec 11.1)", child);
         }
         continue;
       }
@@ -123,6 +123,14 @@ public sealed partial class CodeGen {
   bool PlainTupleField(string type) =>
     TupleElems(type).All(part => IsPlainValueType(part.Type) || IsNullable(part.Type) && IsPlainValueType(BaseOf(part.Type)) || IsTuple(part.Type) && PlainTupleField(part.Type));
 
+  // a tuple field that owns strings, objects, arrays or function values (F18): cloned and ended with the struct (spec 11.1.5.3)
+  bool OwningTupleField(string type) =>
+    IsTuple(type) && !PlainTupleField(type) && TupleElems(type).All(part => IsPlainValueType(part.Type) || IsNullable(part.Type) && IsPlainValueType(BaseOf(part.Type))
+      || part.Type is "string" or "string?" || IsClass(part.Type) || IsFunType(part.Type) || IsArr(part.Type) || IsTuple(part.Type) && (PlainTupleField(part.Type) || OwningTupleField(part.Type)));
+
+  IEnumerable<string> TupleClassParts(string type) =>
+    TupleElems(type).SelectMany(part => IsClass(part.Type) ? new[] { part.Type } : IsTuple(part.Type) ? TupleClassParts(part.Type) : Array.Empty<string>());
+
   void CheckStructFieldType(string type, Node at) {
     if (IsArr(type)) {
       throw Error("a struct cannot have an array of undefined size: an arr field needs a size known at compile time, arr<T>[N] (spec 11.1.5.4)", at);
@@ -152,8 +160,14 @@ public sealed partial class CodeGen {
     }
     if (IsTuple(type)) {
       // a tuple field of values (numbers, bool, char, dates, enums, nullable ones, tuples of them): stored in the struct, copied with it
-      if (!PlainTupleField(type)) {
-        throw NotSupported($"a tuple field that holds strings, objects, arrays or function values ({DisplayName(type)}); a tuple of values is built", at);
+      if (!PlainTupleField(type) && !OwningTupleField(type)) {
+        throw NotSupported($"a tuple field that holds {DisplayName(type)}: values, strings, objects, arrays, function values and tuples of them are built", at);
+      }
+      foreach (var part in TupleClassParts(type)) {
+        if (NotClonableReason(ObjInfo(part)) is string reason) {
+          throw Error($"a struct holds only objects that can be cloned: {DisplayName(part)} cannot be cloned, {reason} (spec 11.1.5.3)", at);
+        }
+        cloneUsed = true;
       }
       return;
     }

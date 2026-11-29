@@ -369,7 +369,7 @@ sealed partial class SourceLoader {
         file.ImportedLibs.Add(dflatLibrary.LibName!);   // a Dflat library: its namespaces can be imported in this file (spec 16)
         // and its root namespace is imported in this file (decided by the user 2026-11-28): the node becomes an import of it, unless the
         // file imports it itself too
-        if (file.Tree.Children.Any(statement => statement.Kind == "Import" && statement.Text == dflatLibrary.Namespace)) {
+        if (file.Tree.Children.Any(statement => statement.Kind == "Import" && string.Equals(statement.Text, dflatLibrary.Namespace, StringComparison.OrdinalIgnoreCase))) {
           file.Tree.Children.Remove(importLib);
         } else {
           importLib.Kind = "Import";

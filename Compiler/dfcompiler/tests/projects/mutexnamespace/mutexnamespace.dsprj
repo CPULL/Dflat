@@ -1,0 +1,2 @@
+; a top-level mutex is a global of its namespace: the other files of the namespace use it (spec 20.13)
+source=main.df

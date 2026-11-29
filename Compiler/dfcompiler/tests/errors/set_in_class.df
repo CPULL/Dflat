@@ -1,0 +1,5 @@
+// a set is a type: it is declared at namespace level, not inside a class (spec 11.1, 11.3.6)
+import Root
+class Shop {
+  public Generic Money { i32, r64 }
+}

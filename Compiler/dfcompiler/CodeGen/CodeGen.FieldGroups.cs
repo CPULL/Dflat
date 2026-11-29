@@ -143,12 +143,18 @@ public sealed partial class CodeGen {
       : Synthetic("Member", at, group + "." + field).Add(CopyTree(receiver));
   }
 
+  int groupReceivers;
+
   // s.pos = (a, b) (also another group, already a tuple): s.pos.x, s.pos.y = a, b. A tuple variable p: s.pos.x, s.pos.y = p.x, p.y,
-  // by the names of the fields, until tuples can be indexed
+  // by the names of the fields, until tuples can be indexed.
+  // Any other receiver (f().pos, boxes[i].pos) is evaluated once: the fields are written through a holder, a third child GroupReceiver
+  // of the MultiAssign that EmitMultiAssign evaluates first (H4)
   void AssignGroup(Node assign, Node? receiver, List<string> fields, Dictionary<string, List<string>>? own) {
     string group = assign.Children[0].Text!;
+    Node? heldReceiver = null;
     if (receiver != null && !IsSimpleReceiver(receiver)) {
-      throw NotSupported("Assigning a whole field group through an expression (assign its fields, or use a variable)", assign);
+      heldReceiver = Synthetic("GroupReceiver", receiver, "__gr" + ++groupReceivers).Add(receiver);
+      receiver = Synthetic("Name", receiver, heldReceiver.Text!);
     }
     var value = assign.Children[1];
     if (value.Kind == "Tuple" && value.Children.Count != fields.Count) {
@@ -171,6 +177,9 @@ public sealed partial class CodeGen {
     assign.Children.Clear();
     assign.Children.Add(targets);
     assign.Children.Add(values);
+    if (heldReceiver != null) {
+      assign.Children.Add(heldReceiver);
+    }
   }
 
   // a receiver that can be written again without running anything twice: a name, this, or members of them

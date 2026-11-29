@@ -839,3 +839,9 @@
 - 1.4 Raw strings `` `text` ``: no escapes, `` for a backtick, multi-line with the line breaks as written, an ordinary `string`; no interpolated form
 - 16 `import lib <name>` also imports the root namespace of the library, in that file only
 - 11.1.1 A function-type header parameter kept as a field needs `->`; the plain form is a compile error
+- 16 Reference Counted and Weak Reference variables of a library cannot be declared in the main file outside classes (compile error)
+- 11.2 A trait field starts with its default value (0, null ...): the rule that every constructor must initialize the public trait fields is removed; two traits that call the constructor of a shared supertrait with different arguments are a compile error (built)
+- 11.1, 11.3.6 Types (classes, traits, structs, enums, bitfields, sets) are declared only at namespace level; a set inside a class is no longer allowed
+- 11.3.3, 11.3.4 A parent trait with placeholders: the child trait inherits them, can fix them with `with` (its classes then do not write them) or leave them to its classes; declaring one again is a compile error
+- 20.13 A mutex declared at the top level is a global of its namespace (every file of the namespace sees it); in a library it is declared in lib.df
+- 16.1 Every import is case-insensitive: the namespace, the single name it imports, and the name of import lib

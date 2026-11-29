@@ -1,0 +1,5 @@
+value 40
+raised by the wait: negative value -2
+branch 70
+catch on p: -9
+---- exit code 0 ----

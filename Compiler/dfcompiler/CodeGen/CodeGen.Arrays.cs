@@ -262,6 +262,7 @@ public sealed partial class CodeGen {
     string slot = isVec ? $"{array}->{VecField(obj.Type, "items")}.p[{position}]" : $"{array}.p[{position}]";
     string length = isVec ? $"{array}->{VecField(obj.Type, "count")}" : $"{array}.len";
     string holder = isVec ? NullChecked(obj.Code, obj.Type) : obj.Code;
+    string locked = isVec ? "" : BufferLockCheck(array);   // an async read writes into the array (stdlib 6.8.5)
     string op = s.Text!;
     if (op == "_=") {
       throw NotSupported("Ownership", s);
@@ -285,19 +286,19 @@ public sealed partial class CodeGen {
       string replaced = NewTemp();
       string incoming = NewTemp();
       return $"({{ {CType(obj.Type)} {array} = {holder}; df_uns {position} = {IndexValue(index, target)}; {CType(elem)} {incoming} = {value}; "
-        + $"if (!df_idx_ok({length}, {position}, {fn!.NameConst})) {RaiseJump} {CType(elem)} {replaced} = {slot}; {slot} = {incoming}; "
+        + $"if (!df_idx_ok({length}, {position}, {fn!.NameConst})) {RaiseJump} {locked}{CType(elem)} {replaced} = {slot}; {slot} = {incoming}; "
         + $"if ({replaced} != {incoming}) {{ df_drop((void*){replaced}); }} }})";
     }
     if (op == "=" && IsArr(elem)) {
       // an array item that is replaced ends (spec 6.8.1)
       string incoming = NewTemp();
       return $"({{ {CType(obj.Type)} {array} = {holder}; df_uns {position} = {IndexValue(index, target)}; {CType(elem)} {incoming} = {value}; "
-        + $"if (!df_idx_ok({length}, {position}, {fn!.NameConst})) {RaiseJump} {ReplaceArrItem(elem, slot, incoming)}}})";
+        + $"if (!df_idx_ok({length}, {position}, {fn!.NameConst})) {RaiseJump} {locked}{ReplaceArrItem(elem, slot, incoming)}}})";
     }
     // a string item that is replaced ends
     string store = StrItemPut(elem, slot, value);
     return $"({{ {CType(obj.Type)} {array} = {holder}; df_uns {position} = {IndexValue(index, target)}; "
-      + $"if (!df_idx_ok({length}, {position}, {fn!.NameConst})) {RaiseJump} {store} }})";
+      + $"if (!df_idx_ok({length}, {position}, {fn!.NameConst})) {RaiseJump} {locked}{store} }})";
   }
 
   // the members that change the order of an array: not while it has open iterators or views (spec 6.4); swap, replace, fill(value),
@@ -308,6 +309,10 @@ public sealed partial class CodeGen {
 
   string OriginalArrayCode(Expr array) => heldArrays.TryGetValue(array.Code, out var original) ? original : array.Code;
 
+  // an async read writes into the array: WritingOnALockedBufferException (stdlib 6.8.5, spec 20.18); df_buf_locked is false without readAsync
+  string BufferLockCheck(string array) =>
+    $"if (df_buf_locked({array}.p)) {{ df_raise(&df_desc_WritingOnALockedBufferException, {fn!.NameConst}); {RaiseJump} }} ";
+
   // the array has open iterators or views: ModifyingIteratedCollectionException (spec 6.4)
   string ArrOpenCheck(string array) {
     NeedChunk("arriter");
@@ -316,6 +321,14 @@ public sealed partial class CodeGen {
 
   // members of an array
   Expr? ArrayMethod(Expr array, string name, List<Node> args, Scope scope, Node at) {
+    if (!LibraryCode && name is "swap" or "fill" or "clear" or "replace") {
+      // members that write items: not while an async read writes into the array (stdlib 6.8.5, spec 20.18)
+      string locked = NewTemp();
+      if (ArrayMember(new Expr(locked, array.Type), name, args, scope, at) is not Expr written) {
+        return null;
+      }
+      return written with { Code = $"({{ {CType(array.Type)} {locked} = {array.Code}; {BufferLockCheck(locked)}{written.Code}; }})" };
+    }
     if (LibraryCode || !ArrChangingMembers.Contains(name)) {
       return ArrayMember(array, name, args, scope, at);
     }
@@ -826,9 +839,9 @@ public sealed partial class CodeGen {
       var decl = Synthetic("Decl", names[index], names[index].Text);
       if (names[index].Kind == "WritableVar") {
         CheckWritableLoopItem(partTypes[index], names[index], s, "these parts");
-        if (IsTuple(elem) && (partTypes[index] is "string" or "string?" || IsFunType(partTypes[index]) || StructHoldsObjects(partTypes[index]))) {
-          // the strings inside a tuple item are not owned by the collection yet: they cannot be replaced through a borrow
-          throw NotSupported($"&{names[index].Text} on a {DisplayName(partTypes[index])} part of a tuple item (struct fields and the other parts have it)", names[index]);
+        if (CustomMapTypes(collectionType) != null) {
+          // the loop reads each entry with next(): a write would change a copy (MapIterator has no writableNext() yet, spec 6.7)
+          throw NotSupported("for (k, &v) over a custom map (writableNext() of MapIterator, spec 6.7)", names[index]);
         }
         if (type is { Kind: "Type", Text: "var" }) {
           throw Error($"&{names[index].Text}: a read/write part needs its type, &{DisplayName(partTypes[index])} {names[index].Text} (spec 6.4)", names[index]);
@@ -836,7 +849,7 @@ public sealed partial class CodeGen {
         if (ResolveType(type) != partTypes[index]) {
           throw Error($"&{ResolveType(type)} {names[index].Text}: this part is {DisplayName(partTypes[index])}; a read/write borrow has its exact type (spec 6.4)", names[index]);
         }
-        if (!LendsAsAddress(partTypes[index])) {
+        if (!LendsAsAddress(partTypes[index]) || IsFunType(partTypes[index]) || IsTuple(elem) && StructHoldsObjects(partTypes[index])) {
           // an object or an array part: a pointer to its place, so that d = Dog("x") replaces it in the item
           body.Add(Synthetic("PartRef", names[index], names[index].Text).Add(Synthetic("Type", s, partTypes[index])).Add(read));
           continue;
@@ -862,8 +875,8 @@ public sealed partial class CodeGen {
     if (IsCountedType(itemType) || BoxInner(itemType) != null) {
       throw Error($"for &{name.Text}: {what} are counted (@T); a read/write usage is declared on the collection, list<&@T> (spec 12.7)", name);
     }
-    // the strings inside a tuple item are not owned by the collection yet: they cannot be replaced through a borrow
-    if (IsTuple(itemType) && TupleElems(itemType).Any(elem => elem.Type is "string" or "string?" || IsFunType(elem.Type) || IsCountedType(elem.Type) || StructHoldsObjects(elem.Type) || IsTuple(elem.Type))) {
+    // a string part is replaced in its place (the item keeps the new text, F12); counted and weak parts cannot be in a tuple type yet
+    if (IsTuple(itemType) && TupleElems(itemType).Any(elem => IsCountedType(elem.Type) || IsWeakType(elem.Type))) {
       throw NotSupported($"for &{name.Text} on {DisplayName(itemType)} items (tuples of numbers, objects, arrays and plain structs have it; write & on a part)", name);
     }
   }
@@ -927,7 +940,10 @@ public sealed partial class CodeGen {
     if (mapPart != null && destructure) {
       throw Error($"m.{mapPart} gives one value at a time: for x in m.{mapPart}; for (k, v) in m gives both", s);
     }
-    if (destructure && !overMap) {
+    // for (k, &v) in c over a custom map: the value is a borrow that writableNext() gives (spec 6.7), as for the maps of the library
+    bool customMapPair = destructure && !overMap && CustomMapTypes(collection.Type) != null && varNode.Children.Count == 2
+      && varNode.Children[1].Kind == "WritableVar";
+    if (destructure && !overMap && !customMapPair) {
       EmitBlock(DestructuredLoop(s, varNode, collection.Type), sb, scope, indent);   // for (i32 a, string b) in pairs (spec 6.4)
       return;
     }
@@ -1006,7 +1022,16 @@ public sealed partial class CodeGen {
     }
     // the loop variables: (the name, its type, the type of what it gets)
     var loopVars = new List<(Node Node, string Type, string Elem)>();
-    if (overMap && mapPart == null) {
+    if (customMapPair) {
+      var (customKey, customValue) = CustomMapTypes(collection.Type)!.Value;
+      var pairNames = varNode.Children;
+      if (pairNames[0].Kind == "WritableVar") {
+        throw Error("the keys of a map are read-only: & on the key is not allowed (spec 6.4); to change a key, remove the entry and add it again", s);
+      }
+      CheckWritableLoopItem(customValue, pairNames[1], s, "the values of this map");
+      loopVars.Add((pairNames[0], "", customKey));
+      loopVars.Add((pairNames[1], "", customValue));
+    } else if (overMap && mapPart == null) {
       var names = varNode.Children;
       if (names.Count != 2) {
         throw Error("a map gives two values per entry: for (k, v) in m", s);
@@ -1060,7 +1085,8 @@ public sealed partial class CodeGen {
         // &T x: x is the place of the item, written in place (spec 6.4); what it owns ends when x is assigned, as with a & parameter (13.1)
         innerScope.Vars[node.Text!] = new VarInfo(declared, $"(*l_{node.Text})", false) {
           RefSlot = IsClass(declared) || IsArr(declared) || declared == "string", OwnsTuple = TupleHoldsArrays(declared),
-          OwnsStruct = StructHoldsObjects(declared), IsWritable = true
+          // a tuple item with a struct of objects as a part: x.0 = Pet(...) replaces that part, the old one ends (F12)
+          OwnsStruct = StructHoldsObjects(declared) || IsTuple(declared) && TupleElems(declared).Any(part => StructHoldsObjects(part.Type)), IsWritable = true
         };
       } else {
         // for x in c: a read-only lend of the item, as a plain parameter (spec 6.4, 13.1): no field writes, only unrestricted methods; &x writes
@@ -1107,10 +1133,12 @@ public sealed partial class CodeGen {
       // the iterator was asked for once, in the block around the loop; each pass calls next() and stops when isValid is false
       var iterator = ExprOf(Synthetic("Name", s, counted.Counter!), scope);
       // for &x: writableNext() gives the address of each item (spec 6.7); its default raises at the first call, at the start of the loop
-      bool writableStep = varNode.Kind == "WritableVar" && CustomMapTypes(collection.Type) == null;
+      bool writableStep = varNode.Kind == "WritableVar" && CustomMapTypes(collection.Type) == null || customMapPair;
       var step = ObjectCall(iterator, writableStep ? "writableNext" : "next", new List<Node>(), scope, s) ?? throw Error("no next()", s);
       string tuple = $"df_step{tempCounter}";
-      iteration = CustomMapTypes(collection.Type) != null
+      iteration = customMapPair
+        ? $"({{ {CType(step.Type)} {tuple} = {step.Code}; if (!{tuple}.e2) {{ break; }} {tuple}; }})"   // (key, &value, isValid)
+        : CustomMapTypes(collection.Type) != null
         ? $"({{ {CType(step.Type)} {tuple} = {step.Code}; if (!{tuple}.e2) {{ break; }} ({CType(customElem)}){{ {tuple}.e0, {tuple}.e1 }}; }})"   // (key, value)
         : $"({{ {CType(step.Type)} {tuple} = {step.Code}; if (!{tuple}.e1) {{ break; }} {tuple}.e0; }})";
     }
@@ -1169,7 +1197,14 @@ public sealed partial class CodeGen {
           ? CellRead($"(({itemCode}) != NULL ? ({itemCode})->{BoxField(boxedElem)} : NULL)", elem)   // a counted value item; an empty slot reads as zero (spec 12.7)
           : $"DF_RC_OBJ({CType(elem)}, ({itemCode})->{BoxField(boxedElem)})";
       }
-      if (loopVars[0].Node.Kind == "WritableVar" && mapPart == "values" && MapValue(collection.Type) == "string") {
+      if (customMapPair) {
+        // the key is a copy, the value the place writableNext() gives (spec 6.7)
+        string pair = $"df_pair{tempCounter}";
+        var (keyNode, keyType, keyElem) = loopVars[0];
+        sb.Append($"{innerPad}  __auto_type {pair} = {itemCode};\n");
+        sb.Append($"{innerPad}  {CType(keyType)} v_{keyNode.Text} = {ForConvert(new Expr($"{pair}.e0", keyElem), keyType, s)};\n");
+        sb.Append($"{innerPad}  {CType(loopVars[1].Type)}* l_{loopVars[1].Node.Text} = {pair}.e1;\n");
+      } else if (loopVars[0].Node.Kind == "WritableVar" && mapPart == "values" && MapValue(collection.Type) == "string") {
         sb.Append(StringValueLoopLend(loopVars[0].Node.Text!, CursorValue(whole, collection.Type, position), innerPad));   // for &string v in m.values (spec 6.4)
       } else if (loopVars[0].Node.Kind == "WritableVar" && customElem != null) {
         sb.Append($"{innerPad}  {CType(type)}* l_{loopVars[0].Node.Text} = {itemCode};\n");   // writableNext() gives the place of the item (spec 6.7)

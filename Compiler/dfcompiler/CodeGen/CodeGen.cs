@@ -298,6 +298,9 @@ public sealed partial class CodeGen {
     program.Children.Add(libraryParts);
     AddPrelude(program);
     program.Children.Remove(libraryParts);
+    if (TasksMode) {
+      LowerAsyncMethods(program);   // fun promise<T> m() of a task: the body returns T (spec 20.18, CodeGen.Promises.cs)
+    }
     ProgramNode = program;
     definedTypes.Add("df_arr_string");   // defined by the runtime
     definedTypes.Add("df_arr_u8");
@@ -452,6 +455,7 @@ public sealed partial class CodeGen {
     protos.Append(callbackWrappers);   // the C functions that C calls back, which call the Dflat functions (CodeGen.Callbacks.cs)
     KeyableFieldWarnings();   // spec 11.2.1
     EmitClassTables();
+    EmitKidsHelpers(protos, bodies);   // the list of the adopted children of a parent seen through a trait (F8, CodeGen.ParentTraits.cs)
     foreach (var cls in classOrder.Where(IsStdlibClass)) {
       stdlibSymbols.Add(cls.Descriptor);   // the record of a stdlib class: one, in the program (spec 15.8)
     }
@@ -929,6 +933,9 @@ public sealed partial class CodeGen {
     WarnLoopWithoutCheckpoint(s);   // spec 20.8, level 1
     EmitStrDetaches(s, sb, scope, Pad(indent));   // strings behave as values (spec 4, CodeGen.StringValues.cs)
     EmitCheckpoint(s, sb, Pad(indent));   // a checkpoint of taskRun(): the calls through the handle are served (spec 20.8, CodeGen.Tasks.cs)
+    if (EmitPropertyWriteBack(s, sb, scope, indent)) {
+      return;   // &obj.prop to a & parameter: a copy written back through W: (H3, spec 11.1.4, CodeGen.PropertyWriteBack.cs)
+    }
     if (s.Kind == "Wait") {
       sb.Append(Pad(indent)).Append(TaskWait(s, scope).Code).Append(";\n");   // a bare wait, wait t, wait 250 (spec 20.8)
       return;
@@ -1044,7 +1051,7 @@ public sealed partial class CodeGen {
         CheckNotShadowing(s.Text!, scope, s);
         string pointer = $"l_{s.Text}_{++tempCounter}";
         sb.Append(pad).Append($"{CType(type)}* {pointer} = &({place.Code});\n");
-        scope.Vars[s.Text!] = new VarInfo(type, $"(*{pointer})", false) { RefSlot = true, OwnsTuple = TupleHoldsArrays(type), IsWritable = true };
+        scope.Vars[s.Text!] = new VarInfo(type, $"(*{pointer})", false) { RefSlot = true, OwnsTuple = TupleHoldsArrays(type), IsWritable = true, OwnsStruct = StructHoldsObjects(type) };   // a struct of objects: replaced, the old one ends (the item keeps the new)
         return;
       }
 
@@ -1074,6 +1081,18 @@ public sealed partial class CodeGen {
       case "MultiAssign":
         EmitMultiAssign(s, sb, scope, pad);
         return;
+
+      case "FileVarCell": {
+        // a top-level @T / &@T value used by the functions: its line makes the cell (spec 12.7, 14.1, CodeGen.Classes.cs DeclareFileVar)
+        var variable = fileScope.Vars[s.Text!];
+        var init = s.Children.FirstOrDefault();
+        string code = init == null
+          ? (IsNullable(variable.Type) ? "NULL" : NewCell(new Expr(ZeroValue(BaseOf(variable.Type)), BaseOf(variable.Type)), variable.Type, s))
+          : CountedCellValue(init.Children[0], scope, variable.Type, variable.IsWritable, init);
+        string old = NewTemp();
+        sb.Append($"{pad}{{ df_rc* {old} = {variable.CName}; {variable.CName} = {code}; df_rc_release({old}); }}\n");
+        return;
+      }
 
       case "ReplaceField":
         EmitReplaceField(s, sb, scope, indent);   // replace message = ... in a constructor (spec 11.1.1)
@@ -1641,7 +1660,7 @@ public sealed partial class CodeGen {
   // a result that is a new value (a new object, string or array, or a local that owns one) goes to the caller, who owns it: the function says so
   // with fun ->T (spec 13.1.1). A plain result lends (built later); until then only the new values are checked
   void CheckGivenResults(Node s, Scope scope) {
-    if (LibraryCode || currentFun == null || currentFun.IsCtor || currentFun.IsInit || IsCountedType(currentRet!)
+    if (LibraryCode || currentFun == null || currentFun.IsCtor || currentFun.IsInit || IsCountedType(currentRet!) || s.Text == "hook-result"
         || currentFun.Name.Split('.')[^1].StartsWith("get_")) {   // an R accessor gives what it computes (spec 13.1.1)
       return;
     }
@@ -1860,7 +1879,10 @@ public sealed partial class CodeGen {
         throw Error("only variables and tuple fields can be assigned for now", target);
       }
       int index = TupleFieldIndex(owner.Type, target.Text!, target);
-      return new LValueInfo($"{owner.Code}.e{index}", TupleElems(owner.Type)[index].Type, owner.IsConst);
+      string partType = TupleElems(owner.Type)[index].Type;
+      // x.0 = Pet(...) with for &(Pet, i32) x in c: the part of the item is owned by the collection, as a field (the old struct ends, F12)
+      bool itemPart = StructHoldsObjects(partType) && owner.Variable is { OwnsStruct: true, IsWritable: true };
+      return new LValueInfo($"{owner.Code}.e{index}", partType, owner.IsConst, null, itemPart);
     }
     throw Error("only variables and tuple fields can be assigned for now", target);
   }
@@ -3040,6 +3062,7 @@ public sealed partial class CodeGen {
     if (EventMaker(n, scope) is Expr eventMade) {
       return eventMade;   // Event.register(...), Event(name) (spec 20.4.3)
     }
+    CheckPromiseMaker(n);   // promise<T>(...) only in the library (spec 20.18, CodeGen.Promises.cs)
     if (TokenMaker(n, scope) is Expr token) {
       return token;   // Token.register(name), Token(name) (spec 20.3.2, CodeGen.Signals.cs)
     }

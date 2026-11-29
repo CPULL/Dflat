@@ -1,0 +1,64 @@
+// a parent trait with placeholders (spec 11.3.4): the child trait inherits them, fixes them with with (its classes then do not write them) or leaves them to its classes; a chain of three traits; the child as a constraint with where
+import Root
+trait Sequence {
+  placeholder Item
+  public fun (Item value, bool isValid) next()
+}
+trait Resettable : Sequence {
+  public fun reset()
+  public fun Item peek()
+}
+class Countdown : Resettable with (Item is u32) {
+  u32 n = 3
+  replace fun (u32 value, bool isValid) next() {
+    if n == 0 { return (0, false) }
+    n--
+    return (n + 1, true)
+  }
+  replace fun reset() { n = 3 }
+  replace fun u32 peek() { return n }
+}
+trait Words : Sequence with (Item is string) {
+  public fun Item joinAll()
+}
+class Two : Words {
+  i32 i = 0
+  replace fun (string value, bool isValid) next() {
+    i++
+    if i > 2 { return ("", false) }
+    return ($"w{i}", true)
+  }
+  replace fun string joinAll() { return "w1 w2" }
+}
+Countdown c = Countdown()
+var pa = c.next()
+Console.log(pa.value)
+Console.log(c.peek())
+c.reset()
+var pb = c.next()
+Console.log(pb.value)
+Console.log(c.peek())
+Two w = Two()
+var ps = w.next()
+Console.log(ps.value)
+Console.log(w.joinAll())
+trait Pairs {
+  placeholder Item
+  placeholder Key
+  unrestricted fun Key k()
+  unrestricted fun Item i()
+}
+trait Keyed : Pairs with (Key is string) {
+}
+trait Doubled : Keyed {
+  unrestricted fun Item twice()
+}
+class X : Doubled with (Item is i32) {
+  replace fun string k() { return "key" }
+  replace fun i32 i() { return 5 }
+  replace fun i32 twice() { return 10 }
+}
+fun i32 sum<S : Doubled>(S s) where S.Item : Numeric { return (i32)s.i() + (i32)s.twice() }
+X x = X()
+Console.log(x.k() + " " + x.i().toStr() + " " + x.twice().toStr())
+Console.log(sum(x))

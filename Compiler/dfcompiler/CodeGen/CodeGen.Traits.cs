@@ -104,6 +104,18 @@ public sealed partial class CodeGen {
           && genericParent is { IsTrait: true, HasPlaceholders: false }) {
         // trait Indexed<Item> : Container<Item>: the copy of the generic parent for these arguments (spec 11.3.2)
         parentName = ClassInstanceName(genericParent, TypeArgsOf(baseType.Children, genericParent.Params), baseType);
+      } else if (baseType.Kind == "Type" && genericClasses.TryGetValue(parentName, out var placeholderParent)
+          && placeholderParent is { IsTrait: true, HasPlaceholders: true } && baseType.Children.FirstOrDefault(child => child.Kind == "With") is Node with) {
+        // trait Countdowns : Sequence with (Item is u32), or a copy of trait Resettable : Sequence with (Item is u32) made for a class (spec 11.3.4):
+        // the copy of the parent for the type parameters and the fixed placeholders
+        var typeParams = placeholderParent.TypeParams;
+        var parentArgs = typeParams.Count > 0 ? TypeArgsOf(baseType.Children.Where(child => child.Kind != "With").ToList(), typeParams) : new List<string>();
+        foreach (var placeholder in placeholderParent.Placeholders) {
+          var bind = with.Children.FirstOrDefault(b => b.Text == placeholder.Name)
+            ?? throw Error($"the placeholder '{placeholder.Name}' of {parentName} is not fixed", baseType);
+          parentArgs.Add(ResolveType(bind.Children[0]));
+        }
+        parentName = ClassInstanceName(placeholderParent, parentArgs, baseType);
       } else if (baseType.Children.Count > 0 || baseType.Kind != "Type") {
         throw NotSupported("Generic parent traits", baseType);
       }
@@ -414,7 +426,7 @@ public sealed partial class CodeGen {
       }
       block.Add(multiReturn);
     } else if (returns != null) {
-      block.Add(Synthetic("Return", member).Add(Synthetic("Name", member, "__result")));
+      block.Add(Synthetic("Return", member, "hook-result").Add(Synthetic("Name", member, "__result")));   // gives or lends as the implementation does (H1)
     }
     member.Children.RemoveAll(child => child.Kind is "Block" or "NoBody" or "ExecuteBefore" or "ExecuteAfter");
     member.Add(block);
@@ -706,6 +718,25 @@ public sealed partial class CodeGen {
       }
       if (named != null && named.TryGetValue(sub.Super!.Name, out var twice)) {
         throw Error($"the constructor of {DisplayName(sub.Name)} calls the constructor of {DisplayName(sub.Super.Name)}: the parent trait is initialized once, do not call it here (spec 11.2)", twice);
+      }
+    }
+    // a diamond (spec 11.2): two traits that chain to the constructor of the same supertrait must call it with the same arguments
+    foreach (var group in introduced.Where(sub => sub.ChainsToSuper).GroupBy(sub => sub.Super!).Where(group => group.Count() > 1)) {
+      string? first = null;
+      ClassInfo? firstSub = null;
+      foreach (var sub in group) {
+        int args = named != null && named.TryGetValue(sub.Name, out var subCall) ? ArgCount(subCall) : 0;
+        var superCall = CtorsByArity(sub.CtorNodes, args).FirstOrDefault()?.Children.FirstOrDefault(child => child.Kind == "Chain")?.Children.FirstOrDefault();
+        if (superCall == null) {
+          continue;
+        }
+        string text = string.Join(", ", superCall.Children.Count > 0 ? superCall.Children[0].Children.Select(ArgShape) : Enumerable.Empty<string>());
+        if (first == null) {
+          (first, firstSub) = (text, sub);
+        } else if (text != first) {
+          throw Error($"{DisplayName(cls.Name)} gets the trait {DisplayName(group.Key.Name)} through {DisplayName(firstSub!.Name)} and {DisplayName(sub.Name)}, "
+            + $"which call its constructor with different arguments ({first}) and ({text}): a shared supertrait is initialized once (spec 11.2)", at);
+        }
       }
     }
     foreach (var trait in introduced.Where(trait => trait.InitFun != null && !introduced.Any(sub => sub.ChainsToSuper && sub.Super == trait))) {

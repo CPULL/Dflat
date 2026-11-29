@@ -312,7 +312,7 @@ public sealed partial class CodeGen {
       return (obj, "");
     }
     if (obj.Fresh) {
-      throw NotSupported("op= and ++ / -- on a property of a new object (put the object in a variable first)", at);
+      obj = TempObject(obj);   // make().size++: the new object is a temporary of the statement, it ends after it (H3)
     }
     string holder = NewTemp();
     return (new Expr(holder, obj.Type), $"{CType(obj.Type)} {holder} = {obj.Code}; ");

@@ -1,0 +1,25 @@
+// for &x over tuple items with string parts, and &string on a part (F12, spec 6.4): the text is replaced in the item
+import Root
+
+fun go() {
+  string base = "b"
+  base += "ase"
+  vec<(i32, string)> v = [(1, "a"), (2, base)]
+  v.add((3, $"c{base}"))
+  for &(i32, string) x in v {
+    x.1 = x.1 + "!"
+  }
+  base += "?"
+  for x in v { Console.log(x.1) }
+  list<(i32, string?)> l = [(1, "x"), (2, null)]
+  for &(i32, string?) y in l {
+    y.1 = $"{y.1 ?? "none"}{y.0}"
+  }
+  for y in l { Console.log(y.1) }
+  arr<(string, i32)> a = [("p", 1), ("q", 2)]
+  for (&string name, i32 n) in a {
+    name = $"{name}{n}"
+  }
+  for (string name, i32 n) in a { Console.log(name) }
+}
+go()

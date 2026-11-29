@@ -1,0 +1,7 @@
+// with names a placeholder the parent trait does not have (spec 11.3.4)
+import Root
+trait Sequence {
+  placeholder Item
+}
+trait R : Sequence with (Key is i32) {
+}

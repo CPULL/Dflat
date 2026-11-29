@@ -1,0 +1,8 @@
+// imports in any case (spec 16.1): the namespaces of the standard library and its single names
+import root.console
+import ROOT.MATH
+import Root.TASKS
+mutex i32 hits = 1 timeout 100
+enforce hits { hits++ }
+enforce hits { Console.log(hits) }
+Console.log(Math.sqrt(9.0))

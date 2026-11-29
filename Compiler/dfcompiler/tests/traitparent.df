@@ -1,0 +1,49 @@
+// a trait as the type of the parent (spec 12.5, F8): class Mark(Shape s as parent) takes any class of the trait; an adopted child whose parent
+// ended ends at its next use and raises UsageOfDestroyedObjectException; asparent functions of the trait are called through the parent
+import Root
+
+trait Shape {
+  i32 marks
+  unrestricted fun string name()
+  asparent fun note() { marks++ }
+  unrestricted fun i32 count() { return marks }
+}
+
+class Mark(Shape s as parent) {
+  public fun string who() { return s.name() }
+  public fun touch() { s.note() }
+} atEnd { Console.log("mark ends") }
+
+class Sq : Shape {
+  replace fun string name() { return "sq" }
+  public fun Mark mark() { return Mark(this) }
+} atEnd { Console.log("sq ends") }
+
+class Tri : Shape {
+  public i32 n = 3
+  replace fun string name() { return "tri" }
+}
+
+fun Mark keep(Sq q) { return Mark(q) }
+
+fun main() {
+  Sq q = Sq()
+  Console.log(q.mark().who())
+  Mark m = q.mark()
+  m.touch()
+  m.touch()
+  Console.log(q.count())
+  Tri t = Tri()
+  Mark onTri = Mark(t)
+  Console.log(onTri.who())
+  Console.log(t)
+  vec<Mark> kept = []
+  if true {
+    Sq inner = Sq()
+    kept.add(keep(inner))
+    Console.log(kept[0].who())
+  }
+  Console.log("parent gone")
+  Console.log(kept[0].who())
+  catch UsageOfDestroyedObjectException { Console.log("caught") }
+}

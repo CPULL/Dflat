@@ -1,0 +1,8 @@
+// a placeholder of the parent trait is declared again in the child (spec 11.3.4)
+import Root
+trait Sequence {
+  placeholder Item
+}
+trait R : Sequence {
+  placeholder Item
+}

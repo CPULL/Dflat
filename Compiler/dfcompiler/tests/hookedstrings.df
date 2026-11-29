@@ -1,0 +1,28 @@
+// executeBefore / executeAfter on a method that lends its string result (H1, spec 11.2, 13.1.1): the wrapper gives back the lend of the
+// implementation; a ->string result stays owned by the caller
+import Root
+
+trait Named {
+  public fun string label()
+    executeAfter { Console.log("after label: " + label.result) }
+  public fun ->string shout()
+    executeBefore { Console.log("before shout") }
+    executeAfter { Console.log("after shout: " + shout.result) }
+}
+
+class Dog : Named {
+  string name = "Rex"
+  replace fun string label() {
+    return name
+  }
+  replace fun ->string shout() {
+    return name + "!"
+  }
+}
+
+Dog d = Dog()
+string lent = d.label()
+string given = d.shout()
+Console.log($"{lent} {given}")
+&Named n = d
+Console.log(n.label())

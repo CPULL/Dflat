@@ -1,0 +1,10 @@
+Rex true 3
+Fido 4
+3 nums
+Inbox Local true
+end of go
+end Local
+end Inbox
+end Rex
+end Fido
+---- exit code 0 ----

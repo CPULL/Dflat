@@ -1,0 +1,11 @@
+// a reference to mutex data that escapes the enforce block is a compile error (spec 20.13): a variable declared outside takes it
+import Root
+import Root.Tasks
+class Dog {
+  public i32 n = 4
+}
+mutex Dog shared = Dog() timeout 500
+Dog other = Dog()
+Dog view = other
+enforce shared { view = shared }
+Console.log(view.n)

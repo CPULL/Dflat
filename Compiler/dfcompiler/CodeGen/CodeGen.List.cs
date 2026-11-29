@@ -731,7 +731,9 @@ public sealed partial class CodeGen {
       sb.Append($"if ({same}) {{ df_raise(&df_desc_ModifyingProtectedSourceException, {fn!.NameConst}); {RaiseJump} }} ");
     }
     string fits = intoArr ? $" || {n} > {count} - {di}" : "";
-    sb.Append($"if ({di} > {count} || {si} > {sourceLength} || {n} > {sourceLength} - {si}{fits}) {{ df_raise(&df_desc_IndexOutOfRangeException, {fn!.NameConst}); {RaiseJump} }} ");
+    // a new source (v[0..2]!, a result) is not kept by anyone: it ends after the copy, or before an exception of the checks
+    string sourceEnd = FreshSourceEnd(source, s);
+    sb.Append($"if ({di} > {count} || {si} > {sourceLength} || {n} > {sourceLength} - {si}{fits}) {{ {sourceEnd}df_raise(&df_desc_IndexOutOfRangeException, {fn!.NameConst}); {RaiseJump} }} ");
     if (!intoArr) {
       sb.Append(LockCheck(held, destination.Type));   // copyFrom cannot be used on an iterated collection (spec 6.4)
     }
@@ -753,7 +755,7 @@ public sealed partial class CodeGen {
       if (intoVec) {
         sb.Append($"if ({di} + {n} > {count}) {{ {count} = {di} + {n}; }} ");
       }
-      sb.Append($"free({buffer}); }})");
+      sb.Append($"free({buffer}); {sourceEnd}}})");
       return new Expr(objects ? CheckRaise(sb.ToString(), "void") : sb.ToString(), "void");
     }
     sb.Append(WalkToNode(held, destination.Type, node, di));
@@ -762,7 +764,7 @@ public sealed partial class CodeGen {
     string write = IsStrItem(elem) ? StrItemPut(elem, $"{node}->value", copied) : Put($"{node}->value", copied);
     sb.Append($"for (df_uns {step} = 0; {step} < {n}; {step}++) {{ if ({node} != NULL) {{ {write} {node} = {node}->next; }} "
       + $"else {{ {NewListNode(destination.Type, added, copied)}{AppendListNode(held, destination.Type, added)}}} }} ");
-    sb.Append($"free({buffer}); }})");
+    sb.Append($"free({buffer}); {sourceEnd}}})");
     return new Expr(objects ? CheckRaise(sb.ToString(), "void") : sb.ToString(), "void");
   }
 

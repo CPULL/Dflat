@@ -1,14 +1,41 @@
-Compiler version 0.0.240 alpha for version 0.0.41 of the specs 2026/11/28
+Compiler version 0.0.275 alpha for version 0.0.41 of the specs 2026/11/29
 
 Changes from the previous version -----------------------
-- Compiled libraries (spec 15.8), three fixes found while building the regex library: (1) a stdlib collection of a type the interface does not hold (vec<Pair> of an internal struct, vec<Bag> of an internal class) is defined by the library itself and not listed for the program (the program failed with unknown type); a tuple in the stdlib list (vec<(u32,bool)>) is read whole (it was split at its comma, then a parse error on df_copy). (2) a property with accessor blocks is marked in the .dfi (public i32 level property RW): the program reads and writes it through get_ / set_ (it read the storage field: groupCount was 0). (3) readonly fields keep readonly in the .dfi (the program could write them). Tests liblocaltypes, libproperties, errors/lib_readonly_write, errors/lib_property_no_writer
-- import lib (spec 16, decided by the user 2026-11-28): import lib <name> of a compiled Dflat library also imports its root namespace, in that file only (as a .dflib already did); import <namespace> written too is allowed. Tests libautoimport, errors/lib_autoimport_other_file
-- [15] G7 static fields (decided by the user 2026-11-28: only read = no lock, written = lock): with threads, a static of plain value type that the program writes (=, op=, ++ / --, &) has one lock for all such statics; a read copies it under the lock, s = v and s op= v compute v first and lock only for the write, s++ reads and writes under it; no call runs while it is held. A static only read and a const take none. Not covered: statics holding strings, objects or collections. CodeGen.StaticLocks.cs, test staticlocks (3 threads x 20000 updates, no update lost)
-- H3 part (spec 11.2, 11.1.4): accessor blocks in traits (was "not supported"): public i32 size { R: { ... } W: { ... } } in a trait gives its getter and setter to the classes, a class can replace it whole, through the trait type the accessors of the class of the object run; a property with only R: cannot be assigned. Tests traitaccessors, errors/trait_accessor_readonly
-- H3 part (spec 11.1.4): op=, ??= and ++ / -- on a property with accessor blocks through an expression (boxes[i].size++, k.pick(1).size -= 10; was "not supported"): the receiver is evaluated once, then the getter and the setter use it. Left: a new object as the receiver (make().size++, says so). Tests propreceiver, errors/prop_new_receiver (errors/property_index_compound is gone: it checked the old refusal)
-- H10 part (spec 15.8): the public static fields of a class of a compiled library (was "not supported"): the interface names the C variable of the library (public static i32 made -> s_cnt_Counter_made, with the library name so two libraries never clash), the program reads and writes the same variable, the library starts and ends it; an internal static stays out of the interface. Tests libstatics, errors/lib_static_internal
-- [15] G7 console part (spec 20): with threads (DF_TASKS) the console has one lock: Console.log, logError, print, clear, moveCursor, setColors, resetColors and the raw mode of the terminal run one thread at a time, so lines and escape sequences do not mix; the reads that wait for input take no lock; at the end of the program the colors are reset without it. Checked by hand (4 threads x 300 lines, every line whole: the order is not fixed, so no expected-output test). Left: class static fields shared by threads (needs a decision)
-- Raw strings (spec 1.4, decided by the user 2026-11-28): `\d+"x"` has no escapes, `` is one backtick, it spans lines with the line breaks as written (a line inside it starting with ## is text, not a directive); an ordinary string. Tests rawstrings, errors/raw_unterminated
+readAsync on FileStream (stdlib 6.8.5) gives a promise<uns?> (spec 20.18, the first promise): one I/O thread of the runtime, the buffer held until the read is done, a promise taken once; read takes &buffer; fix: f(&array) refused when f has defaults left out
+0.0.242: an item written into the buffer of a pending readAsync raises WritingOnALockedBufferException (15.3 #74); readAsync without import Root.Tasks says so
+0.0.243: the async methods of a task (spec 20.18): fun promise<T> m() of a task, called through the handle, gives a promise; values, strings and structs of values; return!/return? and wait t.m() are compile errors
+0.0.244: fair queues (G1): mutex, semaphore, &@T and the global locks are given in the order of arrival (one waiting list, no yield loop)
+0.0.245: a struct field that is a tuple of strings, objects, arrays or function values (F18): owned, cloned and ended with the struct
+0.0.246: for &x over tuple items with string parts and &string on a part (F12); for (k, &v) over a custom map is refused (it wrote a copy)
+0.0.247: ->t.0 moves an object out of a tuple (null left) and ->t moves a whole tuple with what it owns (F19)
+0.0.248: a failed promise (spec 20.18): an async method that throws and a read error of readAsync (GenericIOErrorException) fire the promise with the exception; the wait raises it, or catch E on p takes it
+0.0.249: promises of objects, arrays, tuples and collections (G2, spec 20.18): a copy for the waiter, a move when the method gives it away; @T, %T and what holds them are compile errors
+0.0.250: swap, fill, clear and replace on an array that a pending readAsync holds raise WritingOnALockedBufferException (sort, reverse and copyFrom already did)
+0.0.251: string? parts of a struct tuple field (F18); an owned string? is freed when its holder ends
+0.0.252: for (k, &v) over a custom map through writableNext() of MapIterator (F12, spec 6.7); for &x over tuple items with function values and tuples inside
+0.0.253: ->t.0 on a tuple field and on a & tuple parameter (F19)
+0.0.254: static strings written by threads (G7, spec 20.12): written under the lock, read as a copy taken under it
+0.0.255: executeBefore / executeAfter on a method that lends its string result (H1)
+0.0.256: &obj.prop goes through a copy written back by W:; op= and ++ on a property of a new object (H3)
+0.0.257: a whole field group assigned through an expression receiver (f().pos = ..., boxes[i].pos = ...): the receiver is evaluated once (H4)
+0.0.258: fix: a header parameter of a function type used only during the construction (class Counter(fun i32() start) { i32 n = start() }) is a lend, not a field (spec 11.1.1)
+0.0.259: fix: top-level &@T values used by functions: &@i32 rw = 1 raised NullPointerException at its line; the declaration now makes the cell as a local does (H5, spec 12.7, 14.1)
+0.0.260: the free swap(prop, x) of 0.0.256 removed (the language has no such function: x, b.size = b.size, x swaps)
+0.0.261: copyFrom on collections of counted objects (H5: each copy is one more user); fix: a new source of copyFrom (v[0..1]!) ended (it leaked, objects too)
+0.0.262: a call straight out of a tuple part (H6): t.1(3), k.t.f(3), pair().1(5), items[0].1(6)
+0.0.263: counted and weak top-level variables of a library are a compile error (spec 16): declared only as fields of its classes
+0.0.264: fix: a map whose keys are a generic set failed in C (DF_HASH_NULL) when the program had no hmap
+0.0.265: a diamond of traits that call the constructor of the shared supertrait with different arguments is a compile error (spec 11.2)
+0.0.266: a trait as the type of the parent (F8, spec 12.5): class Mark(Shape s as parent); the list of the adopted children is a field of the trait
+0.0.267: types are declared only at namespace level (spec 11.1): a set inside a class is a compile error (no more Shop.Money)
+0.0.268: is with a generic type (F6): if h is Stack<i32> s { }, h is Container<string>
+0.0.269: a parent trait with placeholders (F6, spec 11.3.4): the child inherits them, fixes them with with or leaves them to its classes
+0.0.270: a, b = make() with a tuple result and a, b = ->t move the parts (F19); for (&fun f, ...) and &Pet p / x.0 = Pet(...) on struct-of-objects parts of tuple items (F12); fix: an object target of a multiple assignment never ended what it took (Dog a, i32 n = make())
+0.0.271: mutex rules (G1, spec 20.13): a reference to its data that escapes the enforce is an error, a blocking call inside is a level 1 warning, the locks are taken in the same order everywhere (error)
+0.0.272: fix: the opening brace on its own line for struct, Generic sets, field groups, accessor blocks and enforce (classes and functions already had it)
+0.0.273: a top-level mutex is a global of its namespace (G1, spec 20.13): the other files of the namespace use it with enforce
+0.0.274: every import is case-insensitive (spec 16.1): import root.console, import app.shapes.circle, import lib Shapes
+0.0.275: generic functions with &T parameters (f(&q)); value parameters of type char, r32 and r64 (H8, spec 11.3.3)
 
 Done -----------------------
 
@@ -79,124 +106,72 @@ Namespaces and imports (spec 16, 2026-10-28): multi-file projects (source= main.
 Time zones: dates are UTC; z prints +0 and parses an offset
 
 Not yet -----------------------
-PRIORITY 1 (decided 2026-11-24): strings as values, then Signals and Tokens, then the leftovers of the wait. One step at a time, each with its GO. [ ] = to do, [x] = done
+[ ] = to do; [n] = the build order set by the user, the lowest open number first. Built items leave this list (the git history keeps them); what is left of a built item stays here under its id
 
-A. Strings as values. The design is in the spec (4, 4.1, 12)
-   The rule: b = a gives b the text of a; a change to one is never seen through the other (a = "one", b = a, b += " two": a is "one", b is "one two"). The compiler avoids the copy where nobody can see the difference; & is how a function changes the string of its caller. No usage count in the strings
-   [x] S1 Docs: chapter 4 (the lines on Ownership, the fields that share, the rebinding; 4.1 known alias; 4.4 the borrow that follows a moved string), the string lines of chapter 12
-   [x] (0.0.208alpha) S2 The changes of a local: b = a borrows; a change through b makes its copy first; a change of a (in place, a = x, the end of its scope, -> , s.label = x, d = null, v.clear(), v[0] = x) first gives their own copy to the borrowers that are used later, at that point only. Where the compiler cannot follow (a loop that comes back, a lambda) it copies. Cases that read freed text today (tests to add): string r = a then a = x; seen = a then a = x; r = s.label then s.label = x; seen = d.label then d = null; seen = v[0] then v.clear(); the swap t = a, a = b, b = t
-   [x] (0.0.208alpha) S3 The changes hidden in calls: before &a; before a method that is not unrestricted on the local object or collection the borrow comes from; for a field of this, a global, a static: before any call that is not unrestricted; a plain parameter takes its copy before a write to a field while it is still used (k.f(k.label)). Only when the borrow is used later
-   [x] (0.0.208alpha) S4 The fields: k.label = a has its own text, k.label = ->a moves; the lock and the level 3 warning of the shared text go away (SharedFieldString, CodeGen.Strings.cs). Tests that check the sharing get the new results (stringinplace, sharedstrings, borrows ...)
-   [x] (0.0.208alpha) S5 The returns: a copy only when the owner outlives the function: b = a; return b passes the ownership of a; an item or a field of a local object is taken out
-   [x] (0.0.208alpha) S6 Leftovers: f(k.label, k.change()): the first argument is read, and then the second one changes it within the same call
-          A loop variable over strings, when its collection is changed inside the loop through another name
-          Another thread that changes the text meanwhile: the developer protects it with mutex, as for everything else (said in the spec, 4; nothing to build)
-   [x] A string variable assigned from something of an inner scope or from a new object of the statement keeps a copy (StrKept, test stringscopes, 0.0.208alpha)
-
-B. Signals, Tokens, Events (the spec is written: 20.3, 20.3.2, 20.4, 21.2)
-   [x] == between signals, SignalGroup(s1, s2), a group gives the Signal, SignalType removed (0.0.208alpha)
-   [x] (0.0.208alpha) T1 Token (20.3.2): Token.register(name), Token(name), produce(), produce(n), wait consumes one (timeout 0: tries), count, name, the owner (its end: the count disappears, the name is free), a name that is not registered is skipped, TokenAlreadyRegisteredException (15.3 #71), on jobs takes no as, not in a SignalGroup, not in t.signal()
-   [x] (0.0.208alpha) T2 SignalMode.Stable removed, with its counter in the signal and in the runnable (t.signal); the tests that use it go to Token (signals, waitmulti, waitregs, about 10 files)
-   [x] (0.0.208alpha) V1 Events, the turn (20.4.5, 20.2.5): a runnable registered but not waiting loses its turn, never the event (today it holds it from the runnables behind it: the test events has a block for this). Volatile: lost when nobody is registered (20.4.4)
-   [x] (0.0.208alpha) V2 Events, the owner (20.4.3): the runnable that calls Event.register; at its end the queue disappears and the name is not registered any more
-   [x] (0.0.208alpha) V3 Events, the full queue (20.4.4): the oldest event that some runnable has already processed leaves first, fullMode only when there is none
-   [x] (0.0.208alpha) The timeout block that gives a value on a SignalGroup (var s = wait g timeout 5 { ... }: compile error today)
-
-C. The leftovers of the wait (the spec is written: 20.1, 20.2)
-   [x] Several waitables (0.0.207alpha), the registrations of the runnable, the single form on the same runtime (0.0.208alpha)
-   [x] (0.0.208alpha) D Who can wait on a task, compile time (20.2.6, 20.1): start() gives the handle itself (given when new, lent when in a variable); t! is an error; @Task and %Task cannot be waited on; & is needed to wait on a lent handle; a second lend to another runnable while the first one lasts is an error; a thread handle never leaves its task; a thread cannot wait on a task of its parent; a global Task only inside its lock. The tests that use both handles after start(), or lend a task plainly, change
-   [x] (0.0.208alpha) E Who can wait, run time: WaitingOnANotOwnedTaskException (15.3 #70); the tickets of the waiters (FIFO) go away from the runtime of the tasks
-   [x] (0.0.208alpha) F catch E [ex] [on x], atEnd, default after a wait (20.2.1, 20.2.7), for the single and the several forms; a failing waitable (a task that failed, an event with another struct 69, an Exclusive signal 67); the exceptions of a block are not taken by catch E on x. Compile error "not built yet" today
-   [x] (0.0.208alpha) G1 var r = wait t timeout 500 { several lines, return } (the type has to be written today)
-   [x] (0.0.208alpha) G2 Cleaning: the ids 58 and 64 and WaitingWithoutTimeoutException in the runtime (df_task_wait_call still falls back to the timeout of the task), m_timeout of Signal, the unused EnforceExpr path in LowerWaitDefaults, CheckWaitHasTimeout (CodeGen.TaskHandles.cs), the timeout of df_evref
-   [x] G3 specs-progress.md, part Multitasking: several lines describe the waits, signals and events as they were; to be put in line with the spec and this list
-
-D. Multitasking gaps, checked one by one and sorted (2026-11-25); in this order, each with its GO
-   [x] (0.0.208alpha) D1 A weak reference made strong again while its last user lets go: enforce w { } in a task panics (NullPointerException, 2 of 25 runs of a test), it should skip the block
-   [x] (0.0.208alpha) D2 What a task sees (20.12), not followed through lambdas, function values and overrides chosen at run time (tested: counter++ of a top-level variable in a lambda of taskRun() compiles, two tasks gave 3913526 instead of 6000000), accessors of properties, compiled libraries
-   [x] (0.0.208alpha) D3 A top-level Task or Task<...> variable that functions name does not know its task there (nor at top level): wait gives no value, f(&t) is refused
-   [x] (0.0.208alpha) D4 A mutex as a field: its declaration compiles and its name is unknown: a compile error at the declaration for now
+Multitasking (details in Specs/specs-progress.md, Multitasking)
+   [x] G2 (0.0.243alpha) Calls through the handle: async methods of a task (fun promise<T> m(), values, strings and structs of values)
+   [x] G2 (0.0.249alpha) Promises of objects, arrays, tuples and collections (copy, or move when given away)
+   [10] G2 Left: a promise of objects in a branch (on p as x) and in a wait with a timeout block that gives a value; promises of function values; properties through the handle (design open); &@T, &%T
+   [x] P1 (0.0.242alpha) Promises: the write lock of the buffer, the error without import Root.Tasks
+   [x] P1 (0.0.248alpha) A failed promise: the exception goes to the wait (raised, or catch E on p)
+   [x] P1 (0.0.250alpha) The write lock also on swap, fill, clear and replace
+   [14] G6 Parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting)
+   [x] G1 (0.0.244alpha) Fair queues for mutex, semaphore, &@T and global locks
+   [x] G1 (0.0.271alpha) mutex: a reference that escapes the enforce (error), the warning for a blocking call inside (L1), the order of the locks (error, also nested)
+   [x] G1 (0.0.273alpha) a top-level mutex is a global of its namespace (user 2026-11-29, spec 20.13): every file of the namespace sees it; a mutex in lib.df works for the library
+   [ ] G1 Left: a mutex as a class field (not in spec 20.13; refused with "feature not supported")
+   [x] G7 (0.0.254alpha) Static strings written by threads: written under the lock, read as a copy taken under it
+   [ ] G7 Left: static objects and collections (a read holds the lock for its whole use, a method call included: the lock must be re-entrant, and the locks taken inside the method meet the open order of the locks, G1)
    [ ] D5 (design first; parked 2026-11-26, the user designs it later) The lends that outlive the lender: the latent ownership transfer of 20.12 (tested: a thread that has a plain vec of a function that ended stops at the first use, with no message), in place of the temporary rule of the lends of a waited call (a wait past the timeout, it can make deadlocks); & parameters of the constructor of a task, Task(Filler, &buff), the example of 20.12
-
-E. Things to be checked interactively that are not working
-   [x] E1 Generics cannot get the value and the way to switch depending on the actual type is not easy.
-          [x] (0.0.208alpha) A set value (a variable, a field, an item) given to a parameter of the same set, writeValue(node.value) with fun string writeValue(JsonType value): refused today (JsonType does not satisfy JsonType). Proposal: the call reads the tag of the value and calls the copy of the function for that member; a value never assigned raises UnassignedTypeException; all the copies return the same type (compile error otherwise). Functions and methods, two set parameters. Spec: a paragraph in 11.3.6 and the line of 11.3.6.1 that contradicts it. Example: Libraries/Json/JsonMini.df (it builds now)
-          [x] (0.0.208alpha) switch value is ? { type1: ... type2: ... }, the statement form of the type switch (spec 11.3.7, 10.5)
-          [x] (0.0.208alpha) Reading the value of a set directly (decided 2026-11-26, spec 11.3.6.1): i32 v = k, (i32)k, if k is i32 x && x > 3; object and tuple targets not built yet. Commas (user, 2026-11-26): k is ? { } requires them, switch takes them optionally (both already so)
-   [x] (0.0.208alpha) E2 A lot of unnecessary casting
-   [x] (0.0.208alpha) E3 Substr should be uns and not u32
-   [x] (0.0.208alpha) E4 indexOf is missing the start position
-   [x] E5 When copying a string it should be compacted. Already so: df_str_dup packs blocks full, or the smallest single class (checked 2026-11-26)
-
-F. [x] Features not implemented: sorted into PRIORITY 2 (2026-11-26)
-
-PRIORITY 1.99 (2026-11-25; details in Specs/specs-progress.md, Multitasking)
-	 [x] G10 (built 0.0.212alpha) We miss a way to always print the decimal point on real numbers, in case the decimal part is zero. "D#" is a proposal. r64 z = 0.0; z.toStr() -> 0 z.toStr("D#") -> 0.0
-	 [x] G11 (built 0.0.211alpha) I tried to create a custom class and replace the toStr() function but I got the message that such function did not exist
-   [ ] G1 mutex: a reference that escapes the enforce (the case tried is refused), the warning for a blocking call inside, the order of the locks (today both fail at their timeout), a mutex as a field or a global; fair queues for mutex, semaphore, &@T and global locks (a yield loop today)
-   [10] G2 calls through the handle: properties (waiting on promises, 20.18: the user does not want wait t.method()). Done 0.0.214alpha: &string, @T / %T, variadic parameters, internal checked; maps and sets as results already worked. Done 0.0.215alpha: function parameters, lent results (level 2 warning). Left also: &@T, &%T
-   [x] G3 (built 0.0.216alpha) threads: variadic and function parameters, return! / return? in a lambda (ReturnProvidedOutsideATaskException), Thread<T>(lambda, ...), an override of a subclass, a thread started in a lambda thread
-   [x] G4 (built 0.0.217alpha) wait: several values with a timeout block of several lines, also in an assignment; a return inside a loop of the block; tested: tasks owned by a global, waited inside its methods (a global cannot be waited on directly: spec 18.3 refuses the lend)
-   [x] G5 (built 0.0.218alpha) the soft kill stops the wait for a busy global lock (a method call is not made, a field access raises the cancel); the wait serves the calls through the handle in taskRun() when no other global lock is held. By design (user): Root.Time.sleep only passes the time, a loop with no checkpoint does not see the kill
-   [14] G6 parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting). Done 0.0.219alpha: startTime, Root.Tasks.Task (and the other names of Root.Tasks) written in full as a type
-   [x] [15] G7 (0.0.234, 0.0.238alpha) thread-safe runtime: console state (one lock); static fields written by threads (one lock, plain value types; strings, objects and collections not covered). Was: the class static fields have no lock (the static fields only between the main program and its threads: a task cannot use them)
    [ ] G8 hardKill() and the release of the locks of a hard-killed runnable (20.10): it needs the per-task heaps (20.12)
-   [ ] G9 asparent for tasks (20.11), per-task heaps (20.12). Not designed or parked: promises (20.18), farm (20.5), pipe (20.6), chapter 21 (Process, PostOffice, MailBox), thread pool and priority
+   [ ] G9 asparent for tasks (20.11), per-task heaps (20.12). Promises (20.18): readAsync (0.0.241alpha) and the async methods of a task (0.0.243alpha) built; left: a failed promise. Not designed or parked: farm (20.5), pipe (20.6), chapter 21 (Process, PostOffice, MailBox), thread pool and priority
 
-PRIORITY 2 (2026-11-26): what the compiler refuses ("feature not supported", "not built yet"), sorted by need; a first arrangement, the user moves items. [ ] = to do, [x] = done
+What the compiler refuses ("feature not supported", "not built yet"), sorted by need; the user moves items
 
 Needed (as soon as possible)
  Classes and traits
-   [x] F1 (0.0.208alpha) replace <field> = <expression> in constructors, constructors in the body of an exception class (2026-11-26)
-   [x] F2 (0.0.210alpha) Destructors: atEnd after a trait function; destructor fragments that use a reference (compile error), weak, array or sized local, or a name declared twice; atEnd in a class body is a compile error (user, 2026-11-27: the destructor is only after the closing brace)
-   [x] F3 (0.0.208alpha) Arguments to the constructor of the parent class (refused when the class has no primary constructor of its own that passes them)
-   [x] F4 (0.0.210alpha) Variadic and & parameters of constructors: in the header (a variadic one kept as a field is a copy, a & one kept as a field is a compile error), in constructors of the body and of traits (& in the body was built already). Left: Task(Filler, &buff), the & parameters of the constructor of a task (D5, parked)
-   [ ] F5 Nested types (a type declared inside a class)
-   [x] F6 (0.0.210alpha) Generic traits, generic parent classes and traits; a class that implements a generic trait more than once (user, 2026-11-27: an alias names a copy, alias Source<string> as SourceString, aliases are per file; replace fun T Trait.f() for clashing functions, also for plain traits); a trait with type parameters and placeholders; placeholders in traits. Left (not F6): a parent trait with placeholders (spec 11.3.2: not supported yet); x is Stack<i32> y (is with a generic type)
-   [x] F7 (0.0.208, 0.0.210alpha) Function values as fields of classes and traits. Done (0.0.208alpha): fields of the class (already built), of a trait, static, properties with R:.
-          [x] DECIDED (user 2026-11-28): a header parameter of a function type kept as a field needs ->, the plain form stays a compile error (spec 11.1.1). Was TO DECIDE (2026-11-27): Built with H6 (0.0.210alpha): class Button(->fun() handler). Still to decide: the plain form class Button(fun() handler) (refused: given implicitly as objects in 11.1.1, or keep requiring ->)
-   [ ] F8 A trait as the type of the parent
- Collections
-   [x] F9 (0.0.210alpha) map, hmap, set, hset: the key, value and item types not built yet. Built: clock and lapse keys of map and items of set / hset; string?, string1k, string1k? values of map and hmap; += and -= on the set or map of an entry (h[k] += x). Checked: collections as values already worked. Left: counted and weak values (%T, @T: F16)
-   [x] F10 (0.0.208alpha, checked: already built) Sized declarations arr<T>[n] name (functions, classes, traits)
-   [x] F11 (0.0.210alpha) filter, map and reduce on the item and total types not built yet (6.6). Done: filter on tuples, structs and nullable items (copied as v! does); map to tuples, arrays, nullable values and function values; reduce with nullable totals (i32?, string?), tuples and structs of plain values. An object, array or collection total of reduce is a compile error (user, 2026-11-27: a reduce works on native types). Left: counted items (F16)
-   [ ] F12 for &x over views, custom collections, the string values of a map and the other item types; & on a part of a tuple item. Done 0.0.228alpha: the string values of map and hmap; over a view: a compile error (spec 6.5, views are read-only). Custom index collections 0.0.228alpha (writableNext() optional, #73). Left: custom maps (writableNext() of MapIterator); string, string?, function and struct parts of tuple items (needs the ownership of strings in tuples, F18)
-   [x] F13 (0.0.208alpha) A copy of a view: c[a..b]!, c[a..b].tryClone()
-   [x] F14 (0.0.208alpha; op= on a map entry was already built; &m[k] of string and object values left) ??= on an array or list item; op= on a map entry; lending an item of a list or a map
-   [x] F14 leftovers (0.0.210alpha): &m[k] of string, object and array values of map and hmap (a string value is lent as a copy that goes back to its slot after the statement). Not F14: &string? parameters (H6)
- Values
-   [x] F15 Dflat has no literal for a bitfield, and bitfield.NONE and bitfield.ALL don't work. NONE and ALL done (0.0.208alpha, the spec had None and All). Checked 2026-11-28 (user): a value is written with the flags and | (Flags.CanRead | Flags.CanSeek, also const) or a cast ((Flags)5); no other literal needed (spec 3.1.1)
-   [x] F16 (0.0.227alpha) Counted values (@T) as fields, results and items; counted type arguments of generics; counted fields of traits. Done 0.0.223alpha: counted fields of traits, counted nullable items (list<@i32?>); value fields, results and items were built already (0.0.69alpha, checked). Generics with a counted type argument: never (user 2026-11-28, spec 11.3.13: compile error, 0.0.226alpha). Counted parts of tuples: built 0.0.225alpha for @T and %T parts (user 2026-11-28: a tuple holds return values and they can be counted; spec 3.2), read/write parts (&@T, &%T) 0.0.227alpha; weak trait properties (%T) 0.0.227alpha; enforce on a field name inside a method 0.0.227alpha. F16 COMPLETE
-   [x] F18 (0.0.210alpha) Structs: one that holds strings or objects declared with var, inside tuples and collections; more types inside a struct. Done: var b = a, a!, a field, an item, ->a, a parameter of such a struct (its own copy, ended with the scope); tuple fields of values (numbers, enums, nullable values, tuples of them). Checked: tuples and collections of such structs were built already. Left: a tuple field that holds strings, objects, arrays or function values (needs the ownership of strings in tuples); counted and weak fields (@T, %T) do not parse in a struct (not in the spec)
-   [x] F19 (0.0.224alpha) Tuple destructuring on the left (spec 1.5: decided, it was no longer an open item); var targets in multiple assignments. Left: moving the parts out of a tuple (->t, ->t.0, also outside destructuring), the tuple result of an expression
-   [x] F20 (0.0.208alpha) real as a declared type (real x = 2.5 is refused; int and uns work)
-   [x] F21 (0.0.208alpha) string? declared with var; a top-level variable used by functions, declared with var from a value known only at run time
+   [x] F5 dropped (user 2026-11-29): types are declared only at namespace level (spec 11.1); a set inside a class is a compile error (0.0.267alpha)
+   [x] F8 (0.0.266alpha) A trait as the type of the parent
+   [x] F6 (0.0.268alpha) x is Stack<i32> y (is with a generic class or trait)
+   [x] F6 (0.0.269alpha) A parent trait with placeholders (spec 11.3.4, user 2026-11-29): inherited, fixed by the child with with or left to its classes
+ Tuples
+   [x] F18 (0.0.245alpha) A struct field that is a tuple of strings, objects, arrays or function values
+   [x] F18 (0.0.251alpha) string? parts of such a tuple field
+   [x] F12 (0.0.246alpha) for &x: string and string? parts of tuple items
+   [x] F12 (0.0.252alpha) for (k, &v) over custom maps (writableNext() of MapIterator); for &x over items with function and tuple parts
+   [x] F12 (0.0.270alpha) &fun and struct-of-objects parts of tuple items in for loops (for (&fun f, ...), &Pet p, x.0 = Pet(...)); counted and weak parts wait for tuple types that hold them ((@T, i32) is refused everywhere)
+   [x] F19 (0.0.247alpha) ->t.0 and ->t of a local tuple
+   [x] F19 (0.0.253alpha) ->t.0 on a tuple field and on a & tuple parameter
+   [x] F19 (0.0.270alpha) i32 n, string s = make() with a tuple result, a, b = ->t (the owned parts move)
 
 Nice to have (when there is time)
  Classes and traits
-   [x] H1 (0.0.228alpha) executeBefore / executeAfter on generic functions and on functions with several results. Left: a lent string result of a hooked method
-   [x] H2 (0.0.229alpha) Traits: one that replaces a function or redeclares a member of its parent trait; == in a trait; trait constructors that chain (: Super(...)). Decided by the user 2026-11-28, written in spec 11.2, built. Left: a trait whose constructors do not all chain
-   [ ] H3 Properties (accessor blocks in traits DONE 0.0.237alpha): replacing a counted or weak property of a trait; weak properties with accessor blocks; op= and ++ / -- on a property of a new object (through any other expression DONE 0.0.236alpha); the writes that would skip W:
-   [x] H4 (0.0.228alpha) Static weak fields; static field groups; a whole field group assigned through or from an expression (from an expression already worked: b.pos = a.pos). Left: a whole group assigned through an expression receiver (f().pos = ..., "not supported")
+   [x] H1 (0.0.255alpha) A lent string result of a hooked method (executeBefore / executeAfter)
+   [ ] H2 A trait whose constructors do not all chain
+   [x] H3 (0.0.256alpha) &obj.prop through a copy written back by W:; op= and ++ on a property of a new object
+   [ ] H3 Left: replacing a counted or weak property of a trait; weak properties with accessor blocks (a weak result type does not parse)
+   [x] H4 (0.0.257alpha) A whole field group assigned through an expression receiver (f().pos = ..., boxes[i].pos = ...): the receiver is evaluated once
  Counted and weak
-   [ ] H5 Writing &@T?; counted variables from several results (a, b = f()); counted and weak variables outside blocks and function bodies; ->, &, swap, ++, out arguments on counted fields and variables; @x outside the value of a counted variable; methods on collections of counted objects; _= on items and trait fields
- Lambdas and functions
+   [x] H5 (0.0.259alpha) Top-level counted values used by functions; counted variables from several results were already built (refcountmulti), the misleading refusal of a, b, c = f(), 1 removed
+   [ ] H5 Left, needs a decision: = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
+   [x] H5 (0.0.261alpha) copyFrom on a collection of counted objects
+   [ ] H5 Left: @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning); _= is no longer in the spec (weak marker %), the item is obsolete
+ Values
    [ ] F17 Set values: a string or object member inside a tuple or a collection; read as an object or a tuple type; keys of sets whose members are not exact natives
-   [x] H6 (0.0.210alpha) Captures with !, & and -> of the types not built yet; a function value in the places refused; markers on function-type parameters; & results among several results; &string? and ->string? parameters. Left: a call straight out of a tuple part (t.1(3)); fun name = expression in a class or trait body (not in the spec)
-   [x] H7 (0.0.228alpha) A set as the type of a parameter of a method: methods were built already (checked); the constructors of the body take a set value. Not H7: &Nums (a writable set parameter, not in the spec: "Pointers" today)
+   [ ] H14 Enums with struct values
+ Lambdas and functions
+   [x] H6 (0.0.262alpha) A call straight out of a tuple part: by name or position, on a variable, a field, a result, an item
  Generics
-   [ ] H8 Value parameters of more types (11.3.3); where on a placeholder (11.3.4); constraints that are not a plain name; a generic call on an expression
+   [x] H8 (0.0.275alpha) a generic function with &T parameters is called (f(&q)); value parameters of type char, r32 and r64; a constraint that is not a name is a compile error (spec 11.3.1); checked: where on a placeholder, generic-trait constraints and a generic call on an expression already worked
+   [ ] H8 Left: value parameters of r16, r128 and dec (the types do not exist yet); where on "another type expression" (spec 11.3.1 names it, with no example: needs a design)
  Globals and compiled libraries
-   [x] H9 (0.0.228alpha) Fields of a global: ?., ranges, ++ inside an expression, &, ->, @, %, several targets. &, ->, @, % are refused by spec 18.3 (compile error); left: several targets on fields of two globals in one statement
-   [ ] H10 Compiled libraries (static fields DONE 0.0.235alpha; a program class that inherits a library class: DROPPED by the user 2026-11-28): the traits of a library class, the fields of a library global, non-constant defaults in the interface
+   [ ] H9 Several targets on fields of two globals in one statement
+   [ ] H10 Compiled libraries: the traits of a library class, the fields of a library global, non-constant defaults in the interface
  Pointers and handles
    [ ] H11 Pointers to collections, strings, string variables, fields of objects, list items, structs that hold strings or objects; pointers inside collections and tuples; a pointer stored outside a variable; pointer fields; a pointer to a const that is not a literal; bounds in parameter and result types
    [ ] H12 Handles inside tuples or collections; the other handle parameter forms
- Statements and types
-   [x] H13 (0.0.228alpha) atEnd after a statement (14.2 form 3), built; left: its locals declared with var or without a value. Done 0.0.220alpha: a return inside a loop of an enforce clause; 0.0.222alpha: an enforce expression in a loop header or an else if
-   [ ] H14 Enums with struct values
- Dates and formatting
-   [ ] formatting dates is not specified and not implemented, neither parsing
+ Statements
+   [ ] H13 atEnd after a statement: its locals declared with var or without a value
 
 Not now
    [ ] i128, i256, u128, u256, r16, r128; literals wider than 64 bits
@@ -252,15 +227,15 @@ Phase 1  Classes core                                              DONE
   constructor without parameters runs (none: error); a trait of the parent is set up by the parent's constructor
   private constructors (2026-11-03): only the code of the class calls them; a subclass cannot; only private ones: cannot be inherited
   destructor fragments (2026-11-03): the variables they use become hidden fields (__f<n>_<name>), __fseq orders them
-  not yet: trait constructors that chain to the parent trait, constructors in exception classes,
-  variadic constructor parameters, arguments to the parent from a primary constructor (the header has no syntax for it), operator ==
+  DONE (checked 2026-11-29): trait constructors that chain to the parent trait, constructors in exception classes,
+  variadic constructor parameters, arguments to the parent from a primary constructor, operator ==
 Phase 2  Inheritance                                               DONE
   single parent (Root.Class in a header is a level 1 warning), fields of the parent first, construction order parent -> class
   override (mandatory; the visibility of the original; same return type), parent.Method(), virtual calls through a vtable
   (direct call when nothing overrides), inherited statics, static functions cannot be overridden or redeclared
   is checks and "if v is Circle c { }" (c scoped to the block), upward check = level 2 warning, upcasts, identity == between parent and child
-  limits: a parent with constructor parameters cannot be extended yet; no downcast operator; "x is Circle c" only as an if condition;
-  a function without a body is an error in classes (it is virtual and for traits only)
+  DONE (checked 2026-11-29): a parent with constructor parameters is extended. Rules of the spec, not limits: no downcast operator,
+  "x is Circle c" only as an if condition (spec 11.1), a function without a body is an error in classes (it is virtual and for traits only)
 Phase 3  Traits                                                    DONE
   trait declarations: properties (with initializers), functions with or without a body, a constructor without parameters,
   one parent trait; a class lists its traits after the parent class (a class after a trait is an error)
@@ -273,9 +248,12 @@ Phase 3  Traits                                                    DONE
   is with classes and traits (binding allowed), assigning a class to a trait it implements, trait to parent trait
   2026-10-25 (spec 0.0.15): private trait members (only the trait and, read-only for fields, its sub-traits), asparent / unrestricted in traits,
   executeBefore / executeAfter (one trait per method: a sub-trait cannot redeclare the method, so the chain has one link)
-  not yet: the check that every constructor sets the public trait fields, the diamond errors (two defaults, two constructor calls)
-  limits: generic traits, placeholders, trait constructors that chain to the parent trait,
-  a trait redeclaring a function of its parent trait, static members in traits, static / specific dispatch is not chosen (always dynamic)
+  DONE 2026-11-29 (0.0.265alpha): the diamond error for two calls of the constructor of the shared supertrait with different arguments
+  (with the same arguments it runs once per sub-trait). The rule that every constructor sets the public trait fields was removed from
+  spec 11.2 (user 2026-11-29): a trait field starts with its default value, 0 or null, as a class field
+  DONE (checked 2026-11-29): the diamond error for two defaults, generic traits, placeholders, trait constructors that chain to the parent
+  trait, a trait replacing a function of its parent trait. Static properties in traits are refused (spec 11.2 has none).
+  limit: static / specific dispatch is not chosen (always dynamic)
 Phase 4  Ownership                                                 IN PROGRESS
  4a  one owner, destruction, moves                                 DONE
   an object variable owns what it is given a new object or a ->x for; "T x = y" borrows; parameters borrow; fields own;
@@ -291,33 +269,32 @@ Phase 4  Ownership                                                 IN PROGRESS
   weak references: replaced by the 0.0.19 rules (spec 12.7, step 5 of 4b, 2026-10-30): _T w only on counted objects, made with _x, used through enforce
   atEnd after a function (final cleanup, runs before the objects of the function end), atEnd of a, b { } (as a scope atEnd)
   a result that nobody keeps (a call used as a statement) ends at once
-  not yet in 4a: temporaries inside an expression (they are never destroyed), objects in arrays and tuples (not owned,
-  not destroyed), static fields (not tracked), atEnd after other statements (form 3),
-  use after a move or a finalizer in the same block is a compile error; elsewhere it is found when it runs (NullPointerException, spec 12.4);
-  borrowing lambdas: kept in a local declared after what they borrow (spec 13.3.4)
- 4b  reference counting (spec 12.7), .clone(), x! copy                                                                 IN PROGRESS
+  DONE (checked 2026-11-29): temporaries inside an expression end after the statement, objects in arrays and tuples are owned and end,
+  a static field ends its old value and its last one at the end, atEnd after other statements; use after a move in the same block is a
+  compile error (4c), elsewhere it is found when it runs (NullPointerException, spec 12.4); borrowing lambdas: spec 13.3.4
+ 4b  reference counting (spec 12.7), .clone(), x! copy                                                                 DONE (except counted fields in a field group)
   part A (2026-11-07, 0.0.64alpha): ->k.field, counted multiple assignments, counted locals in atEnd and destructor fragments, static counted
   fields, arr<@T>, sort / resize / fillAtCapacity / getIterator and views on counted collections, c[a..b]!, tuple field clones (no objects);
   part B (2026-11-07, 0.0.65alpha): ->pack[i] into counted receivers, ->rc into plain receivers is an error, read-only @T (unrestricted methods
   only, no field writes), the lock check of methods called through &@T; counted trait values and type checks that keep the marker (0.0.66alpha);
   primary constructor object parameters, lend or implicit give (0.0.67alpha); counted values and strings as variables and parameters (0.0.68alpha), as fields, results and items (0.0.69alpha); @T in trait functions and overrides (0.0.70alpha); counted values among several results and objects in tuples (0.0.71alpha); maps of objects, map<K, @T>, use after a move,
   the small leftovers (0.0.72alpha);
-  left:
-  lock queues and timed waits (need threads)
-  clone (2026-10-30, spec 12.6): a!, a.clone(), the default clone, a clone() of the class, notclonable; maps and sets, add(other) and copyFrom (2026-10-31); tryClone() (2026-10-31); not yet: c[a..b]!, tuple fields with strings or objects
+  DONE (checked 2026-11-29): the "not yet" notes of the steps below are all built (part A/B, 0.0.65-0.0.78alpha, F18, G1 fair queues 0.0.244alpha),
+  except counted fields in a field group (pos { @Dog a } does not parse); counted keys and counted extern parameters are compile errors by the spec
+  clone (2026-10-30, spec 12.6): a!, a.clone(), the default clone, a clone() of the class, notclonable; maps and sets, add(other) and copyFrom (2026-10-31); tryClone() (2026-10-31); DONE since: c[a..b]!, tuple fields with strings or objects
   step 1 (2026-10-30): @T local variables, var x = @T(), = between counted variables, release at the end of the scope, is done., usersCount, weakrefsCount
   step 2 (2026-10-30): @plain and @a.field, the errors for borrowing a counted object (Dog v = first, v = first, (&)first), @this, @ on a borrow
   step 3 (2026-10-30): @T parameters, f(->rc), fun @T results, var x = f(); the errors for a counted argument to a plain, &, (&) or ->T parameter
-  not yet: counted keys (@T is not a type argument yet), (@)T parameters, @T in traits, overrides, extern functions and class headers, a counted
+  DONE since (was not yet): counted keys (@T is not a type argument yet), (@)T parameters, @T in traits, overrides, extern functions and class headers, a counted
   result used directly in an expression (make().bark() is an error: keep it in a variable), read-only checks on @T parameters (open, spec 99),
   step 4 (2026-10-30): @T fields (body and header), assignments, reads, is done., usersCount, the release with the holder, the cycle warning
-  not yet: ->k.field, static counted fields, counted properties (accessor blocks), counted fields in traits and field groups (untested),
+  DONE since (was not yet; field groups still do not parse): ->k.field, static counted fields, counted properties (accessor blocks), counted fields in traits and field groups (untested),
   step 5 (2026-10-30): weak references on the 0.0.19 rules (_x, only on counted objects, enforce as a temporary usage)
   step 6 (2026-10-30): removeRefCounting()
-  step 7 (2026-10-30): list<@T> and vec<@T> (boxes Rc__T); the members that give or compare items, map<K, @T>, arr<@T> not yet
-  not yet: (@)T and its lock, counted values in
+  step 7 (2026-10-30): list<@T> and vec<@T> (boxes Rc__T); the members that give or compare items, map<K, @T>, arr<@T>: DONE since (part A)
+  DONE since (was not yet): (@)T and its lock, counted values in
   multiple assignments and inside atEnd blocks; a method call does not take a usage (the caller's usage covers it)
- 4c  compile-time use-after-move (same block) and lambda lifetimes: built 0.0.146alpha; a return that lends a borrowing lambda stays an error
+ 4c  compile-time use-after-move (same block) and lambda lifetimes: DONE 0.0.146alpha; a return that lends a borrowing lambda stays an error
  4d  parent and child objects (spec 12.5)                                                                             DONE 2026-10-24
   `&Parent name as parent` / `(&)Parent name as parent` in the header of a class (one per class, a reference to a class), asparent functions (only the
   object itself and its children call them, the children through the parent reference), unrestricted functions (also through a read-only & reference;
@@ -326,14 +303,16 @@ Phase 4  Ownership                                                 IN PROGRESS
   child's atEnd once and raises UsageOfDestroyedObjectException; level 2 warning)
   read-only references (spec 1.6.2, 2026-10-24): through a &Item o parameter (and &arr, &vec, &list) only unrestricted and static functions; the
   collections of the compiler allow has, indexOf, getIterator, .len, c[i] and for; fields and items cannot be assigned, ->c[i] and (&)o are errors
-  not yet: a trait as the parent type, asparent / unrestricted in traits, plain borrows f(Item o) (to discuss)
+  DONE (0.0.266alpha): a trait as the parent type (F8). DONE (checked 2026-11-29): asparent / unrestricted in traits (2026-10-25);
+  plain borrows decided by the passing modes (spec 13.1)
 Phase 5  Equality                                                  DONE
   == on objects: equals(T other), then the operator "fun bool ==(V other)", then identity; != is always the negation
   equals is generic: one copy per type T of the right operand; "T is type" is decided at compile time (the other branch is not emitted),
   "other is type" at run time; the copy is chosen at run time by the class of the left operand (children inherit or replace equals)
   null is handled before equals / the operator are called; every path of equals must return (checked even if unused)
   warnings: L2 equals and operator == both defined, L3 a check that an earlier check already answered (this T)
-  limits: the warning for hash collections does not exist yet (no hash collections); trait-typed left operands compare by identity;
+  the warning for hash collections: none, by the spec (11.1.3, "No warning"); trait-typed left operands use the operator == declared
+  in the trait (DONE, checked 2026-11-29); limit: with only an equals in the class they compare by identity;
   the operator == is an ordinary function (virtual, overridable)
 Phase 6  Custom exception classes                                  DONE
   class MyException(i32 code) : Exception { }; the constructor takes the message first (optional), then the fields (also optional)
@@ -341,7 +320,7 @@ Phase 6  Custom exception classes                                  DONE
   catch by parent class, catch SilentException, catch all, "ex is MyException m" on a caught exception, Exception as a type
   silent: class MyException : Exception, SilentException (SilentException is declared by the compiler when named); a silent
   exception does nothing when no catch of the function can handle it (a catch Exception does not); standard silent ones are caught by the trait too
-  limits: a parent exception class with fields cannot be extended yet (same limit as the other parents); a silent exception is only
+  DONE (checked 2026-11-29): a parent exception class with fields is extended (tests exceptionparams). A silent exception is only
   seen by the catches of its own function
 Phase 7  Generics (spec 11.3)                                     IN PROGRESS
  7a  generic functions and classes                                 DONE (tests/generics.df; older tests unchanged)
@@ -349,7 +328,7 @@ Phase 7  Generics (spec 11.3)                                     IN PROGRESS
   (also through arr<T>, tuples, Stack<T> and variadic T...); one copy per list of type arguments, made by copying the tree with the
   parameters replaced and compiled like any other function or class; static members are per copy (Stack<i32>.create())
   constraints: a trait, a class (and its subclasses) or a set, joined with &&; inline and in 'where' (both can be mixed; a repeated
-  one is an L1 warning, a different one on an inline parameter is an error); where on a placeholder or a type expression: not yet
+  one is an L1 warning, a different one on an inline parameter is an error); where on a placeholder: DONE (checked 2026-11-29); where on a type expression: not yet (H8)
   sets: Generic Name { types } (public / internal accepted), the predefined Signed, Unsigned, Integers, Reals, Numeric, Strings
   (only the types this compiler has); a set as a constraint (one type per call) or as the type of a parameter (each one independent)
   T? in generic code is an error (11.3.8); limits of 11.3.12: per kind of library collection, custom collections, other generics, with options (0.0.78alpha)
@@ -357,7 +336,7 @@ Phase 7  Generics (spec 11.3)                                     IN PROGRESS
      DONE 2026-10-18: 'where' on class headers (tests genwhere, errors/genwhere_*), type switch value is ? { } (tests typeswitch, errors/typeswitch_*)
      DONE 2026-10-18 (C1): generic traits Container<string> (tests generictraits, errors/generictrait_*); a class implementing one generic trait twice and a
      generic parent trait give "feature not supported". C2 DONE 2026-10-18: placeholders (placeholder Item, with (Item is u32), where Source.Item : Numeric; tests placeholders, errors/placeholder_*). D DONE 2026-10-18: Box<Num>(x) picks the set member from the constructor argument (tests setconversion, errors/setconv_*). 7b is finished except the items of section 99
- 7c  list DONE 2026-10-22, nodes 2026-10-24 (singly linked list, a node per item: tests list, listown, listnodes, errors/list_*); vec DONE 2026-10-20 (first slice: tests vec, vecown, customcollection, errors/vec_*); list, map, hmap, set, hset TODO
+ 7c  list DONE 2026-10-22, nodes 2026-10-24 (singly linked list, a node per item: tests list, listown, listnodes, errors/list_*); vec DONE 2026-10-20 (first slice: tests vec, vecown, customcollection, errors/vec_*); list, map, hmap, set, hset DONE
      vec: literals, vec<T>[n], c[i] read/write, .len, .capacity, for, add (->), insert, pop((&)x), remove, removeAll, removeAt, clear, reserve, shrinkToFit,
      fillAtCapacity, resize, truncate, swap(i, j), has, indexOf, fill, reverse, sort, sortUnstable, getIterator(); the items are owned (moved in, moved out, dropped)
      traits Iterator, IndexIterator<Item> (next(); the cursor is private to each iterator), IndexCollection<Item> (get_len + getIterator); arr.getIterator(); for-in over a class that implements IndexCollection
@@ -367,9 +346,10 @@ Phase 7  Generics (spec 11.3)                                     IN PROGRESS
      2026-10-24 (cleanup): vec add(collection), removeAt(range), copyFrom; arr copyFrom from a vec or a list; replace on arr and vec; swap only exchanges
      2026-10-24 (iterators and views): getIterator() of vec and list gives a child iterator that holds the counter (the list one keeps a node), views c[a..b] (vecView,
      listView, arrView; View<C> as a type), var x = c.method() and var x = c[a..b] own what they get
-     NOT yet: v!, c[a..b]! (needs clone), get_view and read_pos for custom collections, writableNext, the iterator of arr as a child (no counter on arr), sort(lambda),
-     (&)Item in for, writableNext, the compiler options double-grow-limit and further-grow-factor (fixed at 4 MB and 1.5),
-     the counter on arr (an arr has no header yet), the compile-time proof of a change in a loop, getIterator in Collection<Item>
+     DONE (checked 2026-11-29): v!, c[a..b]!, writableNext, sort(lambda), for &T x, the options --double-grow-limit / further-grow-factor,
+     the counter on arr (side table, 0.0.129alpha), get_view and read_pos of custom collections
+     (tests customindex), the iterator of arr (tests arriterators); getIterator in Collection<Item>: not in the spec (6.7, each sub-trait
+     declares its own); not checked: the compile-time proof of a change in a loop
      2026-10-25 (spec 0.0.15): the counter is the private field iteratorCounter of the trait Collection (executeAfter of getIterator and releaseIterator); custom
      collections get it, but no changing method of the traits carries an executeBefore yet (add, remove ... are not trait methods)
      map step 1 DONE 2026-10-26 (spec 0.0.16: 6.8.4, 6.8.4.1; tests map, errors/map_*): class map<K, V> : MapCollection<K, V> in VecPrelude over the C B+ tree of RuntimeMap.cs;
@@ -379,9 +359,8 @@ Phase 7  Generics (spec 11.3)                                     IN PROGRESS
      map step 3 DONE 2026-10-26 (tests maploop, errors/map_loop*, destructure_not_map): destructuring in the for header (parser: Destructure node), only over maps
      map step 4 DONE 2026-10-26 (tests mapviews, errors/map_keys_destructure): views mapKeys / mapValues (VecPrelude), string values inline (spec 6.8.4.1)
      map step 7 DONE 2026-10-26 (tests mapliterals, errors/maplit_*, map_value_type): the parser reads [k: v, ...] as a MapLit of Entry nodes
-     NOT yet (map): (&) values (step 5), objects (step 6),
-     clock and lapse keys (their null is 0), swap, add(map), keys of generic sets, Keyable, a view passed to a function or used in another expression
-     without a variable (it is never ended: the same limit as c[a..b] of vec and list, see the views line above)
+     DONE (checked 2026-11-29) (map): & values, objects, clock and lapse keys, swap, add(map), keys of generic sets (fix 0.0.264alpha:
+     a map with set keys and no hmap failed in C), Keyable, a view used without a variable
      hmap step 1 DONE 2026-10-27 (spec 0.0.17: 6.8.5, 6.8.5.1; tests hmap, errors/hmap_object_key, hmap_object_value): class hmap<K, V> : MapCollection<K, V> in HmapPrelude
      over the C table of RuntimeHmap.cs, the same methods and call-site code as map; also built: removal with the merges and the shrink (step 3), for (k, v) in m
      (part of step 4) and literals with a declared type (part of step 6). Step 2 DONE 2026-10-27 (test hmapstrings): string keys and values.
@@ -393,11 +372,17 @@ Phase 7  Generics (spec 11.3)                                     IN PROGRESS
      Sets plan step 3 DONE 2026-10-28 (tests set, errors/set_*, setlit_duplicate): class set<T> : SetCollection<T> in VecPrelude, the B+ tree of map with values of 0 bytes.
      Sets plan step 4 DONE 2026-10-28 (tests setoperators, errors/setop_wrong_items): add(collection) overloads, s += / -= with a value, a collection or a literal.
      Sets plan step 5 DONE 2026-10-28 (tests mapminusset, errors/mapop_set_wrong_keys): m -= s.
-     NOT yet (hmap): object keys (step 8); m += [k: v] and m.add([k: v]) (a literal argument), m += ->other.
+     DONE (checked 2026-11-29) (hmap): object keys, m += [k: v] and m.add([k: v]), m += ->other.
      Sets plan step 6 DONE 2026-10-28 (test setoperations): the new sets and the tests, in Dflat in the classes set and hset.
-     NOT yet (set, hset): sets plan step 7 (object items). KNOWN COST: the add(collection) overloads make every set instance bring vec, list and hset of its item type
-     KNOWN BUG (vec, list, found 2026-10-26): a view c[a..b] that is not kept in a variable (print(v[1..3]), v[1..3].len) never ends, so the collection stays locked
+     DONE (checked 2026-11-29) (set, hset): object items (Keyable). KNOWN COST: the add(collection) overloads make every set instance bring vec, list and hset of its item type
+     DONE (checked 2026-11-29): a view c[a..b] not kept in a variable (print(v[1..3]), v[1..3].len) ends; the collection is not left locked
 
 Decisions: operator is "fun bool ==(V o)"; only primary constructors for now; default toStr is
 "Px { a: Py{}, b: 3, c: BTree{}, ... }" (first 3 fields, one level, "..." when there are more);
 a function without a body is virtual and is usable only in traits.
+
+
+
+
+
+

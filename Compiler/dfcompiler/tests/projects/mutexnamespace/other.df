@@ -1,0 +1,6 @@
+namespace app
+import Root
+import Root.Tasks
+fun bump() {
+  enforce counter { counter++ }
+}

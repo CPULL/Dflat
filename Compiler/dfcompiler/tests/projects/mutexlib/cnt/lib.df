@@ -1,0 +1,9 @@
+namespace libs.cnt
+import Root
+import Root.Tasks
+
+mutex i32 hits = 0 timeout 500
+
+public fun hit() {
+  enforce hits { hits++ }
+}

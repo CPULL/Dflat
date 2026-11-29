@@ -1,0 +1,1 @@
+valueparam_char_not_literal.df(5): error: 'C' is a value parameter of type char: write a char literal, as in 'x'

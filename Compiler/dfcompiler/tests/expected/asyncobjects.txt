@@ -1,0 +1,12 @@
+new: Rex
+copy: Copy
+array: 4 9
+vec: 3 c
+tuple: Pair 2
+keeper in the task: Keeper
+end of go
+end Copy
+end Rex
+end Keeper
+end Pair
+---- exit code 0 ----

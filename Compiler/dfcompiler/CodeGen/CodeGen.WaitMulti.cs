@@ -71,9 +71,9 @@ public sealed partial class CodeGen {
     string code = $"{{ {CType(waited.Type)} {held} = {TempObject(waited).Code}; bool {held}k = {held} != NULL && !DF_IS_DEAD({held}); ";   // null: ignored (spec 20.2.3)
     string handle = $"({held}k ? {held}->m_handle : 0)";
     if (keep != null) {
-      code += $"{keep} = {held}; ";
+      code += IsPromise(waited.Type) ? $"{keep} = {handle}; " : $"{keep} = {held}; ";   // a promise: its handle, which the registration holds
     }
-    if (waited.Type is "Signal" or "Token") {
+    if (waited.Type is "Signal" or "Token" || IsPromise(waited.Type)) {
       return code + $"df_ws_set_signal({set}, {slot}, {branch}, {handle}); }}";
     }
     if (waited.Type == "Event") {
@@ -207,8 +207,8 @@ public sealed partial class CodeGen {
       string? value = null;
       foreach (var target in targets) {
         var waited = ExprOf(target, scope);
-        if (waited.Type is not ("Task" or "Thread" or "Signal" or "SignalGroup" or "Token" or "Event")) {
-          throw Error($"wait takes a task, a thread, a signal, a signal group, a token or an event, not {DisplayName(waited.Type)} (spec 20.2.2)", target);
+        if (waited.Type is not ("Task" or "Thread" or "Signal" or "SignalGroup" or "Token" or "Event") && !IsPromise(waited.Type)) {
+          throw Error($"wait takes a task, a thread, a signal, a signal group, a token, an event or a promise, not {DisplayName(waited.Type)} (spec 20.2.2)", target);
         }
         if (targets.Count > 1 && waited.Type != "Signal") {
           throw Error($"a branch on several waitables takes signals only, not {DisplayName(waited.Type)} (spec 20.2.1)", target);
@@ -220,6 +220,16 @@ public sealed partial class CodeGen {
         string outCode = "NULL, 0";
         string hasFrom = "false";
         string from = "0";
+        if (IsPromise(waited.Type)) {
+          keep = $"df_wprom{id}_{slot}";   // the handle of the promise: its value is read in the block (spec 20.18)
+          fn!.Decls.Append($"  uint64_t {keep} = 0;\n  (void){keep};\n");
+          if (branch.Text != null) {
+            PromiseValueCode(keep, waited.Type, branch);   // the type of the value is one that is built
+            if (AsyncOwnedType(PromiseValueType(waited.Type)) && PromiseValueType(waited.Type) != "string") {
+              throw Error($"on {target.Text} as {branch.Text}: a promise of {DisplayName(PromiseValueType(waited.Type))} in a branch is not built yet; take it with var x = wait {target.Text} timeout n (spec 20.18)", branch);
+            }
+          }
+        }
         if (waited.Type == "Token" && branch.Text != null) {
           throw Error("a token gives no value: on a token takes no as (spec 20.3.2)", branch);
         }
@@ -300,6 +310,11 @@ public sealed partial class CodeGen {
       fn!.Decls.Append($"  {CType("Signal")} {fired} = NULL;\n  (void){fired};\n");
       sb.Append($"{Pad(indent)}{fired} = {pick};\n");
       inner.Vars[s.Text] = new VarInfo("Signal", fired, true);
+    } else if (IsPromise(waitedType) && s.Text != null) {
+      // on p as n: the value of the promise, read first (the block may give the variable a new promise)
+      string value = PromiseValueCode($"df_wprom{code.Id}_{code.FirstSlot}", waitedType, s);
+      var read = Synthetic("CValue", s, value).Add(Synthetic("Type", s, PromiseValueType(waitedType)));
+      wrapped.Add(Synthetic("Decl", s, s.Text).Add(Synthetic("Type", s, "var")).Add(Synthetic("Init", s).Add(read)));
     } else if (waitedType == "SignalGroup" && s.Text != null) {
       var typed = SignalOfHandle($"df_ws_fired({code.Set}, {code.Won}, {code.Member})", s);
       wrapped.Add(Synthetic("Decl", s, s.Text).Add(Synthetic("Type", s, "var")).Add(Synthetic("Init", s).Add(typed)));

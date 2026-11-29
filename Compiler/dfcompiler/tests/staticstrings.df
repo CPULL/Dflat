@@ -1,0 +1,41 @@
+// a static string written by threads (spec 20.12, G7): a write replaces the text under the lock, a read copies the text under it, so a
+// reader never sees freed text
+import Root
+import Root.Tasks
+
+class Log {
+  public static string last = "start"
+}
+
+fun i64 writer(i32 n) {
+  i32 i = 0
+  while i < n {
+    Log.last = $"value {i}"
+    Log.last += "!"
+    i++
+  }
+  return n
+}
+
+fun i64 reader(i32 n) {
+  i32 i = 0
+  i64 seen = 0
+  while i < n {
+    string copy = Log.last
+    seen += copy.len
+    i++
+  }
+  return seen
+}
+
+Thread<i64> a = Thread(writer, 20000)
+Thread<i64> b = Thread(reader, 20000)
+Thread<i64> c = Thread(writer, 20000)
+a.start()
+b.start()
+c.start()
+i64 wrote = wait a timeout 20000 { -1 }
+i64 seen = wait b timeout 20000 { -1 }
+i64 wrote2 = wait c timeout 20000 { -1 }
+string final = Log.last
+Console.log($"wrote {wrote + wrote2}, read some text: {seen > 0}, ends with !: {final.endsWith("!")}")

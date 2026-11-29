@@ -1,0 +1,8 @@
+namespace app
+import Root
+import Root.Tasks
+import lib cnt
+import libs.cnt
+hit()
+hit()
+Console.log(count())

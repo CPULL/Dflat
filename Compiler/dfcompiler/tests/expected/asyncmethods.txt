@@ -1,0 +1,9 @@
+added: 3 then 7
+name: counter-7
+pair: 7 14
+again: skipped
+nullable: 7, true
+branch: 100
+kept: kept-100
+task: 100
+---- exit code 0 ----

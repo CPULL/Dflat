@@ -1,0 +1,1 @@
+lib.df(9): error: Reference Counted variables and Weak Reference variables in libraries cannot be declared in the main file outside classes (spec 16)

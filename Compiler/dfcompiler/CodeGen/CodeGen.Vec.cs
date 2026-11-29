@@ -563,9 +563,13 @@ public class customMapValuesIterator<K, V>(->MapIterator<K, V> entries) {
   }
 }
 
-// the key is always read-only; writableNext() (the value as a writable borrow, spec 6.7) waits for borrows inside tuples
+// the key is always read-only; writableNext() gives the value as a writable borrow (spec 6.7): optional, for (k, &v) on a map whose
+// iterator does not write it raises at the start of the loop
 trait MapIterator<Key, Value> : Iterator {
   public fun (Key key, Value value, bool isValid) next()
+  public fun (Key key, &Value value, bool isValid) writableNext() {
+    throw MissingWritableIteratorForCustomCollectionException("for (k, &v): the iterator of this map has no writableNext()")
+  }
 }
 
 // the iterator of a map: a child of its map that keeps a cursor of the tree (spec 6.7, 6.7.2); the cursor is C memory made at

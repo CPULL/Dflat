@@ -1,0 +1,31 @@
+// top-level counted values used by functions (spec 12.7, 14.1): the line makes the cell as a local declaration does; a new variable shares the cell, = on a read-only one copies
+import Root
+
+&@i32 rw = 1
+@i32 ro = rw
+&@i32 other = rw
+&@i32 zero
+&@i32? none
+&@string text = "start"
+@string kept = text
+
+fun bump() { enforce rw { rw = 6 } }
+fun show() {
+  Console.log(ro)
+  Console.log(other)
+  Console.log(rw.usersCount)
+}
+fun more() {
+  enforce zero { zero += 3 }
+  Console.log(zero)
+  Console.log(none)
+  enforce text { text = text + "ed" }
+  Console.log(enforce text lockfail { "busy" })
+  Console.log(kept)
+}
+
+bump()
+show()
+ro = rw
+Console.log(rw.usersCount)
+more()

@@ -1,0 +1,10 @@
+read 10000 bytes in 3 reads, checksum true
+again: 77
+branch: 5 bytes, 0 4 0
+in order: 3 then 2, 5 8
+the second one: 10
+74 WritingOnALockedBufferException
+fill: 74
+after the wait: 4, 1
+done
+---- exit code 0 ----

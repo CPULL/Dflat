@@ -1,0 +1,5 @@
+// a value parameter of type char takes a char literal (spec 11.3.3)
+import Root
+class Tag<char C> {
+}
+Tag<5> t = Tag<5>()

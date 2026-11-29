@@ -1,0 +1,5 @@
+123
+42
+done
+d done
+---- exit code 0 ----

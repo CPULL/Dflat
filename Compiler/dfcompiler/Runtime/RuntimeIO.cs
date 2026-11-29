@@ -1046,7 +1046,8 @@ static bool df_io_write_all_text(df_string path, df_string text, int32_t encodin
 #define DF_FTELL ftello
 #endif
 
-typedef struct { FILE* f; int last; } df_io_stream;   /* last: 0 none, 1 read, 2 write */
+/* last: 0 none, 1 read, 2 write; pending: the async reads not done yet (RuntimeIoAsync, with DF_TASKS) */
+typedef struct { FILE* f; int last; int64_t pending; } df_io_stream;
 
 /* C needs a seek between a read and a write on the same file */
 static void df_io_direction(df_io_stream* s, int op) {
@@ -1087,10 +1088,25 @@ static uint64_t df_io_stream_open(df_string path, int32_t readMode, int32_t writ
   df_io_stream* s = (df_io_stream*)df_alloc(sizeof(df_io_stream));
   s->f = f;
   s->last = 0;
+  s->pending = 0;
   return (uint64_t)(uintptr_t)s;
 }
 
-static df_io_stream* df_io_s(uint64_t handle) { return (df_io_stream*)(uintptr_t)handle; }
+/* the stream of a sync operation: the async reads given before it end first (in order, and never under a close) */
+static df_io_stream* df_io_s(uint64_t handle) {
+  df_io_stream* s = (df_io_stream*)(uintptr_t)handle;
+#ifdef DF_TASKS
+  while (DF_ATOMIC_LOAD(s->pending) != 0) {
+#ifdef _WIN32
+    Sleep(1);
+#else
+    struct timespec nap = { 0, 1000000 };
+    nanosleep(&nap, NULL);
+#endif
+  }
+#endif
+  return s;
+}
 
 /* bytes read; -1 at the end of the stream */
 static int64_t df_io_stream_read(uint64_t handle, df_arr_u8 buffer, uint64_t start, uint64_t length, uint64_t atLeast) {

@@ -205,7 +205,19 @@ sealed partial class SourceLoader {
         int dot = path.LastIndexOf('.');
         string parent = dot < 0 ? "" : path[..dot];
         string name = dot < 0 ? path : import.Text![(dot + 1)..];
-        var decl = dot < 0 || !knownNamespaces.Contains(parent) || !nsDecls.TryGetValue(name, out var list) ? null : list.FirstOrDefault(d => d.Ns == parent);
+        // the name in any case, as the namespace (spec 16.1): the exact spelling first, else the only one of that namespace that matches
+        NsDecl? decl = null;
+        if (dot >= 0 && knownNamespaces.Contains(parent)) {
+          decl = nsDecls.TryGetValue(name, out var exact) ? exact.FirstOrDefault(d => d.Ns == parent) : null;
+          if (decl == null) {
+            var matches = nsDecls.Where(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+              .SelectMany(pair => pair.Value).Where(d => d.Ns == parent).ToList();
+            if (matches.Select(d => d.Name).Distinct().Count() > 1) {
+              throw new CompileException($"'{import.Text}' matches {string.Join(" and ", matches.Select(d => d.Name).Distinct())} of {parent}: write the name as it is declared (spec 16.2)", import.Line);
+            }
+            decl = matches.FirstOrDefault();
+          }
+        }
         if (decl == null) {
           throw new CompileException($"cannot find '{import.Text}': an import names a namespace or one declaration of a namespace (spec 16.2)", import.Line);
         }
@@ -489,7 +501,11 @@ sealed partial class SourceLoader {
       }
       int dot = path.LastIndexOf('.');
       string parent = path[..dot].ToLowerInvariant();
+      // the name in any case, as the namespaces (spec 16.1): import root.console is import Root.Console; the name as declared from here on
       string name = path[(dot + 1)..];
+      if (StdChildren.TryGetValue(parent, out var known) && known.Keys.FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) is string declared) {
+        name = declared;
+      }
       if (!StdNamespaces.Contains(parent) || !StdChildren.TryGetValue(parent, out var names) || !names.TryGetValue(name, out var written)) {
         throw new CompileException($"'{path}' is not a namespace or a name of the standard library: import Root, Root.IO, Root.Tasks, or one name of them (Root.Console, Root.IO.File)", statement.Line);
       }

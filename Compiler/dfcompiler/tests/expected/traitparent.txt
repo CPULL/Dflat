@@ -1,0 +1,14 @@
+sq
+mark ends
+2
+tri
+Tri { marks: 0, n: 3 }
+sq
+sq ends
+parent gone
+mark ends
+caught
+mark ends
+mark ends
+sq ends
+---- exit code 0 ----

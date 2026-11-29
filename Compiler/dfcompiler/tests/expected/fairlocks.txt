@@ -1,0 +1,3 @@
+mutex order: abcd
+semaphore order: 123
+---- exit code 0 ----

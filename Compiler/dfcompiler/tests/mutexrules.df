@@ -1,0 +1,33 @@
+// the rules of a mutex that a program keeps (spec 20.13): data used inside the enforce, a copy taken out (m!), values copied out, the
+// same order of the locks everywhere; a blocking call inside is a level 1 warning only (Time.sleep below)
+import Root
+import Root.Tasks
+class Dog {
+  public i32 n = 4
+  public string name = "rex"
+}
+mutex Dog shared = Dog() timeout 500
+mutex i32 a = 1 timeout 500
+mutex i32 b = 2 timeout 500
+mutex i32 c = 3 timeout 500
+fun one() { enforce a, b, c { a++ } }
+fun two() { enforce a, c { c++ } }
+fun three() { enforce b { enforce c { c++ } } }
+Dog copy = Dog()
+string name = ""
+i32 n = 0
+enforce shared {
+  shared.n = 7
+  Dog view = shared
+  copy = shared!
+  name = shared.name
+  n = view.n
+  Root.Time.sleep(1)
+}
+Console.log(copy.n)
+Console.log(name)
+Console.log(n)
+one()
+two()
+three()
+enforce a, b, c { Console.log(a + b + c) }

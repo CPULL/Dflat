@@ -1,0 +1,35 @@
+// for loops that write parts of tuple items that own what they hold (F12, spec 6.4): &fun f on a function part, &Pet p on a struct of
+// objects, and x.0 = Pet(...) with for &x; the old value ends, the item keeps the new one
+import Root
+
+class Dog(string n) {
+  public string name = n
+} atEnd { Console.log("end " + name) }
+
+struct Pet { Dog d, i32 age }
+
+fun main() {
+  Dog rex = Dog("rex")
+  vec<(fun i32(i32), i32)> ops = [((i32 x) { x + 1 }, 1), ((i32 x) { x + 2 }, 2)]
+  for (&fun i32(i32) f, i32 n) in ops {
+    if n == 2 { f = (i32 x; ->rex) { x * 10 + rex.name.len } }
+  }
+  Console.log(ops[0].0(5))
+  Console.log(ops[1].0(5))
+  vec<(Pet, i32)> pets = []
+  pets.add((Pet(Dog("a"), 1), 1))
+  pets.add((Pet(Dog("b"), 2), 2))
+  for (&Pet p, i32 n) in pets {
+    if n == 2 { p = Pet(Dog("c"), 9) }
+    if n == 1 { p.age = 7 }
+  }
+  Console.log(pets[0].0.age)
+  Console.log(pets[1].0.d.name)
+  for &(Pet, i32) x in pets {
+    if x.1 == 1 { x.0 = Pet(Dog("e"), 3) }
+    x.1 += 10
+  }
+  Console.log(pets[0].0.d.name)
+  Console.log(pets[1].1)
+  Console.log("end of main")
+}

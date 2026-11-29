@@ -1,0 +1,43 @@
+// a struct field that is a tuple of strings, objects, arrays or function values (F18, spec 11.1.5.3): owned by the struct, cloned when
+// the struct is copied, ended with it
+import Root
+
+class Dog(string name) {
+  public fun string get_label() { return name }
+}
+
+struct Named { string name, (i32, string) tag }
+struct Owner { (string, Dog) pet, i32 age }
+struct Action { (string, fun i32(i32)) op }
+struct Maybe { (string?, i32) note }
+
+Named a = Named("a", (1, "one"))
+Named b = a                       // a copy: its own strings
+b.tag = (2, "two")
+Console.log($"a: {a.name} {a.tag.0} {a.tag.1}, b: {b.tag.0} {b.tag.1}")
+
+Owner o = Owner(("rex", Dog("Rex")), 3)
+Owner p = o!                      // the dog is cloned with the struct
+Console.log($"o: {o.pet.0} {o.pet.1.label} {o.age}, p: {p.pet.1.label}")
+p.pet = ("fido", Dog("Fido"))     // the old part of p ends, o keeps its own
+Console.log($"after: o {o.pet.1.label}, p {p.pet.0} {p.pet.1.label}")
+
+Action twice = Action(("twice", (i32 x) { x * 2 }))
+Action copy = twice
+Console.log($"{twice.op.0} {copy.op.0}")
+
+list<Named> all = [Named("x", (7, "seven")), Named("y", (8, "eight"))]
+for item in all {
+  Console.log($"{item.name}: {item.tag.1}")
+}
+
+fun Named make(string text) {
+  return Named(text, ((i32)text.len, text))
+}
+Named made = make("hello")
+Console.log($"made: {made.tag.0} {made.tag.1}")
+
+Maybe m1 = Maybe(("note", 1))
+Maybe m2 = m1
+m2.note = (null, 2)
+Console.log($"maybe: {m1.note.0 ?? "none"} {m2.note.0 ?? "none"} {m2.note.1}")

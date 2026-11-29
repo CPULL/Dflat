@@ -857,10 +857,12 @@ public sealed partial class CodeGen {
         && IsFunType(own.Type) && LookupMethods(currentClass, callee.Text!).Count == 0) {
       return FnValueCall(ExprOf(callee, scope), args, scope, at);
     }
-    // an item of a tuple: t.f(3)
-    if (callee.Kind == "Member" && Path(callee.Children[0]) is string tuplePath && scope.Find(tuplePath.Split('.')[0]) is VarInfo { } holder
-        && IsTuple(holder.Type) && ExprOf(callee.Children[0], scope) is { } tuple && IsTuple(tuple.Type)
-        && TupleElems(tuple.Type).Any(item => item.Name == callee.Text && IsFunType(item.Type))) {
+    // a part of a tuple, by name or by position: t.f(3), t.1(3), k.t.f(3), pair().1(5), items[0].1(6) (H6, spec 13.3.2): the part is read
+    // as t.1 is, then called
+    if (callee.Kind == "Member" && callee.Children.Count == 1 && TryExprType(callee.Children[0], scope) is string tupleType && IsTuple(tupleType)
+        && TupleElems(tupleType) is var parts
+        && (int.TryParse(callee.Text, out int position) ? position >= 0 && position < parts.Count && IsFunType(parts[position].Type)
+          : parts.Any(item => item.Name == callee.Text && IsFunType(item.Type)))) {
       return FnValueCall(ExprOf(callee, scope), args, scope, at);
     }
     if (callee.Kind == "Member" && FunFieldNames.Contains(callee.Text!) && Path(callee.Children[0]) is string path

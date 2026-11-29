@@ -1,0 +1,16 @@
+// for &x over tuple items with function values and tuples inside (F12, spec 6.4): the part is replaced in the item
+import Root
+struct Tag { string label, i32 n }
+fun go() {
+  vec<(i32, fun i32(i32))> ops = [(1, (i32 x) { x + 1 }), (2, (i32 x) { x * 2 })]
+  for &(i32, fun i32(i32)) op in ops {
+    op.1 = (i32 x) { x - 100 }
+  }
+  for (i32 k, fun i32(i32) f) in ops { Console.log($"{k}: {f(5)}") }
+  vec<((i32, string), i32)> nested = [((1, "x"), 2)]
+  for &((i32, string), i32) n in nested {
+    n.0 = (5, "y")
+  }
+  for n in nested { Console.log(n.0.1) }
+}
+go()

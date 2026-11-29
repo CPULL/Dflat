@@ -1,0 +1,2 @@
+; a top-level mutex is seen by its namespace only, not by a sub-namespace (spec 20.13)
+source=main.df

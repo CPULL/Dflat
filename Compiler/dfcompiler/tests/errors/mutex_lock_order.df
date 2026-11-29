@@ -1,0 +1,7 @@
+// locks are always taken in the same order (spec 20.13): enforce a, b and enforce b, a is a compile error
+import Root
+import Root.Tasks
+mutex i32 a = 1 timeout 500
+mutex i32 b = 2 timeout 500
+fun one() { enforce a, b { a++ } }
+fun two() { enforce b, a { b++ } }

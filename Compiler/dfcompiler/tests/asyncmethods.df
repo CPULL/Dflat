@@ -1,0 +1,72 @@
+// the async methods of a task (spec 20.18): a method of a task whose result is a promise<T>, called through the handle; its body runs on
+// the task and ends with return value of type T; the promise fires with a copy of the value, and a wait takes it once
+import Root
+import Root.Tasks
+
+struct Pair { i32 a, i32 b }
+
+class Counter {
+  i32 count = 0
+  public fun promise<i32> addAsync(i32 amount) {
+    count += amount
+    return count
+  }
+  public fun promise<string> nameAsync(string prefix) {
+    return $"{prefix}-{count}"
+  }
+  public fun promise<Pair> pairAsync() {
+    return Pair(count, count * 2)
+  }
+  public fun promise<i32?> maybeAsync(bool give) {
+    if give then return count
+    return null
+  }
+  fun i32 taskRun() {
+    while count < 100 {
+      wait 5
+    }
+    return count
+  }
+}
+
+Task<Counter> t = Task(Counter).start()
+
+promise<i32> first = t.addAsync(3)
+promise<i32> second = t.addAsync(4)
+i32 a = wait first timeout 5000 { -1 }
+i32 b = wait second timeout 5000 { -1 }
+Console.log($"added: {a} then {b}")
+
+promise<string> named = t.nameAsync("counter")
+string text = wait named timeout 5000 { "none" }
+Console.log($"name: {text}")
+
+promise<Pair> pending = t.pairAsync()
+var pair = wait pending timeout 5000 { Pair(0, 0) }
+Console.log($"pair: {pair.a} {pair.b}")
+
+// taken once: the second wait skips it at once
+string again = wait named timeout 5000 { "skipped" }
+Console.log($"again: {again}")
+
+// nullable values
+promise<i32?> some = t.maybeAsync(true)
+promise<i32?> none = t.maybeAsync(false)
+i32? got = wait some timeout 5000
+i32? nothing = wait none timeout 5000
+Console.log($"nullable: {got}, {nothing == null}")
+
+// a branch of a wait on several waitables
+promise<i32> last = t.addAsync(93)
+wait
+  on last as total { Console.log($"branch: {total}") }
+  timeout 5000 { Console.log("no value") }
+
+// a promise nobody waits for ends with its variable
+promise<string> dropped = t.nameAsync("dropped")
+dropped = t.nameAsync("kept")
+string kept = wait dropped timeout 5000 { "none" }
+Console.log($"kept: {kept}")
+
+var result = wait t timeout 5000 { -1 }
+Console.log($"task: {result}")

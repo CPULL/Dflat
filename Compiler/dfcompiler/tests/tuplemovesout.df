@@ -1,0 +1,36 @@
+// destructuring that moves (F19, spec 1.5, 3.2, 12.4): a, b = make() with a tuple result, a, b = ->t (each owned part moves, null left);
+// an object target owns what it takes when it is new or moved (its own value, a moved part, a result the function gives)
+import Root
+
+class Dog(string n) {
+  public string name = n
+} atEnd { Console.log("end " + name) }
+
+fun (i32, string) make() { return (3, "abc") }
+fun (Dog, string) pair(string n) { return (Dog(n), n + "!") }
+fun ->Dog, i32 give() { return Dog("given"), 1 }
+
+fun main() {
+  i32 n, string s = make()
+  Console.log($"{n} {s}")
+  (Dog, string) t = (Dog("rex"), "x")
+  Dog d, string tail = ->t
+  Console.log(d.name + tail)
+  Console.log(t.0 == null)
+  Dog p, string ps = pair("pp")
+  Console.log(p.name + ps)
+  Dog g, i32 k = give()
+  Console.log(g.name)
+  Dog keep = Dog("keep")
+  Dog a, i32 m = Dog("new"), 3
+  Dog b, i32 q = ->keep, 4
+  Console.log(keep == null)
+  Dog other = Dog("other")
+  Dog c, i32 r = other, 5
+  Console.log(c.name)
+  for i in 0..1 {
+    Dog l, string ls = pair($"loop{i}")
+    Console.log(ls)
+  }
+  Console.log("leaving")
+}

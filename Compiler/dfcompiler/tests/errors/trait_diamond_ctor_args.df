@@ -1,0 +1,16 @@
+// a diamond (spec 11.2): two traits that chain to the constructor of the same supertrait with different arguments are a compile error
+import Root
+trait Base {
+  i32 n
+  Base(i32 k) { n = k }
+  public fun i32 get() { return n }
+}
+trait A : Base {
+  A() : Base(1) { }
+}
+trait B : Base {
+  B() : Base(2) { }
+}
+class C : A, B {
+}
+Console.log(C().get())

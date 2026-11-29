@@ -265,6 +265,23 @@ static void df_gl_push(df_glock* lock, bool write, bool taken) {
   }
   df_gl_held[df_gl_depth++] = (df_gl_hold){ lock, write, taken };
 }
+#ifdef DF_TASKS
+/* takes the lock when it is free now: a writer alone, readers together */
+static bool df_gl_take(void* obj, int64_t write) {
+  df_glock* lock = (df_glock*)obj;
+  DF_LOCK(df_gl_state);
+  bool free_now = write ? !lock->writer && lock->readers == 0 : !lock->writer;
+  if (free_now) {
+    if (write) {
+      lock->writer = true;
+    } else {
+      lock->readers++;
+    }
+  }
+  DF_UNLOCK(df_gl_state);
+  return free_now;
+}
+#endif
 /* false: the exception is raised (df_pending) and nothing is taken */
 static bool df_gl_enter(df_glock* lock, bool write, const char* function) {
   void* serve = df_gl_serve;
@@ -294,28 +311,13 @@ static bool df_gl_enter(df_glock* lock, bool write, const char* function) {
     }
   }
 #ifdef DF_TASKS
-  /* another thread can hold it: wait until it is free (a writer alone, readers together) */
-  for (;;) {
-    DF_LOCK(df_gl_state);
-    bool free_now = write ? !lock->writer && lock->readers == 0 : !lock->writer;
-    if (free_now) {
-      if (write) {
-        lock->writer = true;
-      } else {
-        lock->readers++;
-      }
+  /* another thread can hold it: wait in line until it is free (a writer alone, readers together; G1: in the order of arrival). With no
+     other global lock held the calls through the handle are served meanwhile (spec 20.8); the cancel signal stops the wait (spec 20.10):
+     the call is not made, the runnable ends at its next checkpoint */
+  if (DF_ATOMIC_LOAD(df_fq_waiters) != 0 || !df_gl_take(lock, write)) {
+    if (!df_fq_acquire(lock, df_gl_take, lock, write, INT64_MAX, serve != NULL && df_gl_depth == 0 ? serve : DF_FQ_NOSERVE)) {
+      return false;
     }
-    DF_UNLOCK(df_gl_state);
-    if (free_now) {
-      break;
-    }
-    if (DF_CANCEL_ASKED()) {
-      return false;   /* the cancel signal (spec 20.10): the call is not made, the runnable ends at its next checkpoint */
-    }
-    if (serve != NULL && df_gl_depth == 0 && df_serve_hook != NULL) {
-      df_serve_hook(serve);   /* no other global lock held: the calls through the handle (spec 20.8) */
-    }
-    df_thread_yield();
   }
 #else
   /* one thread: a lock this thread does not hold is free */
@@ -350,6 +352,9 @@ static void df_gl_exit(void) {
       hold.lock->readers--;
     }
     DF_UNLOCK(df_gl_state);
+#ifdef DF_TASKS
+    df_fq_wake();   /* the first one in line (G1) */
+#endif
   }
 }
 ");

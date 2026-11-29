@@ -1,0 +1,17 @@
+3 abc
+rexx
+true
+pppp!
+given
+true
+other
+loop0!
+end loop0
+leaving
+end keep
+end new
+end given
+end pp
+end rex
+end other
+---- exit code 0 ----

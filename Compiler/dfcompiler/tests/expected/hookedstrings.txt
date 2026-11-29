@@ -1,0 +1,7 @@
+after label: Rex
+before shout
+after shout: Rex!
+Rex Rex!
+after label: Rex
+Rex
+---- exit code 0 ----

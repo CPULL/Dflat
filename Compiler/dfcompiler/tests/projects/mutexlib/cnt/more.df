@@ -1,0 +1,9 @@
+namespace libs.cnt
+import Root
+import Root.Tasks
+
+public fun i32 count() {
+  i32 n = 0
+  enforce hits { n = hits }
+  return n
+}

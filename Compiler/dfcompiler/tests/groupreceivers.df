@@ -1,0 +1,41 @@
+// A whole field group assigned through an expression receiver (spec 11.1.4.1, H4): the receiver is evaluated once; a new object ends after the statement
+import Root
+
+class Sprite {
+  public pos { r32 x, r32 y }
+  public i32 id
+  public fun Sprite me() { return this }
+}
+
+class Layer {
+  public arr<Sprite> sprites = [Sprite(), Sprite()]
+  i32 calls
+  public fun Sprite pick(i32 i) { calls++; return sprites[i] }
+  public fun i32 picks() { return calls }
+}
+
+i32 made
+fun Sprite make() {
+  made++
+  return Sprite()
+}
+
+make().pos = (1.0, 2.0)
+Console.log(made)
+
+Layer l = Layer()
+l.sprites[1].pos = (3.0, 4.0)
+Console.log(l.sprites[1].pos.x)
+Console.log(l.sprites[1].pos.y)
+
+l.pick(0).pos = (5.0, 6.0)
+Console.log(l.sprites[0].pos.y)
+Console.log(l.picks())
+
+(r32 x, r32 y) p = (7.5, 8.5)
+l.pick(1).pos = p
+Console.log(l.sprites[1].pos.x)
+Console.log(l.picks())
+
+l.sprites[0].pos = l.sprites[1].pos
+Console.log(l.sprites[0].pos.y)

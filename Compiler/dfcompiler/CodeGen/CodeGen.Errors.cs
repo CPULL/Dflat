@@ -152,6 +152,7 @@ public sealed partial class CodeGen {
     ["TokenAlreadyRegisteredException"] = 71,   // spec 20.3.2: a token registered again with the same name
     ["IncompatibleTypeInGenericException"] = 72,   // spec 11.3.6.1: a set value read as a type its member does not convert to
     ["MissingWritableIteratorForCustomCollectionException"] = 73,   // spec 6.7: for &x on a custom collection whose iterator has no writableNext()
+    ["WritingOnALockedBufferException"] = 74,   // stdlib 6.8.5, spec 20.18: an item written while an async read writes into the array
     ["DuplicateEventNameWithDataMismatchException"] = 69   // spec 20.4.3: an event name used with another struct
   };
 
@@ -254,7 +255,7 @@ public sealed partial class CodeGen {
   // ---------------------------------------------------------------- frames
 
   Frame PrepareFrame(List<Node> statements, Scope parentScope, FrameKind kind) {
-    statements = statements.Select(statement => statement.Kind == "AtEndOf" ? NormalizeAtEndOf(statement) : statement).ToList();
+    statements = LowerDestructuredResults(statements.Select(statement => statement.Kind == "AtEndOf" ? NormalizeAtEndOf(statement) : statement).ToList());
     tempCounter++;
     var frame = new Frame(tempCounter, kind, frames.Count > 0 ? frames.Peek() : null, parentScope);
     frame.Statements.AddRange(statements);

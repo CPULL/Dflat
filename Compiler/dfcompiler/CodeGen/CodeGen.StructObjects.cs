@@ -22,7 +22,7 @@ public sealed partial class CodeGen {
     && structs.Values.Any(info => StructHoldsObjects(info.Name));
 
   // a field that owns something: a string, a string?, an object (a collection too), a usage of a function value (spec 13.3.3)
-  bool IsOwningFieldType(string type) => type is "string" or "string?" || IsClass(type) || IsFunType(type) || SetOwns(type);
+  bool IsOwningFieldType(string type) => type is "string" or "string?" || IsClass(type) || IsFunType(type) || SetOwns(type) || OwningTupleField(type);
 
   bool StructHoldsObjects(string type) =>
     structs.TryGetValue(type, out var info) && info.Fields.Any(field => field.Buffer == null && (IsOwningFieldType(field.Type) || StructHoldsObjects(field.Type)));
@@ -67,6 +67,8 @@ public sealed partial class CodeGen {
           body.Append($"  df_drop((void*){slot});\n  {slot} = NULL;\n");
         } else if (IsFunType(field.Type)) {
           body.Append($"  df_fn_release({slot});\n  {slot} = (df_fn){{0}};\n");
+        } else if (OwningTupleField(field.Type)) {
+          body.Append($"  {DropValueCode(field.Type, slot)}\n  memset(&{slot}, 0, sizeof({slot}));\n");   // a tuple field that owns (F18)
         }
       }
       structProtos.Append($"static void {name}({info.CName}* v);\n");

@@ -1,0 +1,19 @@
+// a generic function with &T parameters (H8, spec 11.3, 13.1): the type argument comes from the variable after the &
+import Root
+fun swapBoth<T>(&T a, &T b) {
+  T t = a
+  a = b
+  b = t
+}
+fun grow<T : Numeric>(&T x, T by) { x += by }
+i32 p = 1
+i32 q = 2
+swapBoth(&p, &q)
+Console.log($"{p} {q}")
+r64 r = 1.5
+grow(&r, 2.0)
+Console.log(r)
+string s = "a"
+string u = "b"
+swapBoth(&s, &u)
+Console.log(s + u)

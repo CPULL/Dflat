@@ -52,6 +52,7 @@ public sealed partial class CodeGen {
     var members = SetValueMembers(set, at);
     string ct = SetValueCType();
     NeedChunk("map");   // df_bt_kw and the sort keys (RuntimeMap.cs), also for a program with only hset keys
+    NeedChunk("hash");   // df_hk_setv_ returns DF_HASH_NULL (RuntimeHash.cs), also for a program with only map keys
     var sb = new StringBuilder();
     if (setKeyHelpers.Add("$word")) {
       sb.Append("static int df_bt_cmp_word(df_bt_kw a, df_bt_kw b) {\n  return a < b ? -1 : a > b ? 1 : 0;\n}\n\n");

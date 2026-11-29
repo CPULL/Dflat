@@ -1,0 +1,9 @@
+import Root
+import Root.Tasks
+// an async method ends once, with return value (spec 20.18)
+class Worker {
+  public fun promise<i32> nextAsync() {
+    return! 1
+  }
+  fun taskRun() { wait 10 }
+}

@@ -1,0 +1,1 @@
+readasync_no_tasks.df(6): error: readAsync gives a promise, which only a wait takes: it needs import Root.Tasks (stdlib 6.8.5, spec 20.18)

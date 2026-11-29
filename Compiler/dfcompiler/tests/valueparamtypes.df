@@ -1,0 +1,27 @@
+// value parameters of type char and of the real types (H8, spec 11.3.3): a char literal, a number with its minus; -0 is 0
+import Root
+class Tag<char C> {
+  public fun char get() { return C }
+}
+class Pair<char A, char B> {
+  public fun string both() { return $"{A}{B}" }
+  public fun Tag<A> first() { return Tag<A>() }
+}
+class Scale<r32 F> {
+  public fun r32 apply(r32 x) { return x * F }
+}
+class Neg<r64 F> {
+  public fun r64 get() { return F }
+}
+fun r64 mul<r64 K>(r64 x) { return x * K }
+Console.log(Tag<'x'>().get())
+Console.log(Tag<'\n'>().get() == '\n')
+Pair<'a', 'b'> p = Pair<'a', 'b'>()
+Console.log(p.both())
+Console.log(p.first().get())
+Console.log(Scale<0.5>().apply(3.0))
+Console.log(Neg<-2.25>().get())
+Console.log(Neg<-0.0>().get())
+Console.log(mul<3>(1.5))
+Tag<'x'> same = Tag<'x'>()
+Console.log(same.get())

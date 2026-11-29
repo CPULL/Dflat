@@ -1,0 +1,78 @@
+// fair queues (G1): who waits for a busy mutex or semaphore gets it in the order of arrival
+import Root
+import Root.Tasks
+
+mutex string order = "" timeout 5000
+semaphore permits = 1 timeout 5000
+
+class Holder {
+  fun taskRun() {
+    enforce order {
+      Root.Time.sleep(400)
+    }
+  }
+}
+
+class Waiter(string name) {
+  fun taskRun() {
+    enforce order {
+      order = order + name
+      Root.Time.sleep(20)
+    }
+  }
+}
+
+// the holder takes the mutex, then the waiters arrive 60 ms apart
+Task h = Task(Holder).start()
+Root.Time.sleep(50)
+Task a = Task(Waiter, "a").start()
+Root.Time.sleep(60)
+Task b = Task(Waiter, "b").start()
+Root.Time.sleep(60)
+Task c = Task(Waiter, "c").start()
+Root.Time.sleep(60)
+Task d = Task(Waiter, "d").start()
+wait h timeout 5000
+wait a timeout 5000
+wait b timeout 5000
+wait c timeout 5000
+wait d timeout 5000
+enforce order {
+  Console.log($"mutex order: {order}")
+}
+
+mutex string taken = "" timeout 5000
+
+class SemHolder {
+  fun taskRun() {
+    enforce permits {
+      Root.Time.sleep(400)
+    }
+  }
+}
+
+class SemWaiter(string name) {
+  fun taskRun() {
+    enforce permits {
+      enforce taken {
+        taken = taken + name
+      }
+      Root.Time.sleep(20)
+    }
+  }
+}
+
+Task sh = Task(SemHolder).start()
+Root.Time.sleep(50)
+Task s1 = Task(SemWaiter, "1").start()
+Root.Time.sleep(60)
+Task s2 = Task(SemWaiter, "2").start()
+Root.Time.sleep(60)
+Task s3 = Task(SemWaiter, "3").start()
+wait sh timeout 5000
+wait s1 timeout 5000
+wait s2 timeout 5000
+wait s3 timeout 5000
+enforce taken {
+  Console.log($"semaphore order: {taken}")
+}

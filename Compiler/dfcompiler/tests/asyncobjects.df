@@ -1,0 +1,58 @@
+// promises of objects, arrays, tuples and collections (spec 20.18): the waiter gets a copy; what the method gives away (a new object,
+// ->x) moves to the waiter with no copy
+import Root
+import Root.Tasks
+
+class Dog(string name) {
+  public fun string get_label() { return name }
+  public fun rename(string to) { name = to }
+} atEnd { Console.log($"end {name}") }
+
+class Kennel {
+  Dog keeper = Dog("Keeper")
+  public fun promise<Dog> newAsync(string name) {
+    return Dog(name)
+  }
+  public fun promise<Dog> keeperAsync() {
+    return keeper
+  }
+  public fun promise<arr<i32>> numbersAsync(i32 n) {
+    arr<i32> made = arr<i32>[n]
+    for i in 0..n { made[i] = i * i }
+    return ->made
+  }
+  public fun promise<vec<string>> namesAsync() {
+    vec<string> names = ["a", "b", "c"]
+    return ->names
+  }
+  public fun promise<(Dog, i32)> pairAsync() {
+    return (Dog("Pair"), 2)
+  }
+  fun taskRun() {
+    wait 300
+    Console.log($"keeper in the task: {keeper.label}")
+  }
+}
+
+fun go() {
+  Task<Kennel> t = Task(Kennel).start()
+  promise<Dog> made = t.newAsync("Rex")
+  Dog rex = wait made timeout 5000
+  Console.log($"new: {rex.label}")
+  promise<Dog> kept = t.keeperAsync()
+  Dog copy = wait kept timeout 5000
+  copy.rename("Copy")
+  Console.log($"copy: {copy.label}")
+  promise<arr<i32>> nums = t.numbersAsync(4)
+  arr<i32> squares = wait nums timeout 5000
+  Console.log($"array: {squares.len} {squares[3]}")
+  promise<vec<string>> names = t.namesAsync()
+  vec<string> all = wait names timeout 5000
+  Console.log($"vec: {all.len} {all[2]}")
+  promise<(Dog, i32)> pair = t.pairAsync()
+  (Dog, i32) p = wait pair timeout 5000
+  Console.log($"tuple: {p.0.label} {p.1}")
+  wait t timeout 5000
+  Console.log("end of go")
+}
+go()

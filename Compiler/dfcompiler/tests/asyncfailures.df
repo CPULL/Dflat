@@ -1,0 +1,43 @@
+// a failed promise (spec 20.18): an async method that ends with an exception fires its promise with it; the wait that takes it gets it,
+// raised to its caller, or taken by catch E on p in a wait with clauses
+import Root
+import Root.Tasks
+
+class BadInput(i32 code) : Exception {
+  public fun i32 get_code() { return code }
+}
+
+class Checker {
+  public fun promise<i32> checkAsync(i32 value) {
+    if value < 0 then throw BadInput("negative value", value)
+    return value * 10
+  }
+  fun taskRun() {
+    wait 300
+  }
+}
+
+Task<Checker> t = Task(Checker).start()
+
+fun ->string single(&Task<Checker> t, i32 value) {
+  promise<i32> p = t.checkAsync(value)
+  i32 n = wait p timeout 5000 { -1 }
+  return $"value {n}"
+  catch BadInput ex { return $"raised by the wait: {ex.message} {ex.code}" }
+}
+Console.log(single(&t, 4))
+Console.log(single(&t, -2))
+
+fun ->string branches(&Task<Checker> t, i32 value) {
+  string text = "none"
+  promise<i32> p = t.checkAsync(value)
+  wait
+    on p as n { text = $"branch {n}" }
+    timeout 5000 { text = "timeout" }
+    catch BadInput ex on p { text = $"catch on p: {ex.code}" }
+  return text
+}
+Console.log(branches(&t, 7))
+Console.log(branches(&t, -9))
+
+wait t timeout 5000

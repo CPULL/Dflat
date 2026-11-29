@@ -1,0 +1,1 @@
+tuple_use_after_move.df(7): error: 'u' was moved away with ->u: it cannot be used until it gets a new value (spec 12.4)

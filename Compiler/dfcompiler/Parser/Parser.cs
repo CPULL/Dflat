@@ -70,6 +70,14 @@ public sealed class Parser {
   bool IsOp(string s) => Peek.Kind == TokenKind.Op && Peek.Text == s;
   bool IsKw(string s) => Peek.Kind == TokenKind.Keyword && Peek.Text == s;
   bool IsNewline => Peek.Kind == TokenKind.Newline;
+
+  // the token n places ahead is '{', also after line breaks: Name followed by { on the next line, as a class or a function allows
+  bool BraceAhead(int n) {
+    while (PeekAt(n).Kind == TokenKind.Newline) {
+      n++;
+    }
+    return PeekAt(n).Is("{");
+  }
   bool AtEnd => Peek.Kind == TokenKind.Eof;
 
   bool AcceptOp(string s) {
@@ -498,14 +506,14 @@ public sealed class Parser {
       return WithMods(ParseStruct(), mods);
     }
     // Generic Name { type, type, Set }: a named set of types (spec 11.3.6)
-    if (Peek.Kind == TokenKind.Ident && Peek.Text == "Generic" && PeekAt(1).Kind == TokenKind.Ident && PeekAt(2).Is("{")) {
+    if (Peek.Kind == TokenKind.Ident && Peek.Text == "Generic" && PeekAt(1).Kind == TokenKind.Ident && BraceAhead(2)) {
       return WithMods(ParseGenericSet(), mods);
     }
     if (ownerName != null && Peek.Kind == TokenKind.Ident && Peek.Text == ownerName && PeekAt(1).Is("(")) {
       return WithMods(ParseConstructor(), mods);
     }
     // pos { r32 x, r32 y }: a field group of a class (spec 11.1.4.1)
-    if (ownerName != null && Peek.Kind == TokenKind.Ident && PeekAt(1).Is("{")) {
+    if (ownerName != null && Peek.Kind == TokenKind.Ident && BraceAhead(1)) {
       return WithMods(ParseFieldGroup(), mods);
     }
     // placeholder Item (inside a trait)
@@ -564,7 +572,7 @@ public sealed class Parser {
         case "atEnd":
           return PeekAt(1).Kind == TokenKind.Ident && PeekAt(1).Text == "of" ? ParseAtEndOf() : ParseAtEnd();
         case "enforce":
-          if (PeekAt(1).Kind == TokenKind.Ident && (PeekAt(2).Is(",") || PeekAt(2).Is("{") || PeekAt(2).Kind == TokenKind.Ident && PeekAt(2).Text == "timeout"
+          if (PeekAt(1).Kind == TokenKind.Ident && (PeekAt(2).Is(",") || BraceAhead(2) || PeekAt(2).Kind == TokenKind.Ident && PeekAt(2).Text == "timeout"
               || PeekAt(2).Is(".") && PeekAt(3).Kind == TokenKind.Ident && PeekAt(3).Text == "take" && PeekAt(4).Is("(") && EnforceTakeBlock())) {
             return ParseEnforce();
           }
@@ -1514,7 +1522,8 @@ public sealed class Parser {
     }
 
     if (first.Kind == "Decl") {
-      if (classMember && IsOp("{")) {
+      if (classMember && BraceAhead(0)) {
+        SkipNewlines();   // the accessor block on the next line (spec 11.1.4)
         ParseAccessors(first);
       }
       if (IsOp("_=")) {
@@ -2024,6 +2033,7 @@ public sealed class Parser {
     Next();
     var name = Next();
     var node = new Node("GenericSet", name, name.Text);
+    SkipNewlines();
     ExpectOp("{");
     SkipNewlines();
     while (!IsOp("}")) {
@@ -2275,6 +2285,7 @@ public sealed class Parser {
     var group = new Node("FieldGroup", name, name.Text);
     bool saved = noBrace;
     noBrace = false;
+    SkipNewlines();
     ExpectOp("{");
     SkipNewlines();
     do {
@@ -2282,7 +2293,8 @@ public sealed class Parser {
       var type = ParseType();
       var field = ExpectIdent();
       var decl = new Node("Decl", field, name.Text + "." + field.Text).Add(type);
-      if (IsOp("{")) {
+      if (BraceAhead(0)) {
+        SkipNewlines();
         ParseAccessors(decl);
       }
       if (IsOp("=")) {
@@ -2337,6 +2349,7 @@ public sealed class Parser {
     }
     bool saved = noBrace;
     noBrace = false;
+    SkipNewlines();   // the brace on the next line, as for a class or a function
     var open = ExpectOp("{");
     bool needComma = false;   // a field was just read without its ','
     while (true) {

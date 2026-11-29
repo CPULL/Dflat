@@ -1,0 +1,28 @@
+// is with a generic type (F6, spec 11.1, 11.3): if h is Stack<i32> s { }, h is Container<string>, and the type switch with generic cases
+import Root
+trait Holder {
+}
+trait Container<Item> {
+  unrestricted fun Item first()
+}
+class Stack<Item> : Holder {
+  public Item top
+}
+class Names : Holder, Container<string> {
+  replace fun string first() { return "ann" }
+}
+fun string kind(Holder h) {
+  if h is Stack<i32> s { return $"stack of i32, top {s.top}" }
+  if h is Stack<string> t { return "stack of strings" }
+  if h is Container<string> c { return "container " + c.first() }
+  return "other"
+}
+Stack<i32> a = Stack<i32>()
+a.top = 7
+Console.log(kind(a))
+Console.log(kind(Stack<string>()))
+Console.log(kind(Names()))
+Holder h = Stack<i32>()
+Console.log(h is Stack<i32>)
+Console.log(h is Stack<u8>)
+Console.log(h is ? { Stack<i32> s: "switch i32", default: "switch other" })

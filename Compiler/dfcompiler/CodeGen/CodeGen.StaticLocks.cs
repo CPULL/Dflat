@@ -8,7 +8,8 @@ namespace dfcompiler;
 // itself: a read copies the value under it; s = v and s op= v compute v first, then lock for the write (and the read of op=); s++ reads
 // and writes under it. No call ever runs while it is held, so it cannot wait on another lock. A static is "written" when it is the target
 // of =, op=, ++ / -- or & anywhere in the program (a local with the same name counts too: only an extra lock).
-// Not covered: statics that hold strings, objects or collections (their reads lend the value beyond the lock).
+// A string static (spec 20.12): a write frees the old text under the lock, so a read copies the text under it (the reader owns its copy).
+// Not covered: statics that hold objects or collections (a read would hold the lock for the whole use, a method call included).
 public sealed partial class CodeGen {
   readonly HashSet<FieldInfo> lockedStatics = new();
   bool insideStaticsLock;   // the code of a locked statement: its reads of locked statics are plain
@@ -26,7 +27,7 @@ public sealed partial class CodeGen {
       } else if (target.Kind == "Name" && inside != null) {
         field = FindField(inside, target.Text!);
       }
-      if (field is { IsStatic: true, IsConst: false, HasAccessors: false, IsCounted: false, IsWeak: false, ImportedSymbol: null } && IsPlainValueType(field.Type)) {
+      if (field is { IsStatic: true, IsConst: false, HasAccessors: false, IsCounted: false, IsWeak: false, ImportedSymbol: null } && (IsPlainValueType(field.Type) || field.Type == "string")) {
         lockedStatics.Add(field);
       }
     }
@@ -53,9 +54,12 @@ public sealed partial class CodeGen {
     }
   }
 
-  // a read of a locked static: its value, copied under the lock
+  // a read of a locked static: its value, copied under the lock (a string: a copy of its text, which the reader owns)
   Expr LockedStaticRead(FieldInfo field) {
     string temp = NewTemp();
+    if (field.Type == "string") {
+      return new Expr($"({{ DF_LOCK(df_statics_lock); df_string {temp} = df_str_dup({field.CName}); DF_UNLOCK(df_statics_lock); {temp}; }})", "string", true);
+    }
     return new Expr($"({{ DF_LOCK(df_statics_lock); {CType(field.Type)} {temp} = {field.CName}; DF_UNLOCK(df_statics_lock); {temp}; }})", field.Type);
   }
 

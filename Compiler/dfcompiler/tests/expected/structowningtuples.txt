@@ -1,0 +1,9 @@
+a: a 1 one, b: 2 two
+o: rex Rex 3, p: Rex
+after: o Rex, p fido Fido
+twice twice
+x: seven
+y: eight
+made: 5 hello
+maybe: note none 2
+---- exit code 0 ----

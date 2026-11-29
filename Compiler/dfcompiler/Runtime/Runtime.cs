@@ -376,6 +376,7 @@ static const df_descriptor df_desc_WaitingOnANotOwnedTaskException = { 70, "Wait
 static const df_descriptor df_desc_TokenAlreadyRegisteredException = { 71, "TokenAlreadyRegisteredException", &df_desc_Exception, false };
 static const df_descriptor df_desc_IncompatibleTypeInGenericException = { 72, "IncompatibleTypeInGenericException", &df_desc_Exception, true };
 static const df_descriptor df_desc_MissingWritableIteratorForCustomCollectionException = { 73, "MissingWritableIteratorForCustomCollectionException", &df_desc_Exception, false };
+static const df_descriptor df_desc_WritingOnALockedBufferException = { 74, "WritingOnALockedBufferException", &df_desc_Exception, false };
 static const df_descriptor df_desc_DuplicateEventNameWithDataMismatchException = { 69, "DuplicateEventNameWithDataMismatchException", &df_desc_Exception, false };
 /* the soft kill (spec 20.10): the runnable ends at a checkpoint; no catch takes it (not an Exception), atEnd blocks and enforce scopes
    unwind as for any exception */
@@ -1872,6 +1873,128 @@ typedef struct {
 
 static DF_TLS char df_thread_mark;
 
+/* ---- the fair queues of the locks (G1: mutex, semaphore, &@T): who waits for a busy lock gets it in the order of arrival. One list
+   for every lock, keyed by its address; a waiter tries to take the lock only when it is the first one for that key, an unlock wakes
+   the waiters. A free lock with nobody waiting is taken with one atomic operation ---- */
+#ifdef DF_TASKS
+typedef struct df_fq_node {
+  struct df_fq_node* next;
+  const void* key;
+} df_fq_node;
+
+#ifdef _WIN32
+static df_mutex df_fq_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE df_fq_changed = CONDITION_VARIABLE_INIT;
+#else
+static df_mutex df_fq_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t df_fq_changed = PTHREAD_COND_INITIALIZER;
+#endif
+static df_fq_node* df_fq_head = NULL;
+static df_fq_node* df_fq_tail = NULL;
+static int64_t df_fq_waiters = 0;   /* 0: an unlock wakes nobody, a lock takes the fast path */
+
+static void df_fq_broadcast(void) {
+#ifdef _WIN32
+  WakeAllConditionVariable(&df_fq_changed);
+#else
+  pthread_cond_broadcast(&df_fq_changed);
+#endif
+}
+
+static void df_fq_leave(df_fq_node* n) {
+  df_fq_node* before = NULL;
+  for (df_fq_node* at = df_fq_head; at; before = at, at = at->next) {
+    if (at == n) {
+      if (before) {
+        before->next = at->next;
+      } else {
+        df_fq_head = at->next;
+      }
+      if (df_fq_tail == at) {
+        df_fq_tail = before;
+      }
+      break;
+    }
+  }
+  DF_ATOMIC_SUB(df_fq_waiters, 1);
+}
+
+static bool df_fq_first(df_fq_node* n) {
+  for (df_fq_node* at = df_fq_head; at; at = at->next) {
+    if (at->key == n->key) {
+      return at == n;
+    }
+  }
+  return false;
+}
+
+/* an unlock: the waiters look again */
+static void df_fq_wake(void) {
+  if (DF_ATOMIC_LOAD(df_fq_waiters) == 0) {
+    return;
+  }
+  df_mutex_lock(&df_fq_lock);
+  df_fq_broadcast();
+  df_mutex_unlock(&df_fq_lock);
+}
+
+/* waits in line for the lock at key: take(obj, want) tries it once; false when until passes or the cancel signal arrives (spec 20.10).
+   serve: NULL serves the calls through the handle as every wait does (DF_SERVING); DF_FQ_NOSERVE serves none; a task serves its calls */
+#define DF_FQ_NOSERVE ((void*)1)
+static bool df_fq_acquire(const void* key, bool (*take)(void* obj, int64_t want), void* obj, int64_t want, int64_t until, void* serve) {
+  df_fq_node n = { NULL, key };
+  df_mutex_lock(&df_fq_lock);
+  if (df_fq_tail) {
+    df_fq_tail->next = &n;
+  } else {
+    df_fq_head = &n;
+  }
+  df_fq_tail = &n;
+  DF_ATOMIC_ADD(df_fq_waiters, 1);
+  bool got = false;
+  for (;;) {
+    if (df_fq_first(&n) && take(obj, want)) {
+      got = true;
+      break;
+    }
+    int64_t left = until - df_mono_ms();
+    if (left <= 0 || DF_CANCEL_ASKED()) {
+      break;
+    }
+    df_mutex_unlock(&df_fq_lock);
+    if (serve == NULL) {
+      DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
+    } else if (serve != DF_FQ_NOSERVE && df_serve_hook != NULL) {
+      df_serve_hook(serve);
+    }
+    df_mutex_lock(&df_fq_lock);
+    int64_t slice = left < 10 ? left : 10;   /* short: the calls to serve and the cancel signal are seen */
+#ifdef _WIN32
+    SleepConditionVariableSRW(&df_fq_changed, &df_fq_lock, (DWORD)slice, 0);
+#else
+    struct timespec at;
+    clock_gettime(CLOCK_REALTIME, &at);
+    int64_t ns = at.tv_nsec + slice * 1000000;
+    at.tv_sec += ns / 1000000000;
+    at.tv_nsec = ns % 1000000000;
+    pthread_cond_timedwait(&df_fq_changed, &df_fq_lock, &at);
+#endif
+  }
+  df_fq_leave(&n);
+  df_fq_broadcast();   /* the next one in line may be first now */
+  df_mutex_unlock(&df_fq_lock);
+  return got;
+}
+#endif
+
+#ifdef DF_TASKS
+static DF_TLS uintptr_t df_mtx_want;   /* the thread that waits in line for a mutex (df_mtx_take) */
+static bool df_mtx_take(void* obj, int64_t unused) {
+  (void)unused;
+  return DF_ATOMIC_CAS(((df_mtx*)obj)->owner, (uintptr_t)0, df_mtx_want);
+}
+#endif
+
 /* waits at most ms (-1: the timeout of the mutex; 0: one try); false when it stays busy */
 static bool df_mtx_lock(df_mtx* m, int64_t ms) {
   uintptr_t me = (uintptr_t)&df_thread_mark;
@@ -1883,13 +2006,11 @@ static bool df_mtx_lock(df_mtx* m, int64_t ms) {
   if (ms < 0) {
     ms = m->timeout;
   }
-  int64_t until = df_mono_ms() + ms;
-  while (!DF_ATOMIC_CAS(m->owner, (uintptr_t)0, me)) {
-    if (df_mono_ms() >= until || DF_CANCEL_ASKED()) {
+  if (DF_ATOMIC_LOAD(df_fq_waiters) != 0 || !DF_ATOMIC_CAS(m->owner, (uintptr_t)0, me)) {
+    df_mtx_want = me;
+    if (!df_fq_acquire(m, df_mtx_take, m, 0, df_mono_ms() + ms, NULL)) {   /* in line (G1) */
       return false;
     }
-    DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
-    df_thread_yield();
   }
 #else
   (void)ms;
@@ -1902,6 +2023,9 @@ static bool df_mtx_lock(df_mtx* m, int64_t ms) {
 static void df_mtx_unlock(df_mtx* m) {
   if (--m->depth == 0) {
     DF_ATOMIC_STORE(m->owner, (uintptr_t)0);
+#ifdef DF_TASKS
+    df_fq_wake();   /* the first one in line takes it (G1) */
+#endif
   }
 }
 
@@ -1912,27 +2036,31 @@ typedef struct {
   int64_t permits;    /* the permits free now */
 } df_sem;
 
+#ifdef DF_TASKS
+static bool df_sem_try(void* obj, int64_t n) {
+  df_sem* s = (df_sem*)obj;
+  for (;;) {
+    int64_t have = DF_ATOMIC_LOAD(s->permits);
+    if (have < n) {
+      return false;
+    }
+    if (DF_ATOMIC_CAS(s->permits, have, have - n)) {
+      return true;
+    }
+  }
+}
+#endif
+
 /* takes n permits, waiting at most ms (-1: the timeout of the semaphore; 0: one try); false when they stay busy */
 static bool df_sem_take(df_sem* s, int64_t n, int64_t ms) {
 #ifdef DF_TASKS
   if (ms < 0) {
     ms = s->timeout;
   }
-  int64_t until = df_mono_ms() + ms;
-  for (;;) {
-    int64_t have = DF_ATOMIC_LOAD(s->permits);
-    if (have >= n) {
-      if (DF_ATOMIC_CAS(s->permits, have, have - n)) {
-        return true;
-      }
-      continue;
-    }
-    if (df_mono_ms() >= until || DF_CANCEL_ASKED()) {
-      return false;
-    }
-    DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
-    df_thread_yield();
+  if (DF_ATOMIC_LOAD(df_fq_waiters) == 0 && df_sem_try(s, n)) {
+    return true;
   }
+  return df_fq_acquire(s, df_sem_try, s, n, df_mono_ms() + ms, NULL);   /* in line (G1): a large take is not passed by smaller ones */
 #else
   (void)ms;
   if (s->permits < n) {
@@ -1945,6 +2073,9 @@ static bool df_sem_take(df_sem* s, int64_t n, int64_t ms) {
 
 static void df_sem_give(df_sem* s, int64_t n) {
   DF_ATOMIC_ADD(s->permits, n);
+#ifdef DF_TASKS
+  df_fq_wake();
+#endif
 }
 
 /* reference counting (spec 12.7, the Rust Rc model): a counted variable holds the counting block of its object; the counting system owns the
@@ -2042,6 +2173,13 @@ static df_rc* df_rc_timeout(df_rc* rc, int64_t ms) {
   return rc;
 }
 
+#ifdef DF_TASKS
+static bool df_rc_try_lock(void* obj, int64_t unused) {
+  (void)unused;
+  return DF_ATOMIC_CAS(((df_rc*)obj)->locked, false, true);
+}
+#endif
+
 /* enforce takes the lock, waiting at most ms (-1: the default of the object), and holds a usage with it so the object stays while it is
    locked. Without threads a busy lock is held by this same thread, which cannot release it while it waits, so the wait would always run
    out; it fails at once. With threads (DF_TASKS) the lock is taken atomically and a busy one is tried again until ms runs out */
@@ -2053,13 +2191,10 @@ static bool df_rc_lock(df_rc* rc, int64_t ms) {
   if (ms < 0) {
     ms = rc->timeout;
   }
-  int64_t until = df_mono_ms() + ms;
-  while (!DF_ATOMIC_CAS(rc->locked, false, true)) {
-    if (df_mono_ms() >= until || DF_CANCEL_ASKED()) {
+  if (DF_ATOMIC_LOAD(df_fq_waiters) != 0 || !DF_ATOMIC_CAS(rc->locked, false, true)) {
+    if (!df_fq_acquire(rc, df_rc_try_lock, rc, 0, df_mono_ms() + ms, NULL)) {   /* in line (G1) */
       return false;
     }
-    DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
-    df_thread_yield();
   }
 #else
   (void)ms;
@@ -2076,6 +2211,9 @@ static void df_rc_release(df_rc* rc);
 
 static void df_rc_unlock(df_rc* rc) {
   DF_ATOMIC_STORE(rc->locked, false);
+#ifdef DF_TASKS
+  df_fq_wake();
+#endif
   df_rc_release(rc);
 }
 

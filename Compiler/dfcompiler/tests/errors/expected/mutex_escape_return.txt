@@ -1,0 +1,1 @@
+mutex_escape_return.df(10): error: a reference to the data of the mutex 'shared' escapes the enforce: the function lends it as its result; return a copy (shared!) (spec 20.13)

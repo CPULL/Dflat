@@ -214,6 +214,9 @@ public sealed partial class CodeGen {
     Native("StreamSeek", "u64", "df_io_stream_seek", "u64", "i64", "i32");
     Native("StreamFlush", "bool", "df_io_stream_flush", "u64", "bool");
     Native("StreamClose", "bool", "df_io_stream_close", "u64");
+    // readAsync and its promise (stdlib 6.8.5, spec 20.18: RuntimeIoAsync, the promise in RuntimeTasks)
+    var ioAsync = new[] { "ioasync" };
+    add("Root.IO.Native.StreamReadAsync", new StdFun(new[] { "u64", "arr<u8>", "u64", "u64", "u64" }, "u64", "df_io_stream_read_async", false, 0, "", null, ioAsync));
   }
 
   // receiver: the C code of the value a method is called on (it becomes the first C argument)

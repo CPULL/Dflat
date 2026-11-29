@@ -1,0 +1,1 @@
+nested_class.df(5): error: a class is declared at namespace level, not inside a class: types are never nested (spec 11.1)

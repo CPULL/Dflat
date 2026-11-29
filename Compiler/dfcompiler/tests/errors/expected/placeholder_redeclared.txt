@@ -1,0 +1,1 @@
+placeholder_redeclared.df(7): error: 'Item' is already a placeholder of the parent trait Sequence: the child has it, do not declare it again (spec 11.3.4)

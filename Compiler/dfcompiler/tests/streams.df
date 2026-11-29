@@ -25,17 +25,17 @@ Console.log($"closed: canWrite {out.canWrite}")
 FileStream input = File(path).open(fs.StreamReadWriteAccessMode.Shared, fs.StreamReadWriteAccessMode.None, fs.StreamOpenMode.OpenExisting)
 Console.log($"length {input.length}, canRead {input.canRead}, canWrite {input.canWrite}")
 arr<u8> buffer = arr<u8>[6]
-u64? got = input.read(buffer)
+u64? got = input.read(&buffer)
 Console.log($"read {got}: {buffer[0]} {buffer[5]}")
-got = input.read(buffer, 2, 3)
+got = input.read(&buffer, 2, 3)
 Console.log($"read part {got}: {buffer[2]} {buffer[3]} {buffer[4]}")
 u64 newPosition = input.seek(-3, fs.StreamSeekOrigin.End)
 Console.log($"seek from end: {newPosition}")
 u8? one = input.readByte()
 Console.log($"readByte {one}")
-got = input.read(buffer)
+got = input.read(&buffer)
 Console.log($"read to the end {got}")
-got = input.read(buffer)
+got = input.read(&buffer)
 u8? last = input.readByte()
 Console.log($"at the end: {got == null}, readByte null: {last == null}")
 u64 back = input.seek(1, fs.StreamSeekOrigin.Begin)
@@ -101,7 +101,7 @@ Console.log(usage(path))
 fun ->string range(string p) {
   FileStream s = FileStream(p, fs.StreamReadWriteAccessMode.Shared, fs.StreamReadWriteAccessMode.None, fs.StreamOpenMode.OpenExisting)
   arr<u8> small = arr<u8>[2]
-  s.read(small, 1, 5)
+  s.read(&small, 1, 5)
   return "read"
   catch InvalidBufferRangeException ex { return "InvalidBufferRangeException " + ex.id }
 }

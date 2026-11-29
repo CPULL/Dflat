@@ -1,0 +1,1 @@
+mutex_lock_order.df(7): error: the mutexes a and b are taken in the other order at mutex_lock_order.df(6): locks are always taken in the same order, or two threads can each hold one and wait for the other (spec 20.13)

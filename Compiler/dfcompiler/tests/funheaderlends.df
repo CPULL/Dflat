@@ -1,0 +1,17 @@
+// header parameters of function types used only during the construction (spec 11.1.1): lent, no field, may borrow; a default lambda; beside a ->fun field
+import Root
+
+class Counter(fun i32() start, fun i32(i32) stride = (i32 v) { v * 2 }, ->fun() done) {
+  i32 n = start()
+  i32 m = stride(n)
+  public fun i32 value() { return n + m }
+  public fun finish() { done() }
+}
+
+i32 base = 40
+Counter c = Counter(() { base + 1 }, done: () { Console.log("done") })
+Console.log(c.value())
+Counter d = Counter(() { 1 }, (i32 v) { v + base }, () { Console.log("d done") })
+Console.log(d.value())
+c.finish()
+d.finish()

@@ -1,0 +1,75 @@
+// for (k, &v) over a custom map (spec 6.7): the iterator writes writableNext(), a (Key key, &Value value, bool isValid) tuple; the value
+// is changed in place, the key is read-only
+import Root
+
+import Root
+
+// a tiny map from small keys 0..7 to strings, kept in two arrays
+public class Slots : MapCollection<u8, string> {
+  arr<bool> used = arr<bool>[8]
+  public arr<string> texts = arr<string>[8]
+
+  replace fun uns get_len() {
+    uns n = 0
+    for bool u in used {
+      if u { n += 1 }
+    }
+    return n
+  }
+  replace fun bool has(string value) {
+    for u8 i in 0..8 {
+      if used[i] && texts[i] == value { return true }
+    }
+    return false
+  }
+  replace fun clear() {
+    for u8 i in 0..8 { used[i] = false }
+  }
+  replace fun bool hasKey(u8 key) { key < 8 && used[key] }
+  unrestricted fun string read_key(u8 key) { texts[key] }
+  public fun set_key(u8 key, string value) {
+    texts[key] = value
+    used[key] = true
+  }
+  public fun string move_out(u8 key) {
+    used[key] = false
+    return texts[key]
+  }
+  replace fun ->MapIterator<u8, string> getIterator() {
+    return SlotsIterator(this)
+  }
+}
+
+public class SlotsIterator(Slots slots as parent) : MapIterator<u8, string> {
+  u8 cursor = 0
+  replace fun (u8 key, string value, bool isValid) next() {
+    while cursor < 8 && !slots.hasKey(cursor) {
+      cursor += 1
+    }
+    if cursor >= 8 {
+      return (0, "", false)
+    }
+    u8 at = cursor
+    cursor += 1
+    return (at, slots[at], true)
+  }
+  replace fun (u8 key, &string value, bool isValid) writableNext() {
+    while cursor < 8 && !slots.hasKey(cursor) {
+      cursor += 1
+    }
+    if cursor >= 8 {
+      return (0, &slots.texts[0], false)
+    }
+    u8 at = cursor
+    cursor += 1
+    return (at, &slots.texts[at], true)
+  }
+}
+
+Slots s = Slots()
+s[3] = "three"
+s[1] = "one"
+for (u8 k, &string v) in s {
+  v = $"{v}-{k}"
+}
+for (u8 k, string v) in s { Console.log($"{k} {v}") }

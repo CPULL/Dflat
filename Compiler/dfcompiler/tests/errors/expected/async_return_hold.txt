@@ -1,0 +1,1 @@
+async_return_hold.df(6): error: return! belongs to tasks and threads: an async method ends once, with return value (spec 20.18)

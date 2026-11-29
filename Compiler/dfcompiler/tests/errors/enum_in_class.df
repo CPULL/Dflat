@@ -1,0 +1,5 @@
+// an enum is a type: it is declared at namespace level, not inside a class (spec 11.1)
+import Root
+class Shop {
+  public enum Payment { CASH, CARD }
+}

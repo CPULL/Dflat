@@ -1,0 +1,1 @@
+mutex_escape_variable.df(10): error: a reference to the data of the mutex 'shared' escapes the enforce: 'view' is declared outside it; copy it (shared!) or use it inside (spec 20.13)

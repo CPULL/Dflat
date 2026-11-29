@@ -1,0 +1,2 @@
+; a weak variable of a library outside classes is a compile error (spec 16)
+name=weakvar

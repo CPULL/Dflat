@@ -1,0 +1,8 @@
+// the root file declares the mutex at the top level; other.df, in the same namespace, takes it with enforce (spec 20.13)
+namespace app
+import Root
+import Root.Tasks
+mutex i32 counter = 0 timeout 500
+bump()
+bump()
+enforce counter { Console.log(counter) }

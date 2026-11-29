@@ -1,0 +1,13 @@
+6
+53
+end b
+7
+c
+end a
+e
+12
+end of main
+end e
+end c
+end rex
+---- exit code 0 ----

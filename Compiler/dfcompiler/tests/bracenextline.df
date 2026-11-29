@@ -1,0 +1,62 @@
+// the opening brace on its own line, for every declaration and block that has one (as a class or a function always allowed)
+import Root
+import Root.Tasks
+
+struct Entry
+{
+  string key,
+  (string, i32) data
+}
+
+struct<compact> Point
+{
+  i32 x, i32 y
+}
+
+Generic Num
+{
+  i32, i64
+}
+
+trait Named
+{
+  unrestricted fun string name()
+}
+
+class Dog : Named
+{
+  public pos
+  {
+    r32 x, r32 y
+  }
+  public i32 size
+  {
+    R: { return 3 }
+  }
+  replace fun string name() { return "rex" }
+}
+
+fun r64 twice(Num n)
+{
+  return (r64)n * 2.0
+}
+
+Entry e = Entry(key: "k", data: ("d", 4))
+Console.log(e.key + e.data.0)
+Point p = Point(x: 1, y: 2)
+Console.log(p.x + p.y)
+Console.log(twice((i32)4))
+Dog d = Dog()
+d.pos.x = 1.5
+Console.log(d.pos.x)
+Console.log(d.size)
+Console.log(d.name())
+mutex i32 counter = 0 timeout 500
+enforce counter
+{
+  counter++
+}
+enforce counter
+{
+  Console.log(counter)
+}

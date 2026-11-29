@@ -1,0 +1,1 @@
+fun_header_no_arrow.df(4): error: 'handler' is kept as a field: write ->fun() handler (the field takes a usage of its own; spec 11.1.1)

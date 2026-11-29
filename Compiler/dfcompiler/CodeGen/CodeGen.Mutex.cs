@@ -109,4 +109,86 @@ public sealed partial class CodeGen {
       throw Error($"'{name}' is a mutex: it is used only inside enforce {name} {{ }} (spec 20.13)", at);
     }
   }
+  // the order the program takes the mutexes in (spec 20.13): every pair (first, then second) seen in an enforce a, b or in an enforce b inside
+  // enforce a; the same pair in the other order anywhere is a compile error (two threads would each hold one and wait for the other)
+  readonly Dictionary<(string First, string Second), (Node At, string FirstName, string SecondName)> lockPairs = new();
+  readonly Dictionary<string, string> mutexNamesByLock = new();   // the lock of a mutex -> its name, for the messages
+
+  void CheckLockOrder(List<string> locks, List<string> names, Node at) {
+    for (int index = 0; index < locks.Count; index++) {
+      mutexNamesByLock[locks[index]] = names[index];
+    }
+    var pairs = new List<(string, string)>();
+    foreach (string outer in activeMutexes) {
+      foreach (string inner in locks) {
+        pairs.Add((outer, inner));   // enforce b inside enforce a
+      }
+    }
+    for (int i = 0; i < locks.Count; i++) {
+      for (int j = i + 1; j < locks.Count; j++) {
+        pairs.Add((locks[i], locks[j]));   // enforce a, b
+      }
+    }
+    foreach (var (first, second) in pairs) {
+      if (lockPairs.TryGetValue((second, first), out var other)) {
+        throw Error($"the mutexes {mutexNamesByLock[second]} and {mutexNamesByLock[first]} are taken in the other order at {System.IO.Path.GetFileName(SourceMap.Where(other.At.Line))}: "
+          + "locks are always taken in the same order, or two threads can each hold one and wait for the other (spec 20.13)", at);
+      }
+      lockPairs.TryAdd((first, second), (at, mutexNamesByLock[first], mutexNamesByLock[second]));
+    }
+  }
+
+  // what waits: wait (all its forms), Time.wait / Time.sleep, Console.readKey / Console.readLine; seen by its shape
+  static bool IsBlockingNode(Node node) =>
+    node.Kind is "Wait" or "WaitOn" or "WaitMulti"
+    || node.Kind == "Call" && node.Children.Count > 0 && node.Children[0] is { Kind: "Member" } member && member.Children.Count > 0
+      && (member.Text is "wait" or "sleep" && member.Children[0] is { Kind: "Name", Text: "Time" } or { Kind: "Member", Text: "Time" }
+        || member.Text is "readKey" or "readLine" && member.Children[0] is { Kind: "Name", Text: "Console" } or { Kind: "Member", Text: "Console" });
+
+  // a reference to mutex data that escapes the enforce block is a compile error (spec 20.13): inside enforce m { }, a reference value (an
+  // object, an array) reached from m (m, m.field, m[i], m.method(), or a local of the block made from one) cannot be assigned to a variable
+  // declared outside the block nor returned as a borrow. A copy (m!) is not a reference to m; fields and collections take ownership and
+  // refuse a borrow on their own; a lambda cannot use a mutex
+  void CheckMutexEscapes(Node block, List<string> mutexNames, Scope outer) {   // and the warning for a blocking call
+    if (mutexNames.Count == 0) {
+      return;
+    }
+    var from = mutexNames.ToDictionary(name => name, name => name);   // a name that reaches mutex data -> the mutex
+    var declaredInside = new HashSet<string>();
+    string? MutexOf(Node e) => e.Kind switch {
+      "Name" => e.Text != null && from.TryGetValue(e.Text, out var m) ? m : null,
+      "Member" or "Index" or "Paren" or "SafeMember" when e.Children.Count > 0 => MutexOf(e.Children[0]),
+      "Call" when e.Children.Count > 0 && e.Children[0] is { Kind: "Member" } callee && callee.Children.Count > 0 => MutexOf(callee.Children[0]),
+      _ => null
+    };
+    bool IsReference(string? type) => type != null && (IsClass(type) || IsArr(type));
+    void Walk(Node node) {
+      foreach (var child in node.Children) {
+        if (child.Kind is "Lambda" or "Fun") {
+          continue;
+        }
+        if (IsBlockingNode(child)) {
+          // a blocking call inside enforce is a level 1 warning (spec 20.13): the mutex stays locked while it waits
+          Warn($"a blocking call inside enforce {string.Join(", ", mutexNames)}: the mutex stays locked while it waits, and the other users of it wait too (spec 20.13)", child, 1);
+        }
+        if (child.Kind == "Decl" && child.Text != null) {
+          declaredInside.Add(child.Text);
+          if (child.Children.FirstOrDefault(c => c.Kind == "Init")?.Children[0] is Node init && MutexOf(init) is string held) {
+            from[child.Text] = held;   // Dog view = shared: view reaches the data of shared
+          }
+        }
+        if (child.Kind == "Assign" && child.Text == "=" && child.Children.Count == 2 && child.Children[0] is { Kind: "Name" } target
+            && !declaredInside.Contains(target.Text!) && MutexOf(child.Children[1]) is string mutex
+            && outer.Find(target.Text!) is VarInfo variable && IsReference(variable.Type)) {
+          throw Error($"a reference to the data of the mutex '{mutex}' escapes the enforce: '{target.Text}' is declared outside it; copy it ({mutex}!) or use it inside (spec 20.13)", child);
+        }
+        if (child.Kind == "Return" && child.Children.Count == 1 && MutexOf(child.Children[0]) is string returned
+            && currentFun is FunSig f && IsReference(f.Ret) && !f.Gives.Contains(0)) {
+          throw Error($"a reference to the data of the mutex '{returned}' escapes the enforce: the function lends it as its result; return a copy ({returned}!) (spec 20.13)", child);
+        }
+        Walk(child);
+      }
+    }
+    Walk(block);
+  }
 }

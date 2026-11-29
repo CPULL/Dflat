@@ -1,0 +1,2 @@
+; imports in any case (spec 16.1): a namespace of the program and one declaration of it, written in another case
+source=main.df

@@ -154,9 +154,18 @@ public sealed partial class CodeGen {
     return name + "__" + string.Join("_", args.Select(SanitizeName));
   }
 
-  string DisplayName(string type) => displayNames.TryGetValue(type, out var shown) ? shown : boxInner.TryGetValue(type, out var boxed) ? "@" + DisplayName(boxed) : type.StartsWith('#') ? type[1..] : type.StartsWith('_') ? "%" + type[1..]
+  string DisplayName(string type) => displayNames.TryGetValue(type, out var shown) ? shown : boxInner.TryGetValue(type, out var boxed) ? "@" + DisplayName(boxed) : type.StartsWith('#') ? ValueShown(type) : type.StartsWith('_') ? "%" + type[1..]
     : type.StartsWith('^') ? "&@" + DisplayName(type[1..]) : type.StartsWith('~') ? "&%" + type[1..]
     : IsFunType(type) ? FunDisplay(type) : type;
+
+  // a value argument as written: 12, true, 'x', 2.5
+  static string ValueShown(string value) =>
+    value.StartsWith("#char:") && int.TryParse(value[6..], out int point) ? (ShownChar(point).StartsWith("U+") ? ShownChar(point) : "'" + ShownChar(point) + "'")
+    : value.StartsWith("#r32:") || value.StartsWith("#r64:") ? value[5..] : value[1..];
+
+  // a char of a value argument as shown: a control character, the backslash and the double quote as U+000A (the name also goes in C strings)
+  static string ShownChar(int point) => point < 32 || point == 127 || point == '\\' || point == '"'
+    ? $"U+{point:X4}" : char.ConvertFromUtf32(point);
 
   bool IsSetName(string name) => PredefinedSets.ContainsKey(name) || genericSets.ContainsKey(name);
 
@@ -174,58 +183,19 @@ public sealed partial class CodeGen {
       && !(cVariadic && p.Kind == "VariadicParam" && p == ps.Children[^1]));
   }
 
-  // a set declared inside a class (spec 11.3.6) is a type of the class: it becomes the set Class.Name of the program, and the bare name
-  // inside the class refers to it. A set that is not public or internal is used only inside its class
-  void HoistClassSets(Node program) {
-    foreach (var type in program.Children.Where(child => child.Kind is "Class" or "Trait").ToList()) {
-      var body = type.Children.FirstOrDefault(child => child.Kind == "Block");
-      var sets = body?.Children.Where(child => child.Kind == "GenericSet").ToList() ?? new List<Node>();
-      foreach (var set in sets) {
-        string local = set.Text!;
-        string qualified = type.Text + "." + local;
-        body!.Children.Remove(set);
-        set.Text = qualified;
-        program.Children.Insert(program.Children.IndexOf(type), set);
-        RenameType(type, local, qualified);
-        var modsNode = set.Children.FirstOrDefault(child => child.Kind == "Mods");
-        var mods = modsNode?.Text?.Split(' ') ?? Array.Empty<string>();
-        if (modsNode != null) {
-          set.Children.Remove(modsNode);   // the members of the set are its only children
-        }
-        if (!mods.Contains("public") && !mods.Contains("internal") && FindTypeUse(program, type, qualified) is Node outside) {
-          throw Error($"the set '{qualified}' is private to {type.Text}: declare it public or internal to use it outside the class", outside);
-        }
+  // a set is a type: it is declared at namespace level, not inside a class or a trait (spec 11.1, 11.3.6; user 2026-11-29)
+  void CheckNestedSets(Node program) {
+    foreach (var type in program.Children.Where(child => child.Kind is "Class" or "Trait")) {
+      if (type.Children.FirstOrDefault(child => child.Kind == "Block")?.Children.FirstOrDefault(child => child.Kind == "GenericSet") is Node set) {
+        throw Error($"a set is declared at namespace level, not inside a {type.Kind.ToLowerInvariant()}: types are never nested (spec 11.1)", set);
       }
     }
-  }
-
-  static void RenameType(Node node, string from, string to) {
-    if (node is { Kind: "Type", Children.Count: 0 } && node.Text == from) {
-      node.Text = to;
-    }
-    foreach (var child in node.Children) {
-      RenameType(child, from, to);
-    }
-  }
-
-  static Node? FindTypeUse(Node node, Node skip, string name) {
-    if (node == skip) {
-      return null;
-    }
-    if (node is { Kind: "Type" } && node.Text == name) {
-      return node;
-    }
-    foreach (var child in node.Children) {
-      if (FindTypeUse(child, skip, name) is Node found) {
-        return found;
-      }
-    }
-    return null;
   }
 
   // Generic sets and generic classes are registered before the classes are declared
   void RegisterGenerics(Node program) {
-    HoistClassSets(program);
+    CheckNestedSets(program);
+    InheritPlaceholders(program);   // a parent trait with placeholders passes them on (spec 11.3.4, CodeGen.PlaceholderTraits.cs)
     foreach (var statement in program.Children.Where(child => child.Kind == "GenericSet")) {
       string name = statement.Text!;
       if (!char.IsUpper(name[(name.LastIndexOf('.') + 1)])) {
@@ -295,7 +265,7 @@ public sealed partial class CodeGen {
     return block == null ? new List<Node>() : block.Children.Where(member => member.Kind == "Placeholder").ToList();
   }
 
-  static readonly HashSet<string> ValueParamTypes = new() { "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool" };
+  static readonly HashSet<string> ValueParamTypes = new() { "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "bool", "char", "r32", "r64" };
 
   // <Item : Numeric, Key> and the entries of 'where' that are on a plain parameter
   List<TypeParam> ReadTypeParams(Node node, string name) {
@@ -307,12 +277,12 @@ public sealed partial class CodeGen {
       }
       var typeParam = new TypeParam(param.Text!, param);
       if (param.Kind == "ValueParam") {
-        // <u64 Width>: a compile-time constant of an integer type or bool (the other types of 11.3.3 are not built)
+        // <u64 Width>, <char C>, <r64 F>: a compile-time constant of an integer type, bool, char or a real (r16, r128 and dec are not types yet)
         string valueType = param.Children[0] is { Kind: "Type", Children.Count: 0 } declared ? Normalize(declared.Text!) : "";
         if (!ValueParamTypes.Contains(valueType)) {
-          throw valueType is "char" or "r16" or "r32" or "r64" or "r128" or "dec"
+          throw valueType is "r16" or "r128" or "dec"
             ? NotSupported($"Value parameters of type {valueType} (11.3.3)", param)
-            : Error($"a value parameter is an integer or a bool, not '{param.Children[0].Text}'", param);
+            : Error($"a value parameter is an integer, a bool, a char or a real, not '{param.Children[0].Text}'", param);
         }
         typeParam.ValueType = valueType;
         ps.Add(typeParam);
@@ -403,6 +373,16 @@ public sealed partial class CodeGen {
   static Node ValueNode(string value, Node at) {
     var token = new Token(TokenKind.Ident, "", at.Line, 0);
     string text = value[1..];
+    // #char:120 and #r64:2.5 (spec 11.3.3): a typed C value that keeps its encoding, for a value argument written with it (Tag<C>)
+    if (text.StartsWith("char:")) {
+      return new Node("CValue", token, $"((uint32_t){text[5..]}u)").Add(new Node("Type", token, "char")).Add(new Node("ValueEnc", token, value));
+    }
+    if (text.StartsWith("r32:") || text.StartsWith("r64:")) {
+      string type = text[..3];
+      string number = text[4..];
+      string literal = number.Contains('.') || number.Contains('E') ? number : number + ".0";
+      return new Node("CValue", token, type == "r32" ? $"((float){literal})" : $"((double){literal})").Add(new Node("Type", token, type)).Add(new Node("ValueEnc", token, value));
+    }
     if (text is "true" or "false") {
       return new Node("Bool", token, text);
     }
@@ -420,6 +400,45 @@ public sealed partial class CodeGen {
       "Type" when node is { Children.Count: 0, Text: "true" or "false" } => new Node("Bool", token, node.Text),
       _ => throw Error($"'{param.Name}' is a value parameter: write a constant, as in 4 or Width * 2", node)
     };
+    if (written is { Kind: "CValue" } && written.Children.FirstOrDefault(child => child.Kind == "ValueEnc") is Node encoded) {
+      if (written.Children[0].Text != param.ValueType) {
+        throw Error($"'{param.Name}' is a value parameter of type {param.ValueType}, not {written.Children[0].Text}", node);
+      }
+      return encoded.Text!;   // a value parameter passed on: Tag<C> inside Tag<char C>
+    }
+    if (param.ValueType == "char") {
+      // <char C>: a char literal, as its code point
+      if (written.Kind != "Char") {
+        throw Error($"'{param.Name}' is a value parameter of type char: write a char literal, as in 'x'", node);
+      }
+      var points = Unescape(written.Text![1..^1], written);
+      return "#char:" + points[0];
+    }
+    if (param.ValueType is "r32" or "r64") {
+      // <r64 F>: a number literal, with a minus; -0 is 0 (spec 11.3.3)
+      bool negative = written.Kind == "Neg" && written.Children.Count == 1;
+      var number = negative ? written.Children[0] : written;
+      if (number.Kind is not ("Real" or "Int")) {
+        throw Error($"'{param.Name}' is a value parameter of type {param.ValueType}: write a number, as in 2.5 (spec 11.3.3)", node);
+      }
+      string digits = number.Text!.Replace("_", "").TrimEnd('f', 'F');
+      if (!double.TryParse(digits, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double real)) {
+        throw Error($"'{number.Text}' is not a valid value for a value parameter of type {param.ValueType}", node);
+      }
+      if (double.IsNaN(real) || double.IsInfinity(real)) {
+        throw Error($"a value parameter of type {param.ValueType} is a finite number (spec 11.3.3)", node);
+      }
+      if (negative) {
+        real = -real;
+      }
+      if (real == 0) {
+        real = 0;   // -0 is normalized to 0 (spec 11.3.3)
+      }
+      if (param.ValueType == "r32") {
+        real = (float)real;
+      }
+      return $"#{param.ValueType}:{real.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}";
+    }
     Int128 value = EvalConstant(written);
     if (param.ValueType == "bool") {
       return "#" + (value != 0 ? "true" : "false");
@@ -510,7 +529,7 @@ public sealed partial class CodeGen {
 
   bool Satisfies(string type, Node constraint) {
     if (constraint is not { Kind: "Type" }) {
-      throw NotSupported("a constraint that is not a plain name", constraint);
+      throw Error("a constraint is a trait, a class or a set, written by its name (spec 11.3.1)", constraint);
     }
     if (constraint.Children.Count == 0 && IsSetName(constraint.Text!)) {
       return InSet(type, constraint.Text!);
@@ -899,7 +918,9 @@ public sealed partial class CodeGen {
       if (argument.Kind is "CountedOf" or "WeakOf") {
         throw Error(CountedInGenerics, argument);   // g(@d): a counted object would be the type argument (spec 11.3.13)
       }
-      string actual = ExprOf(argument, scope).Type;
+      // f(&q) for a &T parameter: the type of q (the & is the mode of the parameter, not part of the type)
+      var typed = argument.Kind == "WritableAddressOf" && argument.Children.Count == 1 ? argument.Children[0] : argument;
+      string actual = ExprOf(typed, scope).Type;
       if (actual is "null" or "void" || IsMulti(actual)) {
         continue;
       }

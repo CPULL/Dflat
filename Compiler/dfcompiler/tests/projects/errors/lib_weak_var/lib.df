@@ -1,0 +1,10 @@
+namespace weakvar
+import Root
+
+class Dog {
+  public i32 n = 4
+}
+
+%Dog last
+
+public fun i32 one() { return 1 }

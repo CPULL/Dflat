@@ -1,0 +1,1 @@
+async_object_value.df(15): error: nextAsync gives promise<Holder>: a promise cannot carry counted or weak values, or what holds them (spec 20.18)

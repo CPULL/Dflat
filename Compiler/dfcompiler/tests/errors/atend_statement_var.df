@@ -1,8 +1,9 @@
 namespace atend_statement_var
 import Root
+fun i32, i32 two() { return 1, 2 }
 fun f(bool b) {
   if b {
-    var x = 1
+    var x, var y = two()
   } atEnd {
     Console.log(x)
   }

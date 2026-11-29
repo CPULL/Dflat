@@ -1,0 +1,4 @@
+added 10000, read: true
+tally 20000, names 50, items = added - removed: true
+total equals the length: true, first 1
+---- exit code 0 ----

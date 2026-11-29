@@ -72,9 +72,6 @@ public sealed partial class CodeGen {
             || traitDecl.Children.Any(child => child.Kind is "Accessors" or "Property") || !done.Add(traitDecl)) {
           continue;
         }
-        if (IsCountedDecl(traitDecl) || traitDecl.Children.Any(child => child.Kind == "Weak")) {
-          throw NotSupported("Replacing a counted or weak property of a trait", decl);
-        }
         var traitBody = owner.Children.First(child => child.Kind == "Block");
         var methods = PropertyMethods(traitDecl, Synthetic("Accessors", traitDecl), program, owner);
         traitBody.Children.InsertRange(traitBody.Children.IndexOf(traitDecl) + 1, methods);
@@ -109,9 +106,6 @@ public sealed partial class CodeGen {
     var mods = decl.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ') ?? Array.Empty<string>();
     if (mods.Contains("const")) {
       throw Error("a const field has no accessor blocks", decl);
-    }
-    if (decl.Children.Any(child => child.Kind == "Weak")) {
-      throw NotSupported("Weak properties with accessor blocks", decl);
     }
     var getter = accessors.Children.FirstOrDefault(child => child.Kind == "Getter");
     var setter = accessors.Children.FirstOrDefault(child => child.Kind == "Setter");
@@ -158,6 +152,9 @@ public sealed partial class CodeGen {
       if (decl.Children.Any(child => child.Kind == "Counted")) {
         returns.Text = decl.Children.Any(child => child.Kind == "ReadWrite") ? "counted-rw" : "counted";   // R: gives a usage (spec 11.1.4)
       }
+      if (decl.Children.Any(child => child.Kind == "Weak")) {
+        returns.Text = decl.Children.Any(child => child.Kind == "ReadWrite") ? "weak-rw" : "weak";   // R: gives a weak reference (fun %T, 13.1)
+      }
       fun.Add(returns).Add(Synthetic("Params", decl)).Add(RawFields(block, name)).Add(Synthetic("AccessorFun", decl));
       methods.Add(fun);
     }
@@ -169,6 +166,12 @@ public sealed partial class CodeGen {
       var value = Synthetic("Param", decl, "value").Add(CopyTree(typeNode));
       if (decl.Children.Any(child => child.Kind == "Counted")) {
         value.Add(Synthetic("Counted", decl));   // W: takes a usage (spec 11.1.4)
+        if (decl.Children.Any(child => child.Kind == "ReadWrite")) {
+          value.Add(Synthetic("ReadWrite", decl));
+        }
+      }
+      if (decl.Children.Any(child => child.Kind == "Weak")) {
+        value.Add(Synthetic("Weak", decl));   // W: takes a weak reference (value is a %T parameter)
         if (decl.Children.Any(child => child.Kind == "ReadWrite")) {
           value.Add(Synthetic("ReadWrite", decl));
         }
@@ -219,7 +222,8 @@ public sealed partial class CodeGen {
       return new Expr(field.CName, field.Type);   // the storage of a static property
     }
     if (field.IsCounted) {
-      return CountedFieldRead(new Expr($"self->{field.CName}", field.Type), field, n);   // the object of a counted storage
+      // the object of a counted storage (of the trait, for the default accessors of a replaced trait property)
+      return CountedFieldRead(new Expr(currentClass!.IsTrait ? TraitFieldCode("self", field) : $"self->{field.CName}", field.Type), field, n);
     }
     if (currentClass!.IsTrait) {
       return new Expr(TraitFieldCode("self", field), field.Type);   // the default accessors of a replaced trait property (spec 11.2)
@@ -323,10 +327,7 @@ public sealed partial class CodeGen {
 
   // target op value through the setter (op= reads the property through the getter first)
   string PropertyAssign(Node s, Node targetNode, Expr obj, FieldInfo property, Scope scope) {
-    string op = s.Text!;
-    if (op == "_=") {
-      throw NotSupported($"{op} on a property with accessor blocks", s);
-    }
+    string op = s.Text! == "_=" ? "=" : s.Text!;   // k.seen = %rex: a weak value, given to W: as any value
     if (op == "??=") {
       var (held, prefix) = ReceiverOnce(targetNode, obj, s);
       var current = PropertyGet(held, property, scope, s);

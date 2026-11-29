@@ -1,0 +1,9 @@
+found a, users 3
+last b size 7
+root root, copy 2, users of a 5
+after the remove: a size 3, users 3, nodes in the tree 1
+end a
+end of go
+end b
+end root
+---- exit code 0 ----

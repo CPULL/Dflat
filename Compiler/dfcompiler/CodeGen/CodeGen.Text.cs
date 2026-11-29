@@ -238,6 +238,10 @@ public sealed partial class CodeGen {
     if (parts.Length == 2 && enums.TryGetValue(first, out var bitfield) && bitfield.Bitfield && scope.Find(first) == null) {
       return true;
     }
+    // Store.items.add(x), Store.tally.bump(): a static field reached through its class (spec 11.1)
+    if (parts.Length >= 2 && scope.Find(first) == null && classes.TryGetValue(first, out var owner) && FindField(owner, parts[1]) is { IsStatic: true }) {
+      return true;
+    }
     // a local variable, a field of the class being compiled, or a top-level const
     return scope.Find(first) != null || (currentClass != null && FindField(currentClass, first) != null) || globalConsts.ContainsKey(first) || globals.ContainsKey(first) || importedGlobals.ContainsKey(first)
       || (traits.ContainsKey(first) && scope.Find("this") != null);

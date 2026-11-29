@@ -1,0 +1,54 @@
+// globals with references (spec 18.9): global@ gives out its counted and weak parts with no copy, through a method (fun @T, fun &@T)
+// or the markers (@g.part, %g.part), each one under the read lock of the global; what leaves is the caller's and keeps the object
+// alive after the global lets it go; a collection of counted items comes out as a copy with one more usage of each item
+import Root
+
+class Node(string name) {
+  public readonly string name
+  public i32 size
+} atEnd { Console.log($"end {name}") }
+
+class Tree {
+  public vec<&@Node> nodes = vec<&@Node>()
+  public map<string, &@Node> byName = map<string, &@Node>()
+  public &@Node root = Node("root")
+  public %Node last
+  public fun add(&@Node n) {
+    nodes.add(&@n)
+    byName[n.name] = &@n
+    last = %n
+  }
+  public fun @Node find(string name) {
+    for n in nodes {
+      if n.name == name { return n }
+    }
+    return null
+  }
+  public fun &@Node edit(string name) { return byName[name] }
+  public fun remove(uns i) {
+    byName.removeAt(nodes[i].name)
+    nodes.removeAt(i)
+  }
+  public fun uns count() { return nodes.len }
+}
+global@ Tree tree = Tree()
+
+fun go() {
+  tree.add(Node("a"))
+  tree.add(Node("b"))
+  @Node a = tree.find("a")
+  Console.log($"found {a.name}, users {a.usersCount}")
+  &@Node b = tree.edit("b")
+  enforce b { b.size = 7 }
+  @Node r = @tree.root
+  &@Node first = @tree.nodes[0]
+  enforce first { first.size = 3 }
+  %Node w = %tree.last
+  enforce w { Console.log($"last {w.name} size {w.size}") }
+  vec<&@Node> copy = tree.nodes
+  Console.log($"root {r.name}, copy {copy.len}, users of a {a.usersCount}")
+  tree.remove(0)
+  Console.log($"after the remove: {a.name} size {a.size}, users {a.usersCount}, nodes in the tree {tree.count()}")
+}
+go()
+Console.log("end of go")

@@ -1,0 +1,8 @@
+import Root
+// a weak result is the only result of its function for now
+class Dog(string name) { }
+class Kennel {
+  @Dog boss = Dog("Boss")
+  public fun %Dog, i32 recent() { return %boss, 1 }
+}
+Kennel k = Kennel()

@@ -1,0 +1,9 @@
+import Root
+// a &%T variable takes a read/write weak reference: fun %T gives a read-only one (spec 12.7, 13.1)
+class Dog(string name) { }
+class Kennel {
+  @Dog boss = Dog("Boss")
+  public fun %Dog recent() { return %boss }
+}
+Kennel k = Kennel()
+&%Dog e = k.recent()

@@ -163,16 +163,10 @@ public sealed partial class CodeGen {
             throw NotSupported("Sized declarations (arr<T>[n] name)", member);
           }
           bool countedField = IsCountedDecl(member);   // @Dog pet, &@i32 total: a user of its object or cell, as a counted field of a class (spec 12.7)
-          if (countedField && member.Children.Any(child => child.Kind == "Property")) {
-            throw NotSupported("Replacing a counted property of a trait", member);
-          }
           var init = member.Children.FirstOrDefault(child => child.Kind is "Init" or "WeakInit");
           bool weakField = member.Children.Any(child => child.Kind == "Weak");   // %Dog seen, &%Dog writer: a weak reference, as a weak field of a class (spec 12.7)
           if (init?.Kind == "WeakInit" && !weakField) {
             throw Error($"a weak property is declared with % before its type: %Type {member.Text}", init);
-          }
-          if (weakField && member.Children.Any(child => child.Kind == "Property")) {
-            throw NotSupported("Replacing a counted or weak property of a trait", member);
           }
           if (init is { Kind: "WeakInit", Text: "default" }) {
             init = null;   // the null start of %T name is not written

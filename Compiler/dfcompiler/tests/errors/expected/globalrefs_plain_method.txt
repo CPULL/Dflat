@@ -1,0 +1,1 @@
+globalrefs_plain_method.df(9): error: global 'tree' does not give out its counted parts: declare it global@ to give out @T or %T (spec 18.9)

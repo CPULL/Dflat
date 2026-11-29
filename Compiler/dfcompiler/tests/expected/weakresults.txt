@@ -1,0 +1,9 @@
+after unused: 1
+kept: 2
+watch Boss
+after arg: 2
+reassigned: 3
+var Boss 11
+with var: 4
+end Boss
+---- exit code 0 ----

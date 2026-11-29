@@ -1,4 +1,4 @@
-Compiler version 0.0.275 alpha for version 0.0.41 of the specs 2026/11/29
+Compiler version 0.0.277 alpha for version 0.0.41 of the specs 2026/11/29
 
 Changes from the previous version -----------------------
 readAsync on FileStream (stdlib 6.8.5) gives a promise<uns?> (spec 20.18, the first promise): one I/O thread of the runtime, the buffer held until the read is done, a promise taken once; read takes &buffer; fix: f(&array) refused when f has defaults left out
@@ -36,6 +36,8 @@ readAsync on FileStream (stdlib 6.8.5) gives a promise<uns?> (spec 20.18, the fi
 0.0.273: a top-level mutex is a global of its namespace (G1, spec 20.13): the other files of the namespace use it with enforce
 0.0.274: every import is case-insensitive (spec 16.1): import root.console, import app.shapes.circle, import lib Shapes
 0.0.275: generic functions with &T parameters (f(&q)); value parameters of type char, r32 and r64 (H8, spec 11.3.3)
+0.0.276: promises of objects, arrays, tuples and function values in a branch (on p as x) and in the timeout block of a wait; &@T and &%T through the handle of a task (G2); static objects and collections written by threads, under a re-entrant lock for the whole statement (G7); weak results fun %T / fun &%T (spec 13.1), weak properties with accessor blocks, replacing a counted or weak property of a trait (H3); atEnd after a statement with locals declared with var or without a value (H13); fix: Class.staticField.method() was an unknown function; fix: var t = wait p of a tuple with objects leaked them
+0.0.277: global@, globals with references (spec 18.9): counted and weak parts given out through methods (fun @T, fun &@T, fun %T) and markers (@g.part, %g.part), the usage taken under the read lock of the global; a plain global refuses them (18.3, it let them through before); fix: top = &@n and m[k] = &@n were "feature not supported: Pointers"; fix: return n of the loop variable of a collection of counted objects gave the caller no usage of its own
 
 Done -----------------------
 
@@ -106,72 +108,43 @@ Namespaces and imports (spec 16, 2026-10-28): multi-file projects (source= main.
 Time zones: dates are UTC; z prints +0 and parses an offset
 
 Not yet -----------------------
-[ ] = to do; [n] = the build order set by the user, the lowest open number first. Built items leave this list (the git history keeps them); what is left of a built item stays here under its id
+[ ] = to do; [n] = the build order set by the user, the lowest open number first; ! = needs a decision; !! = needs a specification. Built items leave this list (the git history keeps them)
 
 Multitasking (details in Specs/specs-progress.md, Multitasking)
-   [x] G2 (0.0.243alpha) Calls through the handle: async methods of a task (fun promise<T> m(), values, strings and structs of values)
-   [x] G2 (0.0.249alpha) Promises of objects, arrays, tuples and collections (copy, or move when given away)
-   [10] G2 Left: a promise of objects in a branch (on p as x) and in a wait with a timeout block that gives a value; promises of function values; properties through the handle (design open); &@T, &%T
-   [x] P1 (0.0.242alpha) Promises: the write lock of the buffer, the error without import Root.Tasks
-   [x] P1 (0.0.248alpha) A failed promise: the exception goes to the wait (raised, or catch E on p)
-   [x] P1 (0.0.250alpha) The write lock also on swap, fill, clear and replace
-   [14] G6 Parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting)
-   [x] G1 (0.0.244alpha) Fair queues for mutex, semaphore, &@T and global locks
-   [x] G1 (0.0.271alpha) mutex: a reference that escapes the enforce (error), the warning for a blocking call inside (L1), the order of the locks (error, also nested)
-   [x] G1 (0.0.273alpha) a top-level mutex is a global of its namespace (user 2026-11-29, spec 20.13): every file of the namespace sees it; a mutex in lib.df works for the library
-   [ ] G1 Left: a mutex as a class field (not in spec 20.13; refused with "feature not supported")
-   [x] G7 (0.0.254alpha) Static strings written by threads: written under the lock, read as a copy taken under it
-   [ ] G7 Left: static objects and collections (a read holds the lock for its whole use, a method call included: the lock must be re-entrant, and the locks taken inside the method meet the open order of the locks, G1)
-   [ ] D5 (design first; parked 2026-11-26, the user designs it later) The lends that outlive the lender: the latent ownership transfer of 20.12 (tested: a thread that has a plain vec of a function that ended stops at the first use, with no message), in place of the temporary rule of the lends of a waited call (a wait past the timeout, it can make deadlocks); & parameters of the constructor of a task, Task(Filler, &buff), the example of 20.12
+   [ ]!! G2 Properties through the handle of a task (design open)
+   [14]!! G6 Parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting)
+   [ ]!! G1 A mutex as a class field (not in spec 20.13; refused with "feature not supported")
+   [ ]! G7 Static objects written by threads: a borrow kept by a declaration at the top level of the program (locked for its statement only); a lent result of a static object returned by a function (copy it, or refuse it?)
+   [ ]!! D5 (parked 2026-11-26, the user designs it later) The lends that outlive the lender: the latent ownership transfer of 20.12 (tested: a thread that has a plain vec of a function that ended stops at the first use, with no message), in place of the temporary rule of the lends of a waited call (a wait past the timeout, it can make deadlocks); & parameters of the constructor of a task, Task(Filler, &buff), the example of 20.12
    [ ] G8 hardKill() and the release of the locks of a hard-killed runnable (20.10): it needs the per-task heaps (20.12)
-   [ ] G9 asparent for tasks (20.11), per-task heaps (20.12). Promises (20.18): readAsync (0.0.241alpha) and the async methods of a task (0.0.243alpha) built; left: a failed promise. Not designed or parked: farm (20.5), pipe (20.6), chapter 21 (Process, PostOffice, MailBox), thread pool and priority
+   [ ] G9 asparent for tasks (20.11), per-task heaps (20.12)
+   [ ]!! G9 Not designed or parked: farm (20.5), pipe (20.6), chapter 21 (Process, PostOffice, MailBox), thread pool and priority
 
 What the compiler refuses ("feature not supported", "not built yet"), sorted by need; the user moves items
 
-Needed (as soon as possible)
- Classes and traits
-   [x] F5 dropped (user 2026-11-29): types are declared only at namespace level (spec 11.1); a set inside a class is a compile error (0.0.267alpha)
-   [x] F8 (0.0.266alpha) A trait as the type of the parent
-   [x] F6 (0.0.268alpha) x is Stack<i32> y (is with a generic class or trait)
-   [x] F6 (0.0.269alpha) A parent trait with placeholders (spec 11.3.4, user 2026-11-29): inherited, fixed by the child with with or left to its classes
- Tuples
-   [x] F18 (0.0.245alpha) A struct field that is a tuple of strings, objects, arrays or function values
-   [x] F18 (0.0.251alpha) string? parts of such a tuple field
-   [x] F12 (0.0.246alpha) for &x: string and string? parts of tuple items
-   [x] F12 (0.0.252alpha) for (k, &v) over custom maps (writableNext() of MapIterator); for &x over items with function and tuple parts
-   [x] F12 (0.0.270alpha) &fun and struct-of-objects parts of tuple items in for loops (for (&fun f, ...), &Pet p, x.0 = Pet(...)); counted and weak parts wait for tuple types that hold them ((@T, i32) is refused everywhere)
-   [x] F19 (0.0.247alpha) ->t.0 and ->t of a local tuple
-   [x] F19 (0.0.253alpha) ->t.0 on a tuple field and on a & tuple parameter
-   [x] F19 (0.0.270alpha) i32 n, string s = make() with a tuple result, a, b = ->t (the owned parts move)
-
 Nice to have (when there is time)
  Classes and traits
-   [x] H1 (0.0.255alpha) A lent string result of a hooked method (executeBefore / executeAfter)
-   [ ] H2 A trait whose constructors do not all chain
-   [x] H3 (0.0.256alpha) &obj.prop through a copy written back by W:; op= and ++ on a property of a new object
-   [ ] H3 Left: replacing a counted or weak property of a trait; weak properties with accessor blocks (a weak result type does not parse)
-   [x] H4 (0.0.257alpha) A whole field group assigned through an expression receiver (f().pos = ..., boxes[i].pos = ...): the receiver is evaluated once
+   [ ]! H2 A trait whose constructors do not all chain (spec 11.2 gives no rule)
+   [ ] H3 A weak result among several results (fun %T, i32 f())
  Counted and weak
-   [x] H5 (0.0.259alpha) Top-level counted values used by functions; counted variables from several results were already built (refcountmulti), the misleading refusal of a, b, c = f(), 1 removed
-   [ ] H5 Left, needs a decision: = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
-   [x] H5 (0.0.261alpha) copyFrom on a collection of counted objects
-   [ ] H5 Left: @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning); _= is no longer in the spec (weak marker %), the item is obsolete
+   [ ]! H5 = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
+   [ ]!! H5 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
  Values
-   [ ] F17 Set values: a string or object member inside a tuple or a collection; read as an object or a tuple type; keys of sets whose members are not exact natives
-   [ ] H14 Enums with struct values
- Lambdas and functions
-   [x] H6 (0.0.262alpha) A call straight out of a tuple part: by name or position, on a variable, a field, a result, an item
+   [ ]! F17 Set values: a string or object member inside a tuple or a collection; read as an object or a tuple type; keys of sets whose members are not exact natives
+   [ ]!! H14 Enums with struct values
  Generics
-   [x] H8 (0.0.275alpha) a generic function with &T parameters is called (f(&q)); value parameters of type char, r32 and r64; a constraint that is not a name is a compile error (spec 11.3.1); checked: where on a placeholder, generic-trait constraints and a generic call on an expression already worked
-   [ ] H8 Left: value parameters of r16, r128 and dec (the types do not exist yet); where on "another type expression" (spec 11.3.1 names it, with no example: needs a design)
+   [ ] H8 Value parameters of r16, r128 and dec (the types do not exist yet)
+   [ ]!! H8 where on "another type expression" (spec 11.3.1 names it, with no example)
  Globals and compiled libraries
    [ ] H9 Several targets on fields of two globals in one statement
    [ ] H10 Compiled libraries: the traits of a library class, the fields of a library global, non-constant defaults in the interface
+   [ ]! H15 global@ (18.9): the lock of a part ranks after the lock of its global (calling the global while holding the lock of one of its parts: raise at once, a compile error when visible); not written in the spec yet
+   [ ]! H16 12.7 "a read without the lock sees a valid state": a string field of a &@T object read without the lock while another thread replaces it (the old text is freed); check the runtime, decide the rule
  Pointers and handles
-   [ ] H11 Pointers to collections, strings, string variables, fields of objects, list items, structs that hold strings or objects; pointers inside collections and tuples; a pointer stored outside a variable; pointer fields; a pointer to a const that is not a literal; bounds in parameter and result types
-   [ ] H12 Handles inside tuples or collections; the other handle parameter forms
+   [ ]!! H11 Pointers to collections, strings, string variables, fields of objects, list items, structs that hold strings or objects; pointers inside collections and tuples; a pointer stored outside a variable; pointer fields; a pointer to a const that is not a literal; bounds in parameter and result types
+   [ ]! H12 Handles inside tuples or collections; the other handle parameter forms
  Statements
-   [ ] H13 atEnd after a statement: its locals declared with var or without a value
+   [ ] H13 atEnd after a statement: var among several targets (var a, var b = two()), var of a counted or weak value
 
 Not now
    [ ] i128, i256, u128, u256, r16, r128; literals wider than 64 bits

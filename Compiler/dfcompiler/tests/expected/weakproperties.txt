@@ -1,0 +1,12 @@
+at start: gone, writes 0
+seen Rex
+reads 2, writes 1, weak references 4, level 5
+var Rex, check Rex
+end Rex
+wolves: Alpha / Beta, reads 3, writes 1
+through the trait: Beta / Beta, reads 6, writes 2
+got Beta, seen Beta
+lions: Alpha / gone, users of alpha 2, users of beta 3, weak references of beta 2
+end Beta
+end Alpha
+---- exit code 0 ----

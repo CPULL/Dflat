@@ -139,7 +139,8 @@ public sealed partial class CodeGen {
     if (typeNode is { Kind: "Type", Text: "var" }) {
       var init = decl.Children.FirstOrDefault(child => child.Kind == "Init")?.Children[0];
       return init is { Kind: "Tuple" } && init.Children.Any(item => item.Kind is "List" or "Name" or "Copy" or "Gift" or "Call" or "Member" or "Index" or "Tuple" or "CountedOf" or "WeakOf")
-        || init is { Kind: "Call" } && CalleesOf(init) is { Count: > 0 } callees && callees.All(f => f.Node.Line < LibraryLine && TupleHoldsArrays(f.Ret));
+        || init is { Kind: "Call" } && CalleesOf(init) is { Count: > 0 } callees && callees.All(f => f.Node.Line < LibraryLine && TupleHoldsArrays(f.Ret))
+        || init is { Kind: "Wait" } && !WaitedLentCall(init);   // var r = wait p: what a task or a promise gives is the waiter's (the drop checks the type)
     }
     return typeNode is { Kind: "TupleType" or "ResolvedType" } && TryResolveType(typeNode) is string type && TupleHoldsArrays(type)
       || typeNode is { Kind: "Nullable" } && TryResolveType(typeNode) is string nullable && IsOwningNullableTuple(nullable);   // (Dog, i32)? t

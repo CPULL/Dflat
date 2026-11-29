@@ -1,0 +1,1 @@
+weakresult_readonly.df(9): error: this value is a read-only weak reference (%Dog): a &%Dog takes one from fun &%Dog or a &%Dog property (spec 12.7)

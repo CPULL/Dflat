@@ -36,7 +36,6 @@ Option names are not case sensitive. The arguments after `CL:`, file names and p
 
 ## Other options to be checked
 - `--lazy-statics` initialize the static properties of a class when they are first used. By default all of them are initialized at program start, in declaration order (spec 11.1.2).
-- `--force-lib` build a folder as a library even when its root file would make it an executable. The root file is the first one found of `program.df`, `main.df`, `lib.df`, and `lib.df` makes a library (spec 19). Not built.
 - `--no-exceptions` build for a target without exceptions, for example a C64: the `catch` blocks are ignored, a silent exception falls back to its silent behavior and a non-silent exception ends the program (spec 15.6). It could be a property of the target instead of an option.
 - Split of `int` and `uns` by use (calculation, memory offsets, file offsets), before 0.1.0 (stdlib 6.9): this may mean several size options.
 
@@ -44,7 +43,6 @@ Option names are not case sensitive. The arguments after `CL:`, file names and p
 - Warnings (spec 19.3): showing only up to a level and making warnings errors. Suppressing is covered by `--suppresswarning`.
 - Conditional compilation: the preprocessor of spec 19.1 (`##define`, `##if`, ...). The symbols are defined in the source with `##define`; the variables set by the compiler come from the options listed in "Preprocessor variables".
 - Locale: an open item. The number formats have an `l` for locale, and the default is culture-invariant.
-- DateTime library: import path and timezone database, "to be defined".
 - Root file and root namespace: which file starts the program, and the name of the root namespace (`namespace local` is built from the folder path).
 
 ## Preprocessor variables

@@ -1,0 +1,46 @@
+// atEnd after a statement (spec 14.2, form 3) with locals declared with var or without a value: the atEnd sees them; var takes the type
+// of its value, a declaration without a value starts at the zero value of its type each time it is reached
+import Root
+
+class Dog(string name) {
+  public string name
+} atEnd { Console.log($"  end {name}") }
+
+fun Dog make(string n) { return Dog(n) }
+
+fun run(bool take) {
+  if take {
+    var d = Dog("Rex")
+    var label = "dog " + d.name
+    var count = 3
+    i32 tries
+    string note
+    vec<i32> seen
+    tries = 2
+    note = "noted"
+    seen = [1, 2]
+  } else {
+    var count = 7
+  } atEnd {
+    Console.log($"  atEnd: {d?.name ?? "none"} '{label}' {count} {tries} '{note}' {seen?.len ?? 0}")
+  }
+}
+
+fun loop() {
+  int total = 0
+  for i in 0..3 {
+    int stride
+    var made = make($"pup{i}")
+    stride = i * 10
+    total += stride
+  } atEnd {
+    Console.log($"  after the loop: {made?.name ?? "none"} stride {stride}, total {total}")
+  }
+}
+
+Console.log("taken:")
+run(true)
+Console.log("not taken:")
+run(false)
+Console.log("loop:")
+loop()

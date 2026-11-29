@@ -1,0 +1,8 @@
+import Root
+// a plain global does not share its parts: %g.part needs global@ (spec 18.3, 18.9)
+class Node(string name) { }
+class Tree {
+  public &@Node root = Node("root")
+}
+global Tree tree = Tree()
+%Node w = %tree.root

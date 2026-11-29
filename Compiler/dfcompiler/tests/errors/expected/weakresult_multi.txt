@@ -1,0 +1,1 @@
+weakresult_multi.df(6): error: feature not supported: A weak result among several results (spec 13.1)

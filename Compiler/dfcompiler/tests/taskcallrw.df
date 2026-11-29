@@ -1,0 +1,48 @@
+// read/write counted and weak references through the handle of a task (spec 20.12, 12.7): &@T and &%T give the method a read/write
+// usage or weak reference, which writes inside enforce; posted, waited and async calls
+import Root
+import Root.Tasks
+
+class Dog(string name) {
+  public string name
+  public i32 level
+} atEnd { Console.log($"end {name}") }
+
+class Trainer {
+  public fun train(&@Dog d) {
+    enforce d { d.level++ }
+  }
+  public fun i32 heal(&%Dog d) {
+    enforce d { d.level += 10 } else { Console.log("heal: gone") }
+    return 1
+  }
+  public fun promise<i32> trainAsync(&@Dog d, i32 by) {
+    enforce d { d.level += by }
+    return by
+  }
+  public fun promise<string> renameAsync(&%Dog d, string to) {
+    enforce d {
+      d.name = to
+      return "renamed"
+    } else {
+      return "gone"
+    }
+  }
+  fun taskRun() { wait 300 }
+}
+
+fun go() {
+  Task<Trainer> t = Task(Trainer).start()
+  &@Dog max = Dog("Max")
+  t.train(&@max)
+  i32 healed = wait t.heal(&%max) timeout 5000
+  promise<i32> p = t.trainAsync(&@max, 5)
+  i32 by = wait p timeout 5000
+  promise<string> q = t.renameAsync(&%max, "Maximus")
+  string said = wait q timeout 5000
+  enforce max { Console.log($"{max.name} level {max.level}: {healed} {by} {said}") }
+  Console.log($"users {max.usersCount}, weak {max.weakrefsCount}")
+  wait t timeout 5000
+  Console.log("end of go")
+}
+go()

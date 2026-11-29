@@ -225,9 +225,6 @@ public sealed partial class CodeGen {
           fn!.Decls.Append($"  uint64_t {keep} = 0;\n  (void){keep};\n");
           if (branch.Text != null) {
             PromiseValueCode(keep, waited.Type, branch);   // the type of the value is one that is built
-            if (AsyncOwnedType(PromiseValueType(waited.Type)) && PromiseValueType(waited.Type) != "string") {
-              throw Error($"on {target.Text} as {branch.Text}: a promise of {DisplayName(PromiseValueType(waited.Type))} in a branch is not built yet; take it with var x = wait {target.Text} timeout n (spec 20.18)", branch);
-            }
           }
         }
         if (waited.Type == "Token" && branch.Text != null) {
@@ -311,10 +308,12 @@ public sealed partial class CodeGen {
       sb.Append($"{Pad(indent)}{fired} = {pick};\n");
       inner.Vars[s.Text] = new VarInfo("Signal", fired, true);
     } else if (IsPromise(waitedType) && s.Text != null) {
-      // on p as n: the value of the promise, read first (the block may give the variable a new promise)
+      // on p as n: the value of the promise, read first (the block may give the variable a new promise); the variable owns it (spec 20.18)
       string value = PromiseValueCode($"df_wprom{code.Id}_{code.FirstSlot}", waitedType, s);
-      var read = Synthetic("CValue", s, value).Add(Synthetic("Type", s, PromiseValueType(waitedType)));
-      wrapped.Add(Synthetic("Decl", s, s.Text).Add(Synthetic("Type", s, "var")).Add(Synthetic("Init", s).Add(read)));
+      var read = Synthetic("Wait", s).Add(target).Add(Synthetic("WaitTaken", s, value));
+      string valueType = PromiseValueType(waitedType);
+      var declType = IsFunType(valueType) ? Synthetic("ResolvedType", s, valueType) : Synthetic("Type", s, "var");   // a function value is declared with its type (13.3.2)
+      wrapped.Add(Synthetic("Decl", s, s.Text).Add(declType).Add(Synthetic("Init", s).Add(read)));
     } else if (waitedType == "SignalGroup" && s.Text != null) {
       var typed = SignalOfHandle($"df_ws_fired({code.Set}, {code.Won}, {code.Member})", s);
       wrapped.Add(Synthetic("Decl", s, s.Text).Add(Synthetic("Type", s, "var")).Add(Synthetic("Init", s).Add(typed)));

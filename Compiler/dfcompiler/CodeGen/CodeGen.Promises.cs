@@ -95,9 +95,9 @@ public sealed partial class CodeGen {
     }
   }
 
-  // what a promise carries (spec 20.18): any type but counted and weak values and what holds them; function values are not built yet
-  bool AsyncValueType(string t) => !HoldsCountedOrWeak(t) && !IsFunType(t) && !IsValueLend(t)
-    && (TaskCallValueType(t) || t.EndsWith("?") && TaskCallValueType(t[..^1]) || IsClass(t) || IsArr(t) || IsTuple(t) && TupleElems(t).All(e => AsyncValueType(e.Type)) || IsStruct(t));
+  // what a promise carries (spec 20.18): any type but counted and weak values and what holds them; a function value is a usage of its own
+  bool AsyncValueType(string t) => !HoldsCountedOrWeak(t) && !IsValueLend(t)
+    && (TaskCallValueType(t) || IsFunType(t) || t.EndsWith("?") && TaskCallValueType(t[..^1]) || IsClass(t) || IsArr(t) || IsTuple(t) && TupleElems(t).All(e => AsyncValueType(e.Type)) || IsStruct(t));
 
   // @T, %T, and the classes, tuples and structs that hold them: never in a promise (spec 20.18)
   bool HoldsCountedOrWeak(string t, int depth = 0) {
@@ -120,7 +120,7 @@ public sealed partial class CodeGen {
   }
 
   // a value the waiter owns: it is new, the promise gave it away
-  bool AsyncOwnedType(string t) => t == "string" || IsClass(t) || IsArr(t) || IsTuple(t) && TupleHoldsArrays(t) || StructHoldsObjects(t);
+  bool AsyncOwnedType(string t) => t == "string" || IsFunType(t) || IsClass(t) || IsArr(t) || IsTuple(t) && TupleHoldsArrays(t) || StructHoldsObjects(t);
 
   // the value an async method puts in its promise: a copy, unless the method gives it away (a new object, ->x: spec 20.18)
   string AsyncResultCopy(FunSig f, string place, Node at) {
@@ -165,10 +165,16 @@ public sealed partial class CodeGen {
       var fallback = ExprOf(defaultNode.Children[0], scope, ret);
       string note = NewTemp();
       string waitCode = WaitOne(n, waited, "NULL, 0", timeoutNode, null, fired, scope, note);
-      if (AsyncOwnedType(ret) && ret != "string") {
-        throw Error($"the timeout block of a wait on a promise of {DisplayName(ret)} is not built yet: write the wait with a timeout only (spec 20.18)", defaultNode);
+      string other = Convert(fallback, ret, defaultNode);
+      if (AsyncOwnedType(ret) && !fallback.Fresh && fallback.Type != "null" && !IsStaticStr(other)) {
+        // the waiter owns what the wait gives: a value the block lends is copied (an object is cloned, spec 12.6)
+        if (IsClass(ret) && NotClonableReason(ObjInfo(ret)) is string reason) {
+          throw Error($"the timeout block lends a {DisplayName(ret)}, and the wait gives a value of its own: {DisplayName(ret)} cannot be cloned, {reason}; give a new one or ->x (spec 20.18)", defaultNode);
+        }
+        cloneUsed = true;
+        other = CloneValue(other, ret, defaultNode);
       }
-      return new Expr($"({{ {start}const df_descriptor* {note} = NULL; {waitCode} {take}if (!{fired}) {{ {slot} = {Convert(fallback, ret, defaultNode)}; }} {slot}; }})", ret, AsyncOwnedType(ret));
+      return new Expr($"({{ {start}const df_descriptor* {note} = NULL; {waitCode} {take}if (!{fired}) {{ {slot} = {other}; }} {slot}; }})", ret, AsyncOwnedType(ret));
     }
     if (WaitNoteFlag(n) is string flag) {
       string silent = NewTemp();

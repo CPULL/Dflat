@@ -1,0 +1,5 @@
+Maximus level 16: 1 5 renamed
+users 1, weak 0
+end of go
+end Maximus
+---- exit code 0 ----

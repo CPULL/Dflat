@@ -1175,10 +1175,40 @@ public sealed partial class CodeGen {
       if (CalleesOf(call) is { Count: > 0 } callees && callees.All(f => f.RetWritable)) {
         node.Add(Synthetic("ReadWrite", node));   // var x = make() with fun &@T make(): x is &@T
       }
+    } else if (node.Kind == "Decl" && !node.Children.Any(child => child.Kind == "Weak") && node.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind)) is { Kind: "Type", Text: "var", Children.Count: 0 }
+        && node.Children.FirstOrDefault(child => child.Kind == "Init") is { Children: [{ Kind: "Call" or "Member" } weakValue] } weakInit
+        && (weakValue.Kind == "Call" ? CallReturnsWeak(weakValue) : WeakPropertiesNamed(weakValue.Text) is { Count: > 0 })) {
+      // var w = k.recent() where every function of that name returns %T, var w = k.seen where every property of that name is weak: w is a
+      // weak variable; &%T with fun &%T or a &%T property (spec 13.1, 11.1.4, 12.7)
+      node.Add(Synthetic("Weak", node));
+      weakInit.Kind = "WeakInit";
+      bool readWrite = weakValue.Kind == "Call" ? CalleesOf(weakValue) is { Count: > 0 } weakCallees && weakCallees.All(f => f.RetWritable)
+        : WeakPropertiesNamed(weakValue.Text)!.All(f => f.IsWritable);
+      if (readWrite) {
+        node.Add(Synthetic("ReadWrite", node));
+      }
     }
     foreach (var child in node.Children) {
       LowerCountedVars(child);
     }
+  }
+
+  // the instance fields of that name in the classes and traits of the program, when all of them are weak (else null)
+  List<FieldInfo>? WeakPropertiesNamed(string? name) {
+    if (name == null) {
+      return null;
+    }
+    var named = classes.Values.Concat(traits.Values).SelectMany(c => c.Fields).Where(f => f.Name == name && !f.IsStatic && f.Owner.Node.Line < LibraryLine).ToList();
+    return named.Count > 0 && named.All(f => f.IsWeak) ? named : null;
+  }
+
+  bool CallReturnsWeak(Node call) {
+    var callee = call.Children[0];
+    if (callee.Kind is not ("Name" or "Member") || callee.Text == null) {
+      return false;
+    }
+    var candidates = funs.Values.SelectMany(list => list).Where(f => !f.IsCtor && !f.IsInit && (f.Name == callee.Text || f.Name.EndsWith("." + callee.Text))).ToList();
+    return candidates.Count > 0 && candidates.All(f => IsWeakType(f.Ret));
   }
 
   bool CallReturnsCounted(Node call) {
@@ -1220,7 +1250,8 @@ public sealed partial class CodeGen {
       value = value.Children[0];
     }
     if (value.Kind == "RawField" && currentClass != null && FindField(currentClass, value.Text!) is { IsCounted: true } storage) {
-      return new CountedRefInfo($"self->{storage.CName}", storage.Type, storage.Name, null, storage);   // field in the accessors of a counted property
+      // field in the accessors of a counted property (of a trait: the default accessors of a replaced trait property, spec 11.2)
+      return new CountedRefInfo(currentClass.IsTrait ? TraitFieldCode("self", storage) : $"self->{storage.CName}", storage.Type, storage.Name, null, storage);
     }
     if (value.Kind == "Name") {
       var variable = scope.Find(value.Text!);
@@ -1363,7 +1394,8 @@ public sealed partial class CodeGen {
         throw Error($"'{counted.Name}' is a {counted.Type}, not a {type}", at);
       }
       CheckWritableSource(counted, writable, at);
-      return counted.Variable != null ? TakeUsage(counted.Variable) : $"df_rc_use({counted.Code})";
+      // a local gives its usage; a loop variable reads the usage of the collection: the caller gets one more (return n inside for n in c)
+      return counted.Variable is { BorrowsUsage: false, LoopVar: false } ? TakeUsage(counted.Variable) : $"df_rc_use({counted.Code})";
     }
     return CountedValue(value, scope, type, false, at, writable);
   }
@@ -1393,6 +1425,9 @@ public sealed partial class CodeGen {
   bool GivesWritableUsage(Node value, Scope scope) {
     if (value.Kind == "CValue") {
       return true;   // made by the compiler: the read/write usage that enforce takes of a &%T
+    }
+    if (value.Kind == "GlobalShare") {
+      return CountedRef(value.Children[0], scope) is CountedRefInfo part && IsWritableRef(part);   // &@g.part of a global with references (spec 18.9)
     }
     if (value.Kind != "Call") {
       return false;
@@ -1623,6 +1658,9 @@ public sealed partial class CodeGen {
   // the code of the counting block a counted variable or field receives: a new object starts a block (1 user), another counted variable or
   // field adds a user, null holds nothing
   string CountedValue(Node value, Scope scope, string type, bool marked, Node at, bool writable = false) {
+    if (value is { Kind: "WritableAddressOf", Children: [{ Kind: "CountedOf" } readWrite] }) {
+      value = readWrite;   // top = &@n, m[k] = &@n: the marker of a read/write usage (spec 12.7, 13.1)
+    }
     if (CountedPropertyUsage(value.Kind == "CountedOf" && value.Children.Count == 1 ? value.Children[0] : value, scope, type, writable, at) is string usage) {
       return usage;   // @Dog b = k.boss, keep(@k.boss): the usage that R: gives (spec 11.1.4)
     }
@@ -1890,12 +1928,16 @@ public sealed partial class CodeGen {
     if (TuplePartRef(value, scope, false) is CountedRefInfo part) {
       return part;   // t.1 of a (Dog, %Dog) tuple (spec 3.2)
     }
+    if (value.Kind == "RawField" && currentClass != null && FindField(currentClass, value.Text!) is { IsWeak: true } storage) {
+      // field in the accessors of a weak property: its storage (spec 11.1.4)
+      return new CountedRefInfo(RawFieldLValue(value).Code, storage.Type, storage.Name, null, storage);
+    }
     if (value.Kind == "Name") {
       var variable = scope.Find(value.Text!);
       if (variable != null) {
         return variable.IsWeak ? new CountedRefInfo(variable.CName, variable.Type, value.Text!, variable, null) : null;
       }
-      if (currentClass != null && scope.Find("this") != null && FindField(currentClass, value.Text!) is { IsWeak: true, IsStatic: false } own) {
+      if (currentClass != null && scope.Find("this") != null && FindField(currentClass, value.Text!) is { IsWeak: true, IsStatic: false, HasAccessors: false } own) {
         string ownPlace = currentClass.IsTrait ? TraitFieldCode("self", own) : $"self->{own.CName}";   // a weak property in the code of its trait
         return new CountedRefInfo(ownPlace, own.Type, value.Text!, null, own);
       }
@@ -1917,8 +1959,8 @@ public sealed partial class CodeGen {
       } catch (CompileException) {
         return null;
       }
-      if (!IsClass(owner.Type) || FindField(ObjInfo(owner.Type), value.Text) is not { IsWeak: true, IsStatic: false } field) {
-        return null;
+      if (!IsClass(owner.Type) || FindField(ObjInfo(owner.Type), value.Text) is not { IsWeak: true, IsStatic: false, HasAccessors: false } field) {
+        return null;   // a weak property with accessor blocks goes through R: and W: (spec 11.1.4)
       }
       var stored = ObjectField(owner, value.Text, value, true);
       return new CountedRefInfo(stored.Code, field.Type, value.Text, null, field);
@@ -1929,11 +1971,25 @@ public sealed partial class CodeGen {
   // the counting block a weak reference receives (one more weak reference on it): _x of a counted variable or field, another weak reference
   // (copied without enforce), or null
   string WeakValue(Node value, Scope scope, string type, Node at, bool writable = false) {
+    if (value is { Kind: "WritableAddressOf", Children: [{ Kind: "WeakOf" } readWriteWeak] }) {
+      value = readWriteWeak;   // w = &%x: the marker of a read/write weak reference (spec 12.7, 13.1)
+    }
     if (value.Kind == "Null") {
       return "NULL";
     }
     if (value.Kind == "CValue") {
       return value.Text!;   // made by the compiler: the weak binding of a type check (spec 12.7)
+    }
+    if (value.Kind == "WeakOf" && value.Children[0] is { Kind: "GlobalShare" } sharedPart) {
+      // %g.part of a global with references: the weak reference taken under the lock of the global (spec 18.9)
+      var part = ExprOf(sharedPart, scope);
+      if (!IsSubtype(part.Type[1..], type)) {
+        throw Error($"this part is a {DisplayName(part.Type[1..])}, not a {DisplayName(type)}", at);
+      }
+      if (writable && !((CountedRef(sharedPart.Children[0], scope) ?? WeakRef(sharedPart.Children[0], scope)) is CountedRefInfo partRef && IsWritableRef(partRef))) {
+        throw Error($"this part is read-only (@{DisplayName(type)} or %{DisplayName(type)}): a &%{DisplayName(type)} takes a read/write one (spec 12.7)", at);
+      }
+      return part.Code;
     }
     if (value.Kind == "WeakOf") {
       var target = value.Children[0];
@@ -1954,10 +2010,49 @@ public sealed partial class CodeGen {
       CheckWritableSource(weak, writable, at);
       return $"df_rc_weak({weak.Code})";
     }
+    if (value.Kind is "Call" or "Paren" or "Member" or "Name" && WeakResult(value, scope) is var (result, resultWritable)) {
+      // k.recent(), k.seen (R: of a weak property): the weak reference the call gives is the receiver's (spec 13.1, 11.1.4)
+      if (!IsSubtype(result.Type[1..], type)) {
+        throw Error($"this value is a %{DisplayName(result.Type[1..])}, not a %{DisplayName(type)}", at);
+      }
+      if (writable && !resultWritable) {
+        throw Error($"this value is a read-only weak reference (%{DisplayName(type)}): a &%{DisplayName(type)} takes one from fun &%{DisplayName(type)} or a &%{DisplayName(type)} property (spec 12.7)", at);
+      }
+      return result.Code;
+    }
     if (CountedRef(value, scope) is CountedRefInfo counted) {
       throw Error($"a weak reference is made with the marker: %{counted.Name} (spec 12.7)", at);
     }
-    throw Error("a weak reference takes %x of a counted object, another weak reference or null (spec 12.7)", at);
+    throw Error("a weak reference takes %x of a counted object, another weak reference, a call that gives one or null (spec 12.7)", at);
+  }
+
+  // the weak reference a call gives (fun %T), or null when the value is not one
+  (Expr Value, bool Writable)? WeakResult(Node value, Scope scope) {
+    var inner = value.Kind == "Paren" && value.Children.Count == 1 ? value.Children[0] : value;
+    if (inner.Kind is "Member" or "Name") {
+      // a weak property with accessor blocks: its R: (spec 11.1.4)
+      FieldInfo? property = null;
+      if (inner.Kind == "Name" && scope.Find(inner.Text!) == null && currentClass != null) {
+        property = FindField(currentClass, inner.Text!);
+      } else if (inner.Kind == "Member" && inner.Children.Count == 1) {
+        try {
+          var owner = ExprOf(inner.Children[0], scope);
+          property = IsClass(owner.Type) ? FindField(ObjInfo(owner.Type), inner.Text!) : null;
+        } catch (CompileException) {
+          return null;
+        }
+      }
+      if (property is not { IsWeak: true, HasAccessors: true }) {
+        return null;
+      }
+      var read = ExprOf(inner, scope);
+      return IsWeakType(read.Type) ? (read, property.IsWritable) : null;
+    }
+    if (inner.Kind != "Call" || !(CalleesOf(inner) is { Count: > 0 } callees && callees.All(f => IsWeakType(f.Ret)))) {
+      return null;
+    }
+    var got = ExprOf(inner, scope);
+    return IsWeakType(got.Type) ? (got, callees.All(f => f.RetWritable)) : null;
   }
 
   // w = value for a weak variable, parameter or field: the new block is taken before the old one is let go

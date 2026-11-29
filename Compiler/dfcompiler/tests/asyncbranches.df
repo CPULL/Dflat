@@ -1,0 +1,100 @@
+// promises of objects, arrays, tuples and function values in a branch (on p as x) and in the timeout block of a wait (spec 20.18): the
+// waiter owns what it takes; a value the timeout block lends is copied
+import Root
+import Root.Tasks
+
+class Dog(string name) {
+  public fun string get_label() { return name }
+  public fun rename(string to) { name = to }
+} atEnd { Console.log($"end {name}") }
+
+class Kennel {
+  Dog keeper = Dog("Keeper")
+  public fun promise<Dog> newAsync(string name) {
+    return Dog(name)
+  }
+  public fun promise<Dog> keeperAsync() {
+    return keeper
+  }
+  public fun promise<arr<i32>> numbersAsync(i32 n) {
+    arr<i32> made = arr<i32>[n]
+    for i in 0..n { made[i] = i * i }
+    return ->made
+  }
+  public fun promise<(Dog, string)> pairAsync() {
+    return (Dog("Pair"), "two")
+  }
+  public fun promise<vec<string>> namesAsync() {
+    vec<string> names = ["a", "b", "c"]
+    return ->names
+  }
+  public fun promise<i32(i32)> adderAsync(i32 k) {
+    return (i32 x; k!) { x + k }
+  }
+  public fun promise<string()> greeterAsync(string who) {
+    return (; who!) { $"hello {who}" }
+  }
+  fun taskRun() {
+    wait 300
+    Console.log($"keeper in the task: {keeper.label}")
+  }
+}
+
+fun go() {
+  Task<Kennel> t = Task(Kennel).start()
+
+  // branches: the variable owns the value
+  promise<Dog> made = t.newAsync("Rex")
+  wait
+    on made as d { Console.log($"branch: {d.label}") }
+    timeout 5000 { Console.log("none") }
+  promise<Dog> kept = t.keeperAsync()
+  wait
+    on kept as k {
+      k.rename("Copy")
+      Console.log($"branch copy: {k.label}")
+    }
+    timeout 5000 { Console.log("none") }
+  promise<arr<i32>> nums = t.numbersAsync(4)
+  wait
+    on nums as a { Console.log($"branch array: {a.len} {a[3]}") }
+    timeout 5000 { Console.log("none") }
+  promise<(Dog, string)> pair = t.pairAsync()
+  wait
+    on pair as p { Console.log($"branch tuple: {p.0.label} {p.1}") }
+    timeout 5000 { Console.log("none") }
+  promise<vec<string>> names = t.namesAsync()
+  wait
+    on names as all { Console.log($"branch vec: {all.len} {all[2]}") }
+    timeout 5000 { Console.log("none") }
+
+  // the timeout block: a new value, or a copy of a lent one; a promise taken already gives the block at once
+  Dog fallback = Dog("Fallback")
+  promise<Dog> late = t.newAsync("Late")
+  Dog got = wait late timeout 5000 { fallback }
+  Console.log($"value: {got.label}")
+  Dog again = wait late timeout 5000 { fallback }
+  again.rename("FallbackCopy")
+  Console.log($"timeout block: {again.label}, the original: {fallback.label}")
+  Dog fresh = wait late timeout 5000 { Dog("Fresh") }
+  Console.log($"timeout block: {fresh.label}")
+  arr<i32> spare = [7, 8]
+  arr<i32> taken = wait nums timeout 5000 { spare }
+  taken[0] = 70
+  Console.log($"array block: {taken[0]}, the original: {spare[0]}")
+
+  // function values
+  promise<i32(i32)> add = t.adderAsync(10)
+  i32(i32) f = wait add timeout 5000
+  Console.log($"fun: {f(5)}")
+  promise<string()> greet = t.greeterAsync("Rex")
+  wait
+    on greet as g { Console.log($"branch fun: {g()}") }
+    timeout 5000 { Console.log("none") }
+  i32(i32) other = wait add timeout 5000 { (i32 x) { x * 2 } }
+  Console.log($"fun block: {other(5)}")
+
+  wait t timeout 5000
+  Console.log("end of go")
+}
+go()

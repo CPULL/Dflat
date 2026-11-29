@@ -1,0 +1,9 @@
+import Root
+// a plain global gives out copies: a counted result of a method called from outside needs global@ (spec 18.3, 18.9)
+class Node(string name) { }
+class Tree {
+  vec<&@Node> nodes = vec<&@Node>()
+  public fun @Node first() { return nodes[0] }
+}
+global Tree tree = Tree()
+@Node n = tree.first()

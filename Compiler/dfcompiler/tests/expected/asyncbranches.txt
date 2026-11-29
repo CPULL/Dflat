@@ -1,0 +1,23 @@
+branch: Rex
+end Rex
+branch copy: Copy
+end Copy
+branch array: 4 9
+branch tuple: Pair two
+end Pair
+branch vec: 3 c
+value: Late
+timeout block: FallbackCopy, the original: Fallback
+timeout block: Fresh
+array block: 70, the original: 7
+fun: 15
+branch fun: hello Rex
+fun block: 10
+keeper in the task: Keeper
+end of go
+end Fresh
+end FallbackCopy
+end Late
+end Fallback
+end Keeper
+---- exit code 0 ----

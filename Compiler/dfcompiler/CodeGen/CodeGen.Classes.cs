@@ -495,7 +495,8 @@ public sealed partial class CodeGen {
             IsWritable = member.Children.Any(child => child.Kind == "ReadWrite"),
             ImportedSymbol = isStatic ? member.Children.FirstOrDefault(child => child.Kind == "Imported")?.Text : null,   // from a .dfi (spec 15.8)
             Library = isStatic && LibraryBuild != null && SourceMap.LibraryOf(member.Line) == LibraryBuild ? LibraryBuild : null,
-            Init = init?.Children[0]
+            // the null start of a weak property is not written: it is no start value for W: (spec 11.1.4)
+            Init = init is { Kind: "WeakInit", Text: "default" } && member.Children.Any(child => child.Kind == "Property") ? null : init?.Children[0]
           };
           if (countedField && !IsClass(type) && !IsCountedValueType(type)) {
             throw NotSupported(IsCountedValueType(type) ? $"Counted values (@{type}) as fields, results and items (only variables and parameters for now, spec 12.7)" : $"Counted values of type {type} (spec 12.7)", member);

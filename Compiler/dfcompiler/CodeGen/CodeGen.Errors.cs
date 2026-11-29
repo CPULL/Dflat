@@ -255,6 +255,8 @@ public sealed partial class CodeGen {
   // ---------------------------------------------------------------- frames
 
   Frame PrepareFrame(List<Node> statements, Scope parentScope, FrameKind kind) {
+    ResolveAtEndVarTypes(statements, parentScope);   // var x = e moved before a statement with an atEnd (CodeGen.TrailingAtEnd.cs)
+    statements = LockStaticUses(statements, parentScope, kind);   // the statics of objects written by threads (G7, CodeGen.StaticLocks.cs)
     statements = LowerDestructuredResults(statements.Select(statement => statement.Kind == "AtEndOf" ? NormalizeAtEndOf(statement) : statement).ToList());
     tempCounter++;
     var frame = new Frame(tempCounter, kind, frames.Count > 0 ? frames.Peek() : null, parentScope);
@@ -331,6 +333,10 @@ public sealed partial class CodeGen {
       if (IsCountedType(type)) {
         type = CountedBase(type);   // var x = make() with a counted result: a counted variable of the plain type (spec 12.7)
       }
+      bool weakResult = IsWeakType(type);
+      if (weakResult) {
+        type = type[1..];   // var w = k.recent() with a weak result: a weak variable, read/write when the call gives &%T (spec 13.1, 12.7)
+      }
       if (decl.Children.Any(child => child.Kind == "ReadWrite") && !IsCountedDecl(decl) && !decl.Children.Any(child => child.Kind is "Weak" or "WeakInit")
           && LendsAsAddress(type)) {
         // &i32 s = f(): the variable is the place it lends, through a pointer (spec 13.1.1)
@@ -347,7 +353,7 @@ public sealed partial class CodeGen {
       }
       frame.Hoisted[name] = StringVar(new VarInfo(type, $"v_{name}_{frame.Id}", isConst) {
         Own = declOwner.TryGetValue(decl, out bool owns) && owns,
-        IsWeak = decl.Children.Any(child => child.Kind == "WeakInit"),
+        IsWeak = weakResult || decl.Children.Any(child => child.Kind == "WeakInit"),
         IsCounted = IsCountedDecl(decl),
         IsWritable = decl.Children.Any(child => child.Kind == "ReadWrite"),
         ArrFlag = mixedArrayDecls.Contains(decl) ? $"oa_v_{name}_{frame.Id}" : null,

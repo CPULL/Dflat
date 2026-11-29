@@ -684,6 +684,9 @@ public class Task(u64 handle) {
     if (waited.Type == "SignalGroup") {
       return SignalGroupWait(n, waited, timeoutNode!, scope);   // spec 20.3 (CodeGen.Signals.cs)
     }
+    if (IsPromise(waited.Type) && n.Children.FirstOrDefault(c => c.Kind == "WaitTaken") is Node promised) {
+      return new Expr(promised.Text!, PromiseValueType(waited.Type), AsyncOwnedType(PromiseValueType(waited.Type)));   // on p as x: the value is there (spec 20.18)
+    }
     if (IsPromise(waited.Type)) {
       return PromiseWait(n, waited, timeoutNode!, scope);   // spec 20.18 (CodeGen.Promises.cs)
     }
@@ -866,11 +869,6 @@ public class Task(u64 handle) {
     }
     if (f.Ret == "Thread" || f.Params.Any(p => p.Type == "Thread")) {
       throw Error("the handle of a thread never leaves its task (spec 20.1)", at);
-    }
-    foreach (var p in f.Params) {
-      if ((IsCountedType(p.Type) || IsWeakType(p.Type)) && (p.IsWritable || p.Ref == 2)) {
-        throw Error($"'{p.Name}' of {f.Name.Split('.')[^1]}: a call through the handle does not lend a counted or weak reference read/write (&@T, &%T) yet (spec 20.12)", at);
-      }
     }
     bool isAsync = IsAsyncMethod(f);
     if (isAsync && !AsyncValueType(f.Ret)) {

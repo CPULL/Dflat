@@ -10,6 +10,7 @@ public sealed partial class CodeGen {
   sealed record GlobalInfo(string Name, string CName, string Type, int Rank, Node Decl) {
     public string? Library => SourceMap.LibraryOf(Decl.Line);   // a global of a library: visible only inside it unless public (spec 18.1)
     public bool IsPublic => ModsOf(Decl).Contains("public");
+    public bool WithRefs => ModsOf(Decl).Contains("@");   // global@: gives out its counted and weak parts (spec 18.9)
   }
 
   readonly Dictionary<string, GlobalInfo> globals = new();
@@ -54,7 +55,7 @@ public sealed partial class CodeGen {
       if (decl.Line >= SourceMap.Stride && !SourceMap.IsLibraryRoot(decl.Line)) {
         throw Error("a global can be declared only in the root file (program.df, main.df or lib.df) (spec 18.1)", decl);
       }
-      var mods = ModsOf(decl).Where(mod => mod != "global").ToList();
+      var mods = ModsOf(decl).Where(mod => mod is not ("global" or "@")).ToList();   // global@: a global with references (spec 18.9)
       if (mods is ["public"] && !SourceMap.IsLibraryRoot(decl.Line)) {
         throw Error("public global is for the globals of a library (lib.df): the globals of a program are seen by all its files already (spec 18.1)", decl);
       }
@@ -544,6 +545,9 @@ static void df_gl_exit(void) {
       // g.m(...): the wrapper of the method takes the lock; a lent result is copied while the lock is still held (spec 18.3): the call
       // and its copy run under the lock of the global, which the wrapper takes again (reentrant)
       var methods = LookupMethods(ObjInfo(global.Type), hop.Text!);
+      if (!global.WithRefs && methods.Any(method => IsCountedType(method.Ret) || IsWeakType(method.Ret))) {
+        throw Error(NoRefsMessage(global), parent);   // fun @T, fun %T called from outside (spec 18.3, 18.9)
+      }
       if (methods.Count > 0 && methods.Any(LendsResult) && at >= 1) {
         var copy = ancestors[at - 1];
         if (copy.Kind != "Copy") {
@@ -635,6 +639,20 @@ static void df_gl_exit(void) {
       globalWrites[multi] = global;
       return;
     }
+    // @g.part, %g.part, &@g.part, @Node r = @g.part (the marker of a declaration is on its Init): a part shared out (spec 18.9)
+    bool shared = holder.Kind is "CountedOf" or "WeakOf" && holder.Children[0] == top || holder is { Kind: "Init", Text: "marked" };
+    if (shared) {
+      if (!global.WithRefs) {
+        throw Error(NoRefsMessage(global), holder);
+      }
+      var share = Synthetic("GlobalShare", top, holder.Kind == "WeakOf" ? "weak" : "counted").Add(top);
+      globalShares[share] = global;
+      Replace(holder, top, share);
+      return;
+    }
+    if (!global.WithRefs && type != null && (IsCountedType(type) || IsWeakType(type)) && holder.Kind is not ("Copy" or "ExprStmt")) {
+      throw Error(NoRefsMessage(global), holder);   // @Node r = g.holder.find("x") on a plain global (spec 18.3)
+    }
     if (holder.Kind is "WritableAddressOf" or "Gift" or "Counted" or "WeakOf" or "Targets" or "Finalize" or "Done" or "WritablePointerOf") {
       // a borrow, a move or a share of a part of the global would keep it locked or take it from its owner (spec 18.3)
       throw Error($"a field of global '{global.Name}' cannot be lent (&), given (->), shared (@, %) or ended: what comes out of a global is a copy "
@@ -658,6 +676,31 @@ static void df_gl_exit(void) {
       return;
     }
     globalReads[top] = (global, writes);
+  }
+
+  static string NoRefsMessage(GlobalInfo global) =>
+    $"global '{global.Name}' does not give out its counted parts: declare it global@ to give out @T or %T (spec 18.9)";
+
+  // ---------------------------------------------------------------- the parts of a global with references (spec 18.9)
+
+  readonly Dictionary<Node, GlobalInfo> globalShares = new(ReferenceEqualityComparer.Instance);   // @g.part, %g.part -> the global
+
+  // @g.part, %g.part: a usage or a weak reference of the part, taken under the read lock of the global; the caller owns it
+  Expr GlobalShareExpr(Node n, Scope scope) {
+    var take = Synthetic("GlobalShareTake", n, n.Text).Add(n.Children[0]);
+    return GlobalReadExpr(take, globalShares[n], false, scope, null);
+  }
+
+  Expr GlobalShareTake(Node n, Scope scope) {
+    var chain = n.Children[0];
+    if (n.Text == "weak") {
+      var source = CountedRef(chain, scope) ?? WeakRef(chain, scope)
+        ?? throw Error("weak references exist only on counted objects: this part of the global is not counted (spec 12.7)", n);
+      return new Expr($"df_rc_weak({source.Code})", "_" + source.Type, true);
+    }
+    var counted = CountedRef(chain, scope)
+      ?? throw Error("@ shares a counted part of the global: this part is not counted, it comes out as a copy (spec 18.3, 18.9)", n);
+    return new Expr($"df_rc_use({counted.Code})", "@" + counted.Type, true);
   }
 
   // spec 18.5: the code of a class that calls a global ranked above every global of that class can never run on one of them: a compile
@@ -715,7 +758,7 @@ static void df_gl_exit(void) {
       } else if (node.Kind == "Index" && node.Children.Count == 2) {
         sb.Append(Prebuild(node.Children[1], scope, built));
         node = node.Children[0];
-      } else if (node.Kind is "Member" or "Paren" && node.Children.Count == 1) {
+      } else if (node.Kind is "Member" or "Paren" or "GlobalShareTake" && node.Children.Count == 1) {
         node = node.Children[0];
       } else {
         return sb.ToString();

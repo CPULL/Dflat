@@ -1,0 +1,86 @@
+// static objects and collections changed by threads (spec 20.12, G7): a statement that uses one runs under the lock of the statics, for
+// the whole use (method calls included); a declaration that keeps a plain value reads it under the lock, one that keeps a borrow holds
+// the lock to the end of its block; the lock is re-entrant
+import Root
+import Root.Tasks
+
+class Tally {
+  public i32 count
+  public fun bump() { count++ }
+}
+
+class Store {
+  public static vec<i32> items = []
+  public static Tally tally = Tally()
+  public static map<string, i32> names = map<string, i32>()
+  public static fun i32 total() {
+    i32 sum = 0
+    for x in items { sum += x }   // the lock again, from inside a locked call
+    return sum
+  }
+}
+
+fun i64 adder(i32 n) {
+  i32 i = 0
+  while i < n {
+    Store.items.add(1)
+    Store.tally.bump()
+    Store.tally.count += 1
+    i++
+  }
+  return n
+}
+
+fun i64 remover(i32 n) {
+  i32 i = 0
+  i64 removed = 0
+  while i < n {
+    Store.names[$"k{i % 50}"] = i
+    if Store.items.len > 1000 {
+      Store.items.removeAt(0)
+      removed++
+    }
+    i++
+  }
+  return removed
+}
+
+fun i64 reader(i32 n) {
+  i32 i = 0
+  i64 seen = 0
+  while i < n {
+    uns len = Store.items.len
+    if len > 0 { seen++ }
+    for x in Store.items {
+      seen += x
+      break
+    }
+    Tally t = Store.tally
+    if t.count > 0 { seen++ }
+    i++
+  }
+  return seen
+}
+
+fun i32 firstOr(i32 fallback) {
+  if Store.items.len == 0 {
+    return fallback
+  }
+  return Store.items[0]
+}
+
+Thread<i64> a = Thread(adder, 5000)
+Thread<i64> b = Thread(remover, 5000)
+Thread<i64> c = Thread(reader, 5000)
+Thread<i64> d = Thread(adder, 5000)
+a.start()
+b.start()
+c.start()
+d.start()
+i64 added = wait a timeout 30000 { -1 }
+i64 removed = wait b timeout 30000 { -1 }
+i64 seen = wait c timeout 30000 { -1 }
+i64 added2 = wait d timeout 30000 { -1 }
+Console.log($"added {added + added2}, read: {seen > 0}")
+Console.log($"tally {Store.tally.count}, names {Store.names.len}, items = added - removed: {Store.items.len == added + added2 - removed}")
+Console.log($"total equals the length: {Store.total() == Store.items.len}, first {firstOr(-1)}")

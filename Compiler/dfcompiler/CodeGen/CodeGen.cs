@@ -138,6 +138,7 @@ sealed class VarInfo {
   public string? OwnFlag { get; set; }     // a string variable: the C flag that says whether it owns its string (CodeGen.Strings.cs)
   public bool ReadOnlyString { get; set; } // a string parameter or loop variable: a read-only borrow, never changed in place (spec 4.1)
   public bool LoopVar { get; set; }        // the plain variable of a for loop: a read-only lend of each item (spec 6.4)
+  public bool BorrowsUsage { get; set; }   // a counted loop variable: the collection holds the usage of the item, the variable reads it
   public bool FnWrites { get; set; }       // a function value with a & capture (spec 13.3.3)
   public bool FnBorrows { get; set; }      // a function value that may borrow (a lambda with a borrowed capture, or a parameter): it is not
                                            // stored past its variables or returned (spec 13.3.4)
@@ -578,8 +579,17 @@ public sealed partial class CodeGen {
         if (rets.Text is "counted" or "counted-rw") {
           ret = CountedTypeOf(ret, rets, true);   // fun @Dog make(): the caller receives the usage (spec 12.7)
         }
+        if (rets.Text is "weak" or "weak-rw") {
+          if (!IsClass(ret)) {
+            throw Error("only objects have weak references", rets);
+          }
+          ret = "_" + ret;   // fun %Dog recent(): the caller receives a weak reference of its own (spec 13.1, 12.7)
+        }
       } else {
         var resultMarks = rets.Text is string text && text.StartsWith("marks:") ? text[6..].Split(',') : Array.Empty<string>();
+        if (resultMarks.Any(mark => mark.StartsWith('k') || mark.StartsWith('q'))) {
+          throw NotSupported("A weak result among several results (spec 13.1)", rets);
+        }
         ret = "*" + MakeTuple(rets.Children.Select((typeNode, index) => {
           string type = ResolveType(typeNode);
           bool counted = resultMarks.Contains("c" + index) || resultMarks.Contains("r" + index);   // fun @Dog, i32 pick(), fun &@i32, bool get()
@@ -721,7 +731,7 @@ public sealed partial class CodeGen {
     }
     var native = funNode.Children.FirstOrDefault(child => child.Kind == "Native");   // a native of a .dflib (spec 22)
     var imported = funNode.Children.FirstOrDefault(child => child.Kind == "Imported");   // a function of a compiled library (spec 15.8)
-    var fun = new FunSig(name, ret, ps, funNode, enumName) { OverloadIndex = overloads.Count, IsExtern = isExtern, ImportedSymbol = imported?.Text, RetWritable = rets?.Text == "counted-rw", Gives = gives, Writes = writes, WritableCounted = writableCounted,
+    var fun = new FunSig(name, ret, ps, funNode, enumName) { OverloadIndex = overloads.Count, IsExtern = isExtern, ImportedSymbol = imported?.Text, RetWritable = rets?.Text is "counted-rw" or "weak-rw", Gives = gives, Writes = writes, WritableCounted = writableCounted,
       CSymbol = native?.Children.FirstOrDefault(child => child.Kind == "CSymbol")?.Text, Convention = native?.Text };
     overloads.Add(fun);
     return fun;
@@ -1136,6 +1146,8 @@ public sealed partial class CodeGen {
           sb.Append(pad).Append(droppedStruct).Append(";\n");   // a struct nobody keeps: its strings and objects end here (spec 11.1.5.3)
         } else if (DroppedResultCode(s.Children[0], e) is string dropped) {
           sb.Append(pad).Append(dropped).Append(";\n");   // the new arrays of a result nobody keeps end here (spec 6.8.1)
+        } else if (k == "Call" && IsWeakType(e.Type)) {
+          sb.Append(pad).Append($"df_rc_unweak({e.Code});\n");   // a weak reference nobody keeps (fun %T, spec 13.1) lets its block go
         } else if (k is "Call" or "Wait" && e.Fresh && IsClass(e.Type)) {
           // a new object nobody keeps ends here
           sb.Append(pad).Append(CheckRaise($"df_drop((void*)({e.Code}))", "void")).Append(";\n");
@@ -1325,7 +1337,7 @@ public sealed partial class CodeGen {
       throw Error($"the value is a counted {CountedBase(type)}: declare the variable as @{CountedBase(type)} {s.Text} (spec 12.7)", s);
     }
     if (init?.Kind == "WeakInit") {
-      EmitWeakDecl(s, type, init, sb, scope, pad);   // _Dog w = _first (spec 12.7)
+      EmitWeakDecl(s, IsWeakType(type) ? type[1..] : type, init, sb, scope, pad);   // _Dog w = _first, var w = k.recent() (spec 12.7, 13.1)
       return;
     }
     string code;
@@ -1422,7 +1434,7 @@ public sealed partial class CodeGen {
     if (ownedArrayDecls.Contains(s)) {
       variable.OwnsArray = true;
     }
-    if (tupleArrDecls.Contains(s)) {
+    if (tupleArrDecls.Contains(s) && (init?.Children[0].Kind != "Wait" || TupleHoldsArrays(type) || IsOwningNullableTuple(type))) {
       variable.OwnsTuple = true;   // spec 6.8.1
     }
     if (structObjDecls.Contains(s) || maybeStructObjDecls.Contains(s) && StructHoldsObjects(type)) {
@@ -1737,6 +1749,10 @@ public sealed partial class CodeGen {
     CheckPointerResult(s.Children[0], currentRet!, scope, s);   // spec 12.1
     if (IsCountedType(currentRet!)) {
       return CountedReturnCode(s.Children[0], scope, s);
+    }
+    if (IsWeakType(currentRet!)) {
+      // fun %Dog recent() { lastSeen }: one more weak reference for the caller; fun &%Dog: a read/write one (spec 13.1, 12.7)
+      return WeakValue(s.Children[0], scope, currentRet![1..], s, currentFun?.RetWritable == true);
     }
     if (IsValueLend(currentRet!)) {
       return LendReturnCode(s.Children[0], scope);   // fun &i32 scoreRef() { score }: the address of score (spec 13.1.1)
@@ -2093,6 +2109,14 @@ public sealed partial class CodeGen {
         return TaskWait(n, scope);   // spec 20.2
       case "CValue":
         return new Expr(n.Text!, n.Children[0].Text!);
+      case "ZeroOf":
+        return ZeroOfExpr(n, scope);   // the zero value of a declared type (CodeGen.TrailingAtEnd.cs)
+      case "GlobalShare":
+        return GlobalShareExpr(n, scope);   // @g.part, %g.part of a global with references (spec 18.9, CodeGen.Globals.cs)
+      case "GlobalShareTake":
+        return GlobalShareTake(n, scope);
+      case "StaticLocked":
+        return StaticLockedExpr(n, scope, expected);   // a value read under the lock of the statics (G7, CodeGen.StaticLocks.cs)
       case "Name": {
         var v = scope.Find(n.Text!);
         if (v == null && currentClass != null && scope.Find("this") != null && FindField(currentClass, n.Text!) is { HasAccessors: true } ownProperty) {

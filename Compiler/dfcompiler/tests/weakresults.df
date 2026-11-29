@@ -1,0 +1,39 @@
+// weak results (spec 13.1, 12.7): fun %T gives the caller a weak reference of its own, fun &%T a read/write one; kept in a %T variable
+// (var too), given to a %T parameter, or let go when nobody keeps it
+import Root
+class Dog(string name) {
+  public string name
+  public i32 level
+} atEnd { Console.log($"end {name}") }
+class Kennel {
+  &@Dog boss = Dog("Boss")
+  %Dog lastSeen = %boss
+  public fun %Dog recent() { return lastSeen }
+  public fun %Dog fromBoss() { return %boss }
+  public fun &%Dog editor() { return %boss }
+  public fun uns weaks() { return boss.weakrefsCount }
+}
+fun watch(%Dog d) {
+  enforce d { Console.log($"watch {d.name}") } else { Console.log("watch: gone") }
+}
+fun heal(&%Dog d) {
+  enforce d { d.level += 10 } else { Console.log("heal: gone") }
+}
+fun go() {
+  Kennel k = Kennel()
+  k.recent()
+  Console.log($"after unused: {k.weaks()}")
+  %Dog seen = k.fromBoss()
+  Console.log($"kept: {k.weaks()}")
+  watch(k.recent())
+  Console.log($"after arg: {k.weaks()}")
+  heal(k.editor())
+  &%Dog e = k.editor()
+  enforce e { e.level++ }
+  seen = k.recent()
+  Console.log($"reassigned: {k.weaks()}")
+  var v = k.recent()
+  enforce v { Console.log($"var {v.name} {v.level}") }
+  Console.log($"with var: {k.weaks()}")
+}
+go()

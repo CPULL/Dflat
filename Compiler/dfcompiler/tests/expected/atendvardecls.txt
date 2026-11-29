@@ -1,0 +1,11 @@
+taken:
+  atEnd: Rex 'dog Rex' 3 2 'noted' 2
+  end Rex
+not taken:
+  atEnd: none '' 7 0 '' 0
+loop:
+  end pup0
+  end pup1
+  after the loop: pup2 stride 20, total 30
+  end pup2
+---- exit code 0 ----

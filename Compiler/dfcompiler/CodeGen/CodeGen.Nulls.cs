@@ -353,6 +353,20 @@ public sealed partial class CodeGen {
         continue;
       }
       var variable = scope.Find(name.Text!);
+      if (WeakRef(name, scope) == null && WeakResult(name, scope) is var (read, readWritable)) {
+        // enforce scout { } on a weak property with accessor blocks: R: gives a weak reference of its own, let go once the usage is taken
+        // (spec 11.1.4, 12.7); inside the block the name is the temporary usage, as for a weak variable
+        string upFlag = "df_up" + NewTemp();
+        string upHeld = "df_upb" + NewTemp();
+        fn!.Decls.Append($"  bool {upFlag} = false;\n  df_rc* {upHeld} = NULL;\n  (void){upFlag};\n  (void){upHeld};\n");
+        checks.Add((name.Text!, $"({{ {upHeld} = {read.Code}; {upFlag} = df_rc_upgrade({upHeld}); df_rc_unweak({upHeld}); {upFlag}; }})", false));
+        upgrades[name.Text!] = (upFlag, upHeld);
+        block = EnforcedWeakBlock(block, name.Text!, read.Type[1..], upHeld, readWritable);
+        if (readWritable) {
+          AddLock(name, upHeld);
+        }
+        continue;
+      }
       if (WeakRef(name, scope) is CountedRefInfo weak) {
         // a weak reference (spec 12.7): the object must still be alive; inside the block the name is a temporary usage, read/write for a &%T,
         // which also takes the lock

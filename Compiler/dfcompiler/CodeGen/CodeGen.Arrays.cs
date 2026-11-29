@@ -1102,7 +1102,7 @@ public sealed partial class CodeGen {
     bool writableItem = boxedElem != null && writableBoxes.Contains(boxedElem);
     if (writableItem) {
       // list<&@T>: the loop variable is read/write and can be enforced (its lock, spec 12.7); the collection keeps the usage of the item
-      innerScope.Vars[loopVars[0].Node.Text!] = new VarInfo(type, cname, false) { IsCounted = true, IsWritable = true };
+      innerScope.Vars[loopVars[0].Node.Text!] = new VarInfo(type, cname, false) { IsCounted = true, IsWritable = true, BorrowsUsage = true };
     }
     var body = PrepareFrame(LoopStatements(block.Children), innerScope, FrameKind.LoopBody);
     bool cleanup = body.AtEnds.Count > 0;

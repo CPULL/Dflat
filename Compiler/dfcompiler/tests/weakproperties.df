@@ -1,0 +1,99 @@
+// weak properties with accessor blocks (spec 11.1.4, 12.7): R: gives a weak reference of its own, W: takes one; enforce on the property
+// reads R:. A class replaces a counted or a weak property of its trait (spec 11.2): the code of the trait and the trait values call the
+// accessors of the class
+import Root
+
+class Dog(string name) {
+  public string name
+  public i32 level
+} atEnd { Console.log($"end {name}") }
+
+class Kennel {
+  public i32 reads
+  public i32 writes
+  public %Dog seen {
+    R: {
+      reads++
+      return field
+    }
+    W: {
+      writes++
+      field = value
+    }
+  }
+  public &%Dog editor { R: { field } W: { field = value } }
+  public fun string check() {
+    enforce seen { return seen.name } else { return "gone" }
+  }
+}
+
+trait Pack {
+  public @Dog leader
+  public %Dog scout
+  public fun string report() {
+    string l = "none"
+    if leader != null { l = leader.name }
+    string s = "gone"
+    enforce scout { s = scout.name }
+    return $"{l} / {s}"
+  }
+}
+
+class Wolves : Pack {
+  public i32 reads
+  public i32 writes
+  replace public @Dog leader {
+    R: {
+      reads++
+      return field
+    }
+    W: {
+      writes++
+      field = value
+    }
+  }
+  replace public %Dog scout {
+    R: {
+      reads++
+      return field
+    }
+  }
+}
+
+class Lions : Pack { }
+
+fun inClass() {
+  &@Dog rex = Dog("Rex")
+  Kennel k = Kennel()
+  Console.log($"at start: {k.check()}, writes {k.writes}")
+  k.seen = %rex
+  %Dog w = k.seen
+  enforce w { Console.log($"seen {w.name}") } else { Console.log("gone") }
+  k.editor = &%rex
+  &%Dog e = k.editor
+  enforce e { e.level = 5 }
+  Console.log($"reads {k.reads}, writes {k.writes}, weak references {rex.weakrefsCount}, level {rex.level}")
+  var v = k.seen
+  enforce v { Console.log($"var {v.name}, check {k.check()}") }
+}
+
+fun inTrait() {
+  @Dog alpha = Dog("Alpha")
+  @Dog beta = Dog("Beta")
+  Wolves w = Wolves()
+  w.leader = @alpha
+  w.scout = %beta
+  Console.log($"wolves: {w.report()}, reads {w.reads}, writes {w.writes}")
+  &Pack p = w
+  p.leader = @beta
+  Console.log($"through the trait: {p.report()}, reads {w.reads}, writes {w.writes}")
+  @Dog got = p.leader
+  %Dog seen = p.scout
+  enforce seen { Console.log($"got {got.name}, seen {seen.name}") }
+  Lions l = Lions()
+  l.leader = @alpha
+  Console.log($"lions: {l.report()}, users of alpha {alpha.usersCount}, users of beta {beta.usersCount}, weak references of beta {beta.weakrefsCount}")
+}
+
+inClass()
+inTrait()

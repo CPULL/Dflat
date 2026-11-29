@@ -322,16 +322,26 @@ public sealed class Parser {
            // global Cache cache = Cache(1) (spec 18.1): global is a modifier only before a type and a name, so it is not a reserved word
            || Peek.Kind == TokenKind.Ident && Peek.Text == "global" && PeekAt(1).Kind is TokenKind.Ident or TokenKind.Keyword && PeekAt(1).Line == Peek.Line
               && (PeekAt(2).Kind == TokenKind.Ident || PeekAt(2).Is("<"))
+           || IsGlobalWithRefs()
            // mutex i32 counter = 0 timeout 1000 (spec 20.13): a modifier only before a type and a name
            || Peek.Kind == TokenKind.Ident && Peek.Text == "mutex" && PeekAt(1).Kind is TokenKind.Ident or TokenKind.Keyword && PeekAt(1).Line == Peek.Line
               && (PeekAt(2).Kind == TokenKind.Ident || PeekAt(2).Is("<"))
            || Peek.Kind == TokenKind.Ident && Peek.Text == "notclonable" && PeekAt(1).Kind == TokenKind.Keyword && PeekAt(1).Text == "class"   // spec 11.1, 12.6
            // unsafe fun f(), unsafe class Device (spec 12.1): a modifier only before a keyword, so it is not a reserved word
            || Peek.Kind == TokenKind.Ident && Peek.Text == "unsafe" && PeekAt(1).Kind == TokenKind.Keyword) {
+      bool withRefs = IsGlobalWithRefs();
       mods.Add(Next());
+      if (withRefs) {
+        mods.Add(Next());   // global@ Tree tree = Tree(): a global with references, the modifiers "global @" (spec 18.9)
+      }
     }
     return mods;
   }
+
+  // global@ Tree tree = Tree() (spec 18.9): the @ written right after global
+  bool IsGlobalWithRefs() =>
+    Peek.Kind == TokenKind.Ident && Peek.Text == "global" && PeekAt(1).Is("@") && PeekAt(1).Line == Peek.Line && PeekAt(1).Col == Peek.Col + 6
+    && PeekAt(2).Kind is TokenKind.Ident or TokenKind.Keyword && (PeekAt(3).Kind == TokenKind.Ident || PeekAt(3).Is("<"));
 
   static Node WithMods(Node node, List<Token> mods) {
     if (mods.Count > 0) {
@@ -1881,6 +1891,15 @@ public sealed class Parser {
         marks.Add("w" + rets.Children.Count);   // &T: the caller writes the result in place (spec 13.1.1)
       }
       CheckOldMarker();
+      if (IsOp("%") && PeekAt(1).Kind == TokenKind.Ident && PeekAt(1).Line == Peek.Line && PeekAt(1).Col == Peek.Col + 1 || IsReadWriteMarker("%")) {
+        // fun %Dog recent(), fun &%Dog editor(): a weak result, read-only or read/write (spec 13.1, 12.7)
+        bool readWrite = IsOp("&");
+        Next();
+        if (readWrite) {
+          Next();
+        }
+        marks.Add((readWrite ? "q" : "k") + rets.Children.Count);
+      }
       if (IsCountedMarker() || IsReadWriteMarker("@")) {
         // fun @Dog make(), fun &@Dog make(), fun @Dog, i32 pick(): a counted result, read-only or read/write (spec 12.7)
         bool readWrite = IsOp("&");
@@ -1922,6 +1941,8 @@ public sealed class Parser {
     }
     if (rets.Children.Count == 1 && marks is ["c0"] or ["r0"]) {
       rets.Text = marks[0] == "r0" ? "counted-rw" : "counted";   // the only result is counted
+    } else if (rets.Children.Count == 1 && marks is ["k0"] or ["q0"]) {
+      rets.Text = marks[0] == "q0" ? "weak-rw" : "weak";   // the only result is weak
     } else if (marks.Count > 0) {
       rets.Text = "marks:" + string.Join(",", marks);
     }

@@ -12,6 +12,10 @@ Things we should do
 - [not started] Entity Framework
 - [not started] Global input system
 
+### Problems
+Using visible Ref Counts for Sprites is a bit too heavy.
+Because we are using handles we can try to be more silent about them and hide the ref count in the handle
+
 ### Next build
 
 - Imports (spec 16.1, changed 2026-11-29): only the namespace part of an import is case-insensitive; the imported name is written as declared (`import root.console` becomes a compile error; 0.0.274 accepts it). Tests to change with the build: importcase.df (`import root.console`, `import ROOT.MATH`) and projects/importcase/main.df (`import App.Shapes.circle, APP.shapes.TWICE`, `import root.console`): write the names as declared, and add error tests for the wrong case.

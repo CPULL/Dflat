@@ -4,8 +4,9 @@ Things we should do
 - [pre-spec] network library
 - [in progress] self compilation
 - [minimal specs] gfx.ui
-- [pre-spec] gfx.2d
+- [in progress] gfx.2d
 - [pre-spec] gfx.3d
+- [in progress] c-interop
 - [not started] SIMD
 - [not started] embedding ASM and C
 - [not started] Entity Framework

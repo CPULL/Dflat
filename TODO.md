@@ -4,8 +4,9 @@ Things we should do
 - [pre-spec] network library
 - [in progress] self compilation
 - [minimal specs] gfx.ui
-- [pre-spec] gfx.2d
+- [in progress] gfx.2d
 - [pre-spec] gfx.3d
+- [in progress] c-interop
 - [not started] SIMD
 - [not started] embedding ASM and C
 - [pre-spec] Entity Framework
@@ -50,14 +51,14 @@ Found while building gfx (2026-11-29):
 [ ] = to do; [n] = the build order set by the user, the lowest open number first; ! = needs a decision; !! = needs a specification. Built items leave this list and go to Compiler/CompilerStatus.txt (Changes)
 
 Multitasking (details in Specs/specs-progress.md, Multitasking)
-   [ ]!! G2 Properties through the handle of a task (design open)
-   [14]!! G6 Parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting)
-   [ ]!! G1 A mutex as a class field (not in spec 20.13; refused with "feature not supported")
-   [ ]! G7 Static objects written by threads: a borrow kept by a declaration at the top level of the program (locked for its statement only); a lent result of a static object returned by a function (copy it, or refuse it?)
-   [ ]!! D5 (parked 2026-11-26, the user designs it later) The lends that outlive the lender: the latent ownership transfer of 20.12 (tested: a thread that has a plain vec of a function that ended stops at the first use, with no message), in place of the temporary rule of the lends of a waited call (a wait past the timeout, it can make deadlocks); & parameters of the constructor of a task, Task(Filler, &buff), the example of 20.12
-   [ ] G8 hardKill() and the release of the locks of a hard-killed runnable (20.10): it needs the per-task heaps (20.12)
-   [ ] G9 asparent for tasks (20.11), per-task heaps (20.12)
-   [ ]!! G9 Not designed or parked: farm (20.5), pipe (20.6), chapter 21 (Process, PostOffice, MailBox), thread pool and priority
+   [ ]!! M1 Properties through the handle of a task (design open)
+   [ ]!! M2 Parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting)
+   [ ]!! M3 A mutex as a class field (not in spec 20.13; refused with "feature not supported")
+   [ ]! M4 Static objects written by threads: a borrow kept by a declaration at the top level of the program (locked for its statement only); a lent result of a static object returned by a function (copy it, or refuse it?)
+   [ ]!! M5 (parked 2026-11-26, the user designs it later) The lends that outlive the lender: the latent ownership transfer of 20.12 (tested: a thread that has a plain vec of a function that ended stops at the first use, with no message), in place of the temporary rule of the lends of a waited call (a wait past the timeout, it can make deadlocks); & parameters of the constructor of a task, Task(Filler, &buff), the example of 20.12
+   [ ] M6 hardKill() and the release of the locks of a hard-killed runnable (20.10): it needs the per-task heaps (20.12)
+   [ ] M7 asparent for tasks (20.11), per-task heaps (20.12)
+   [ ]!! M8 Not designed or parked: farm (20.5), pipe (20.6), chapter 21 (Process, PostOffice, MailBox), thread pool and priority
 
 What the compiler refuses ("feature not supported", "not built yet"), sorted by need; the user moves items
 
@@ -65,8 +66,8 @@ Nice to have (when there is time)
  Classes and traits
    [ ]! H2 A trait whose constructors do not all chain (spec 11.2 gives no rule)
  Counted and weak
-   [ ]! H5 = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
-   [ ]!! H5 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
+   [ ]! N3 = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
+   [ ]!! N4 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
  Values
    [ ]! F17 Set values: a string or object member inside a tuple or a collection; read as an object or a tuple type; keys of sets whose members are not exact natives
    [ ]!! H14 Enums with struct values
@@ -84,7 +85,6 @@ Nice to have (when there is time)
 Not now
    [ ] i128, i256, u128, u256, r16, r128; literals wider than 64 bits
    [ ] dec
-   [ ] C interop corners: callbacks in struct fields or returned by C; pointers to pointers or to strings given to or returned by C; volatile parameters; a bool buffer in a struct<fixed>
    [ ] The transmutes between the type pairs not built
 ```
 

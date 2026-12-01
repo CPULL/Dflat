@@ -63,22 +63,22 @@ class DatSet : IndexCollection<record> {
   public fun bool getPage(uns pageNumber)
   public fun close()
   
-  // LIQUOR methods to define what to get
-  public fun get(columns)              // columns to collect, with names
-  public fun from(source)              // tables or datasets
-  public fun distinct()
-  public fun where(condition)          // conditions on rows
-  public fun having(condition)         // conditions on groups
-  public fun groupby(columns)          // grouping
-  public fun sort(columns)             // sorting
-  public fun limit(start, amount)      // first(amount), offset(start) as aliases
-  public fun with(name, query)         // named subquery
-  public fun param(name, value)        // parameters
-  public fun union(query)
-  public fun intersect(query)
-  public fun except(query)
-  public fun run()                     // executes the chain  
+  // LIQUOR methods to define what to get, most of them return themselves after applying the change
+  public fun self get(columns)              // columns to collect, with names
+  public fun self from(source)              // tables or datasets
+  public fun self distinct()
+  public fun self where(condition)          // conditions on rows
+  public fun self groupby(columns)          // grouping and conditions on groups
+  public fun self sort(columns)             // sorting
+  public fun self limit(start, amount)      // first(amount), offset(start) as aliases
+  public fun self union(DataSet)
+  public fun self intersect(DataSet)
+  public fun self except(DataSet)
+  public fun DataSet run()                  // executes the chain  
   
+  public fun DataSet fromDQL(string)        // SQL code in DQL format
+  public fun DataSet rawSQL(string)         // raw SQL code
+  public fun DataSet param(name, value)     // parameters for dql
 }
 ~~~
 
@@ -94,6 +94,7 @@ One is using a SQL-like syntax **DQL** that is a generalized form of SQL that is
 
 
 ## LIQUOR
+LIQUOR: Language Implementing Queries, Understood Only Roughly (started as a joke replacement for LINQ).
 The code-level query part of the Dflat Entity Framework: primitive methods on a `DataSet` to filter, group and limit it from Dflat code, as an alternative to writing the query as DQL text.
 It can be used on DataSets and DataSources.
 
@@ -134,14 +135,78 @@ Dataset u2 = dataSource.get({name: user.name}).distinct().from(usersDS, "user").
 It is used to tell the dataset to not return more than once rows with identical values
 
 
+### Where
+Defines the conditions on the rows to be collected. It takes a lambda written in a special form: the input is declared first, as the list of the qualified columns the condition uses, and the body then uses them normally.
 
-## Query language
+- It works like a lambda, where the parameters are defined in a different way. Captures are possible but only by copying the values.
+- The input list is in parentheses and contains qualified column names (`table.column`), so names never clash after a join
+- The body is Dflat code, in braces, using the declared columns
+- The declared columns tell which columns and types the condition needs
+
+~~~
+.where((users.name, comments.comment, users.id, comments.refusr){
+  users.name != "john" && comments.comment.len < 1024 && users.id == comments.refusr})
+~~~
+
+- Functions used in the lambdas may need to be supported by the database directly, if not all data will be collected and then the filter will be done as code locally.
+
+### Groupby
+Defines the grouping of the rows and, optionally, the filter on the groups. It takes a lambda in the same special form as `where`. There is no separate `having`.
+
+- The input list is in parentheses with qualified column names
+- A `;` in the input list separates the grouping columns from the columns used only inside aggregates, a second `;` is used to add the standard captures.
+- The body, in braces, is the filter on the groups and can be empty, in which case it is a plain grouping
+- All the column names that do not appear inthe body of the lambda are considered to be not filtered
+
+~~~
+.groupby((user.name, comment.date){ commen.date > 2026/1/1 })
+.groupby((users.name ; comments.id){ count(comments.id) > 5 })
+~~~
+
+### Sort
+Defines the sorting of the rows. There is one expression per sorting field, and when there is more than one they are grouped in an array, in priority order.
+
+- Each expression is a special lambda, like `where`: the input in parentheses (qualified columns) and the body in braces
+- An expression can combine several fields, as in SQL
+- The direction is marked by a prefix on the body: `<` for ascending, `>` for descending (to try; to confirm)
+- The sort form has its own grammar, so the prefix is not an arithmetic operator
+
+~~~
+.sort((orders.date){ }) // Sort by date of orders ascending
+.sort((orders.date){ > }) // Sort by date of orders ascending
+.sort((users.name){ <users.name.toLower() }) // Sort by name of users, lowercase, ascending
+.sort((users.name){ >users.name.toLower() }) // Sort by name of users, lowercase, descending
+.sort([(users.name){ <users.name.toLower() }, (comments.comment){ >comments.comment.len }]) // Sorts first by name of users, lowercase ascending then by the length of the comments, descending
+
+.sort({ ?<users.name })   // nulls first, values ascending
+.sort({ <?users.name })   // nulls last, values ascending
+.sort({ >users.name })    // default null placement, values descending
+.sort({ >?users.name })    / null last, values descending
+~~~
+
+### Boolean operators
+Combine the rows of two datasets, as the SQL set operations: union, intersect and except. The operands are datasets (also if not run) and the result is a new dataset.
+
+- `union`, `intersect` and `except` are methods of a dataset that take another dataset
+- The columns of the two datasets must match in count and type
+- The column names of the result come from the first dataset
+- Executed like the other methods: composed into the query when the source is a database, by code otherwise
+
+~~~
+dataset1.intersect(dataset2) // AND Does not keep duplicates
+dataset1.union(dataset2, false) // OR Does not keep duplciates
+dataset1.except(dataset2, true) // REMOVES Keeps the duplicates
+~~~
+
+
+
+## Query language (DQL)
 A uniform and simplified SQL text that is parsed and then transformed to the real SQL of the target db. More readable and standardized, predictable but not 100% the same, so devs are aware of the difference, hence `get` instead of `select`. Close enough to be learnt in a few days by who knows SQL.
 
-* Fields are defined with the type that will be collected
-* Join is part of the `from`, because it creates the temporary tables that are then read
-* We just need to map to the SQL of the target db
-* Needs the "data language" and parameters
+- Fields are defined with the type that will be collected
+- Join is part of the `from`, because it creates the temporary tables that are then read
+- We just need to map to the SQL of the target db
+- Needs the "data language" and parameters
 
 ~~~
 Dataset res = datasource.run("get a from b")
@@ -149,7 +214,6 @@ Get id, name, comment, lastupdate from comments
 Get comment from comments where lastipdate > 2026/01/01
 ~~~
 
-Dropped as a format ("I really doubt we will use this format"):
 
 ~~~
 var dset = db.get("i32 id, string name, string comment, data update").from("Comments").where("update > 2006/01/01")
@@ -175,8 +239,7 @@ Get avg(numc) from NumComms group by usr.name where name != "john"
 ## Compile time and runtime
 While using it we either know the db at compile time, or we need to compile at runtime. Both can probably be done, but not sure yet.
 
-## Names
-LIQUOR: Language Implementing Queries, Understood Only Roughly (started as a joke replacement for LINQ; it can stay). Dql is a candidate name for the text form.
+
 
 ## Open items
 * How to define and set parameters

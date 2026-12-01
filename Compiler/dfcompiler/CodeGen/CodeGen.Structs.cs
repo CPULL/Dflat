@@ -15,6 +15,7 @@ sealed class StructInfo {
   public string CName => "s_" + Name;
   public List<StructField> Fields { get; } = new();
   public string? Layout { get; set; }   // fixed or compact (spec 11.1.5.6); null: the compiler's layout
+  public bool Tracked { get; set; }     // struct<fixed, tracked>: its pointer fields are tracked, it cannot move (spec 12.1)
   public bool Emitted { get; set; }    // its C typedef is written
   public bool Emitting { get; set; }   // its C typedef is being written (a struct that holds itself)
 }
@@ -59,6 +60,7 @@ public sealed partial class CodeGen {
     foreach (var info in structs.Values) {
       var node = info.Node;
       info.Layout = node.Children.FirstOrDefault(child => child.Kind == "Layout")?.Text;   // spec 11.1.5.6
+      info.Tracked = node.Children.FirstOrDefault(child => child.Kind == "Layout")?.Children.Any(child => child.Kind == "Tracked") == true;
       foreach (var member in node.Children) {
         if (member.Kind != "Field") {
           continue;

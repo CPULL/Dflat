@@ -1,0 +1,6 @@
+// atrium (spec 1.6.1, 16.1): app.right uses what app.left gives to the whole program, which internal would not allow between siblings
+namespace app
+import Root
+import app.right
+
+Console.log(audit())

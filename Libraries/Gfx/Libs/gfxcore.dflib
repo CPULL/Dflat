@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.283alpha
+ compiler: 0.0.289alpha
  library: gfxcore
  namespace: gfx.native
  runtime: text

@@ -1,0 +1,7 @@
+// a tracked struct cannot move: the values of a map move (spec 12.1)
+namespace tracked_map_value
+unsafe
+struct<fixed, tracked> Info { u32 count, pointer<i32> items }
+class Registry {
+  map<string, Info> byName = []
+}

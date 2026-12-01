@@ -1,0 +1,3 @@
+Factory.make, then tools.make 1
+Factory.make, then tools.make 2
+---- exit code 0 ----

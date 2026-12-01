@@ -1,0 +1,72 @@
+// arrays of pointers (spec 12.1): an arr<*byte> is the C array of char*, pointer.to(names) the char** C receives; pointer.to(->a) gives
+// the block of a to the item; a persistent array outlives its local until persistents.release or is atEnd.
+namespace app
+unsafe
+import Root
+
+struct<fixed> InstanceInfo {
+  u32 count,
+  pointer<pointer<byte>> names
+}
+
+extern fun i32 total_len(**byte names, i32 n)
+extern fun i32 info_total(*InstanceInfo info)
+extern fun keep_names(**byte names, i32 n)
+extern fun i32 kept_total()
+
+fun i32 direct() {
+  arr<byte> a = "VK_KHR_surface".toCStr()
+  arr<byte> b = "VK_KHR_win32_surface".toCStr()
+  arr<*byte> names = [pointer.to(->a), pointer.to(->b)]
+  Console.log($"  a moved: {a.len}")
+  return total_len(pointer.to(names), 2)
+}
+
+fun i32 inStruct() {
+  arr<byte> a = "layer".toCStr()
+  arr<*byte> names = [pointer.to(->a)]
+  InstanceInfo info = InstanceInfo(count: 1)
+  info.names = pointer.to(names)
+  return info_total(*info)
+}
+
+fun i32 readBack() {
+  arr<byte> a = "abc".toCStr()
+  arr<*byte> names = [pointer.to(->a)]
+  *byte first = names[0]
+  return (i32)first[1]
+}
+
+fun i32 replaced() {
+  arr<byte> a = "one".toCStr()
+  arr<byte> b = "three".toCStr()
+  arr<*byte> names = [pointer.to(->a)]
+  names[0] = pointer.to(->b)
+  return total_len(pointer.to(names), 1)
+}
+
+fun handOver() {
+  arr<byte> a = "kept".toCStr()
+  arr<byte> b = "names".toCStr()
+  arr<*byte> names as persistent keptNames = [pointer.to(->a), pointer.to(->b)]
+  keep_names(pointer.to(names), 2)
+}
+
+fun endedEarly() {
+  arr<byte> a = "short".toCStr()
+  arr<*byte> names as persistent shortLived = [pointer.to(->a)]
+  Console.log($"  before is atEnd: {total_len(pointer.to(names), 1)}")
+  names is atEnd.
+}
+
+Console.log($"direct: {direct()}")
+Console.log($"in a struct field: {inStruct()}")
+Console.log($"read back: {readBack()}")
+Console.log($"replaced item: {replaced()}")
+handOver()
+Console.log($"kept by C after the function ended: {kept_total()}")
+persistents.release(keptNames)
+Console.log("released")
+endedEarly()
+persistents.release(shortLived)
+Console.log("end")

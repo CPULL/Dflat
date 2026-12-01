@@ -1,6 +1,6 @@
-// imports in any case (spec 16.1): the namespaces of the standard library and its single names
-import root.console
-import ROOT.MATH
+// imports (spec 16.1): the namespace part in any case, the name as it is declared
+import root.Console
+import ROOT.Math
 import Root.TASKS
 mutex i32 hits = 1 timeout 100
 enforce hits { hits++ }

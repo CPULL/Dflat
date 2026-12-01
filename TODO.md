@@ -8,29 +8,41 @@ Things we should do
 - [pre-spec] gfx.3d
 - [not started] SIMD
 - [not started] embedding ASM and C
-- [not started] Entity Framework
+- [pre-spec] Entity Framework
 - [not started] Global input system
+
+### Problems
+- initilalizing a class is way too complicated
+- arrays are a pain to create
+
 
 ### Next build
 
-- Imports (spec 16.1, changed 2026-11-29): only the namespace part of an import is case-insensitive; the imported name is written as declared (`import root.console` becomes a compile error; 0.0.274 accepts it). Tests to change with the build: importcase.df (`import root.console`, `import ROOT.MATH`) and projects/importcase/main.df (`import App.Shapes.circle, APP.shapes.TWICE`, `import root.console`): write the names as declared, and add error tests for the wrong case.
-
-- All required for the gfx library, in particular the special pointers required by Vulkan. Today we use a temp C lib but we should connect directly to Vulkan lib as soon as possible.
-
-Found while building gfx (2026-11-29), in the order they block it:
-- A qualified call inside a class that has a method of the same name finds the method: `gfx.glfw.createWindow(...)` in `GfxCtx` (which has its own `createWindow`) calls `GfxCtx.createWindow`. gfx works around it with a function outside the class
-- `internal` (16.1) reaches a namespace and its sub-namespaces, not its siblings: gfx.core cannot call the internal members of gfx.input, so the frame hooks of `Input` are public for now. A decision: a library-wide visibility, or gfx.input under gfx.core
-- `clock.seconds` (spec 3) is not built ("member 'seconds' of clock is not supported yet"); the gfx examples count the frames instead
-- Some ownership checks skip the functions of a compiled library (they look only at functions with a body): fixed for `&@T`, `&%T` and `&T` results; `->T` results and the other declaration checks of a library function still to go through
-- A variable named `pointer` (`&InputAction pointer = ...`) gives "'pointer' owns its object: give it a new object": `pointer` is the pointer type (12.1); the message should say so
-- Open (spec 22): whether a `.dfpack` also carries the libraries it requires (gfx.dfpack with glfw and gfxcore inside); today they are found by the scan (Sprite2D: libdirs=../../Source and ../../Libs)
-- An error in the C variadic part of a binding (its source block) points to the line of the built `.dflib`, not to the line of the `.dfbind`
-- A library build (`lib.df`) is not built by itself when a program imports it and its `.dflib` is missing or stale: only a `.dfbind` is (spec 22 says so; the tests build them first)
-- Libraries/Gfx/Old/Demo/demo.dsprj still writes include= (the old gfx, ignored)
 
 ## Details
 
 The open items of the compiler, moved from Compiler/CompilerStatus.txt (2026-11-29). CompilerStatus keeps only what is done.
+
+### Later (moved from Next build, 2026-11-30)
+
+- All required for the gfx library, in particular the special pointers required by Vulkan. Today we use a temp C lib but we should connect directly to Vulkan lib as soon as possible.
+- Dha Flatty Bird (Code examples): to redo on the new gfx library once it is finished (still old gfx: include=, import gfx)
+
+Left of pointers in arr and persistent arrays (0.0.295, spec 12.1):
+- A persistent local moved away (->names) keeps its entry in persistents: a later release frees a block someone else owns
+- Pointers to pointers to pointers (***T) given to C, and **T as the result of an extern function
+
+Left of tracked structs (0.0.294, spec 12.1):
+- A plain parameter that receives a tracked struct is a copy that is not registered (the spec says copies register)
+- A tracked struct put in a list (add takes ->T) or in the struct literal of another struct that is never placed by = is not registered: its fields are not tracked
+- A compiled library has the hooks only if it declares a tracked struct itself: its arrays, vecs and objects that end do not null the fields of a program
+
+Found while building gfx (2026-11-29):
+- Some ownership checks skip the functions of a compiled library (they look only at functions with a body): fixed for `&@T`, `&%T`, `&T` and `->T` results (0.0.285); the other declaration checks of a library function still to go through
+- Open (spec 22): whether a `.dfpack` also carries the libraries it requires (gfx.dfpack with glfw and gfxcore inside); today they are found by the scan (Sprite2D: libdirs=../../Source and ../../Libs)
+- An error in the C variadic part of a binding (its source block) points to the line of the built `.dflib`, not to the line of the `.dfbind`
+- Libraries/Gfx/Old/Demo/demo.dsprj still writes include= (the old gfx, ignored)
+- (gfx no longer uses counted objects since 2026-11-30) `arr<&@Sprite> walls = arr<&@Sprite>[maze.len]` gives many errors (user, 2026-11-29): to look at with the messages
 
 ### Open items
 
@@ -52,7 +64,6 @@ What the compiler refuses ("feature not supported", "not built yet"), sorted by 
 Nice to have (when there is time)
  Classes and traits
    [ ]! H2 A trait whose constructors do not all chain (spec 11.2 gives no rule)
-   [ ] H3 A weak result among several results (fun %T, i32 f())
  Counted and weak
    [ ]! H5 = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
    [ ]!! H5 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
@@ -64,13 +75,11 @@ Nice to have (when there is time)
    [ ]!! H8 where on "another type expression" (spec 11.3.1 names it, with no example)
  Globals and compiled libraries
    [ ] H9 Several targets on fields of two globals in one statement
-   [ ] H10 Compiled libraries: the traits of a library class, the fields of a library global, non-constant defaults in the interface
+   [ ] H10 Compiled libraries: the traits of a library class (the accessors of trait properties and groups done 0.0.285), the fields of a library global, non-constant defaults in the interface (tuples of constants done 0.0.288)
    [ ]! H15 global@ (18.9): the lock of a part ranks after the lock of its global (calling the global while holding the lock of one of its parts: raise at once, a compile error when visible); not written in the spec yet
  Pointers and handles
    [ ]!! H11 Pointers to collections, strings, string variables, fields of objects, list items, structs that hold strings or objects; pointers inside collections and tuples; a pointer stored outside a variable; pointer fields; a pointer to a const that is not a literal; bounds in parameter and result types
    [ ]! H12 Handles inside tuples or collections; the other handle parameter forms
- Statements
-   [ ] H13 atEnd after a statement: var among several targets (var a, var b = two()), var of a counted or weak value
 
 Not now
    [ ] i128, i256, u128, u256, r16, r128; literals wider than 64 bits

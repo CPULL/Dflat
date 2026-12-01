@@ -1,0 +1,1 @@
+tracked_map_value.df(6): error: map<string, Info> moves its items, and Info is or holds a tracked struct, which cannot move: it goes in an arr, a list or a field of an object (spec 12.1)

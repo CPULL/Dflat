@@ -280,8 +280,11 @@ public sealed partial class CodeGen {
     if (slots[0] == null || slots[1] == null) {
       throw Error($"{type}.tryParse takes the text, &result and an optional format", at);
     }
+    if (IsBarePlace(slots[1]!)) {
+      slots[1] = Synthetic("WritableAddressOf", slots[1]!).Add(slots[1]!);   // tryParse(text, x): x receives the value (spec 8, 13.1)
+    }
     if (slots[1]!.Kind != "WritableAddressOf") {
-      throw Error($"the result of {type}.tryParse is passed as &variable", slots[1]!);
+      throw Error($"the result of {type}.tryParse is a variable, a field or an item it writes", slots[1]!);
     }
     var target = LValue(slots[1]!.Children[0], scope);
     if (target.IsConst) {

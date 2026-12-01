@@ -189,6 +189,7 @@ public sealed partial class CodeGen {
 
   static Node CopyTree(Node node) {
     var copy = Synthetic(node.Kind, node, node.Text);
+    copy.Qualified = node.Qualified;
     foreach (var child in node.Children) {
       copy.Add(CopyTree(child));
     }

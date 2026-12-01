@@ -1,0 +1,1 @@
+header_not_unsafe.df(11): error: [pointer<i32>]x makes a pointer the compiler cannot check: only in unsafe code (unsafe { }, an unsafe function or class) (spec 12.1)

@@ -5,6 +5,8 @@ Section numbers are those of the whole library: a reference such as (3.5) is the
 
 The 2D viewport is `Viewport2D` ([2.4](specs-gfx-core.md#24-viewports)); its nodes implement `Node2D` ([3.1](specs-gfx-core.md#31-node-traits)).
 
+- Sprites, framed sprites and labels are plain objects owned by the program ([1.5](specs-gfx-core.md#15-objects)): created by the viewport or by a parent node, written freely, gone from the screen when they end
+
 - 2D units are logical pixels: the pixels of the base size of the window, the size given to `createWindow`. The resize mode of the window scales them to the screen ([2.2](specs-gfx-core.md#22-window))
 - Colors: a 2D viewport blends in sRGB space by default, as the painting tools do; `linearBlending` on `Viewport2D` makes it blend in linear space ([2.5](specs-gfx-core.md#25-textures))
 
@@ -72,10 +74,10 @@ public class Canvas {
   public fun clearClip()
 
   // Images and text
-  public fun drawImage(@Texture texture, r32 x, r32 y, r32 scale, r32 angle, r32 cx, r32 cy)
-  public fun drawImage(@Texture texture, r32 sourceX, r32 sourceY, r32 sourceWidth, r32 sourceHeight,
+  public fun drawImage(Texture texture, r32 x, r32 y, r32 scale, r32 angle, r32 cx, r32 cy)
+  public fun drawImage(Texture texture, r32 sourceX, r32 sourceY, r32 sourceWidth, r32 sourceHeight,
                        r32 x, r32 y, r32 scale, r32 angle, r32 cx, r32 cy)   // with the source box
-  public fun text(string text, r32 x, r32 y, r32 width, r32 height, @Font font)
+  public fun text(string text, r32 x, r32 y, r32 width, r32 height, Font font)
 
   // The only way to read: a GPU to CPU readback (slow, waits for the GPU, the image needs the transfer-source usage)
   public fun arr<byte> data, u32 width, u32 height, PixelFormat format getTexture()
@@ -103,15 +105,27 @@ SVG:
 ### 3.2 Sprites
 ```
 public class Sprite : Node2D {
-  public @Texture texture
+  public Texture texture { W: ... }            // the texture it draws: kept alive on the native side while used (1.5)
 }
 
 public class FramedSprite : Node2D {
-  public @Texture texture
+  public Texture texture { W: ... }
   public texel { r32 uvWidth, r32 uvHeight }   // UV coordinates 0.5, 0.5 will produce 4 frames
   public u32 frame
 }
 ```
+```
+Sprite pacman = vp.addSprite(pacmanTex, pos: (400, 300))
+pacman.pivot = (32, 32)
+pacman.pos.x += 4                              // each write goes to the native sprite (1.5)
+
+arr<Sprite>[maze.len] walls
+for i = 0..maze.len {
+  walls[i] = vp.addSprite(wallTex, pos: ((i % w) * 64, (i / w) * 64), scale: (8, 8))
+}
+```
+- The fields come from `Node2D` (`pos`, `rotation`, `scale`, `pivot`, `zindex`, `tint`, `visible`) and are properties: a write is given to the native sprite at once, a read gives the value back
+- Open: reading `texture` back (the program owns the texture objects, so the native side cannot give one back)
 - Sprite is only the plain sprite. The sprite sheet is a separate thing: `FramedSprite` only picks a frame (it does not animate: playback is not here), the frame count comes from the texture size divided by texel
 - `FramedSprite` is the chosen name (SpriteSheet would read as the texture, MultiSprite as several sprites)
 - A background is just a sprite, shapes are drawn in a canvas and shown by a sprite
@@ -120,7 +134,7 @@ public class FramedSprite : Node2D {
 ```
 public class Label : Node2D {
   public string text
-  public @Font font
+  public Font font { W: ... }                  // kept alive on the native side while used (1.5)
 }
 ```
 - A label is its own Node2D; the color is the `tint`

@@ -143,7 +143,7 @@ public sealed partial class CodeGen {
     if (replacement != null) {
       return replacement;
     }
-    var copy = new Node(node.Kind, new Token(TokenKind.Ident, "", node.Line, 0), node.Text);
+    var copy = new Node(node.Kind, new Token(TokenKind.Ident, "", node.Line, 0), node.Text) { Qualified = node.Qualified };
     foreach (var child in node.Children) {
       copy.Children.Add(CloneNode(child, replace));
     }

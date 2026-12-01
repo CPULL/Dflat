@@ -1,0 +1,5 @@
+namespace marker_wrong_on_writable
+class Dog { }
+fun rename(&Dog d) { }
+Dog plain = Dog()
+rename(@plain)

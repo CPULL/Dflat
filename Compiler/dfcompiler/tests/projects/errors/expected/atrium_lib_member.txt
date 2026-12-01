@@ -1,0 +1,1 @@
+main.df(6): error: Gadget has no field 'code'

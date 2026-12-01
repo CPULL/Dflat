@@ -1,0 +1,38 @@
+// a weak result among several results (spec 13.1, 12.7): each result follows its own marker; a %T result is kept by a weak target (a new
+// %T variable, a weak variable or a weak field), a &%T result by a read/write one; a discarded or unused one lets its weak reference go
+import Root
+class Dog(string name) {
+  public string name
+  public i32 level
+} atEnd { Console.log($"end {name}") }
+class Kennel {
+  &@Dog boss = Dog("Boss")
+  %Dog lastSeen = %boss
+  public fun %Dog, i32 recent() { return lastSeen, 7 }
+  public fun i32, &%Dog editor() { return 1, %boss }
+  public fun uns weaks() { return boss.weakrefsCount }
+}
+class Watcher {
+  public %Dog seen
+}
+fun go() {
+  Kennel k = Kennel()
+  k.recent()
+  Console.log($"after unused: {k.weaks()}")
+  %Dog w, i32 n = k.recent()
+  enforce w { Console.log($"new {w.name} {n}") }
+  Console.log($"kept: {k.weaks()}")
+  _, i32 m = k.recent()
+  Console.log($"after discard: {k.weaks()} {m}")
+  i32 one, &%Dog e = k.editor()
+  enforce e { e.level += 5 }
+  w, n = k.recent()
+  Console.log($"reassigned: {k.weaks()}")
+  enforce w { Console.log($"level {w.level}") }
+  Watcher watcher = Watcher()
+  watcher.seen, n = k.recent()
+  %Dog s = watcher.seen
+  enforce s { Console.log($"field {s.name}") }
+  Console.log($"with field: {k.weaks()} {one}")
+}
+go()

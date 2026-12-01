@@ -1,0 +1,41 @@
+// An enforce expression whose result is counted (spec 7.2.6, 12.7): x = enforce f() with fun @T f(), var x = enforce f(), the
+// declaration form @T x = enforce f()
+import Root
+
+public class Sprite(string name) {
+  public string name
+}
+
+public class Stage() {
+  unrestricted fun @Sprite add(string name) { @Sprite(name) }
+}
+
+fun assigned(Stage vp) {
+  @Sprite s = @Sprite("first")
+  s = enforce vp.add("second")
+  Console.log($"  assigned {s.name} users {s.usersCount}")
+}
+
+fun declared(Stage vp) {
+  @Sprite s = enforce vp.add("declared")
+  Console.log($"  declared {s.name} users {s.usersCount}")
+}
+
+fun inferred(Stage vp) {
+  var s = enforce vp.add("inferred")
+  Console.log($"  var {s.name} users {s.usersCount}")
+}
+
+fun missing(Stage vp) {
+  @Sprite s = @Sprite("kept")
+  s = enforce vp.add("never")
+  Console.log($"  null view gives null: {s is null}")
+}
+
+Console.log("enforce with a counted result")
+Stage v = Stage()
+assigned(v)
+declared(v)
+inferred(v)
+missing(null)
+Console.log("end")

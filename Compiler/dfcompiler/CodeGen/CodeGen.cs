@@ -108,6 +108,7 @@ sealed class ParamSig {
 }
 
 sealed class VarInfo {
+  public string? PersistentGroup { get; set; }   // arr<T> name as persistent id: its block is not freed when it ends (spec 12.1)
   public VarInfo(string type, string cname, bool isConst) {
     Type = type;
     CName = cname;
@@ -326,8 +327,9 @@ public sealed partial class CodeGen {
       }
     }
     RegisterStructs();
+    PrepareTracked();   // struct<fixed, tracked> (spec 12.1): before the classes and functions, whose types are checked
+    CollectPersistentGroups(program);   // the ids of as persistent (spec 12.1)
     RegisterClasses();
-    FindWrittenStatics(program);   // with threads, the static fields the program writes have a lock (G7)
     LinkedGenericCopies();   // the copies of the stdlib generics the compiled libraries use (spec 15.8)
     RegisterStructMethods();
     CountOwnedSets();   // set values that own strings (spec 11.3.6.1): once the classes of the members are known
@@ -356,6 +358,8 @@ public sealed partial class CodeGen {
     FinishFileVars(program);   // the top-level var declarations whose type needs the functions (spec 14.1)
     PlanFileTaskHandles(program);   // what the top-level Task variables hold, for the functions that name them (spec 20.9)
     InferGivenResults();   // spec 13.1.1: a plain result that is built here is given
+    ImplyCallMarkers(program);   // spec 13.1: f(x) takes the marker of its parameter (CodeGen.ImpliedMarkers.cs)
+    FindWrittenStatics(program);   // with threads, the static fields the program writes have a lock (G7); after the markers of the calls
     CollectArgsOfReadCalls(program, null);   // spec 6.8.1: new arrays lent to calls whose result is only read
     ClassifyReturns();
     LowerGlobalAccesses(program);   // spec 18.3: copies of lent results, the locks of field reads and writes
@@ -587,15 +591,19 @@ public sealed partial class CodeGen {
         }
       } else {
         var resultMarks = rets.Text is string text && text.StartsWith("marks:") ? text[6..].Split(',') : Array.Empty<string>();
-        if (resultMarks.Any(mark => mark.StartsWith('k') || mark.StartsWith('q'))) {
-          throw NotSupported("A weak result among several results (spec 13.1)", rets);
-        }
         ret = "*" + MakeTuple(rets.Children.Select((typeNode, index) => {
           string type = ResolveType(typeNode);
           bool counted = resultMarks.Contains("c" + index) || resultMarks.Contains("r" + index);   // fun @Dog, i32 pick(), fun &@i32, bool get()
-          return (counted ? CountedTypeOf(type, typeNode, true) : type, (string?)null);
+          bool weak = resultMarks.Contains("k" + index) || resultMarks.Contains("q" + index);   // fun %Dog, i32 recent(), fun &%Dog, i32 editor()
+          if (weak && !IsClass(type)) {
+            throw Error("only objects have weak references", typeNode);
+          }
+          return (counted ? CountedTypeOf(type, typeNode, true) : weak ? (resultMarks.Contains("q" + index) ? "~" : "_") + type : type, (string?)null);
         }));
       }
+    }
+    if (rets != null) {
+      CheckTrackedResult(ret, rets);   // a tracked struct cannot move (spec 12.1)
     }
     var ps = new List<ParamSig>();
     var paramsNode = funNode.Children.First(child => child.Kind == "Params");
@@ -629,6 +637,10 @@ public sealed partial class CodeGen {
         throw NotSupported("a bound in the type of a parameter (*T{count} is for declarations)", p);
       }
       string paramType = ResolveType(p.Children[0]);
+      if (funNode.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ').Contains("extern") == true) {
+        paramType = CPointersOf(paramType, p);   // extern fun f(**byte names): C receives a char** (spec 12.1)
+      }
+      CheckTrackedCollection(paramType, p);   // vec<T> of a tracked struct (spec 12.1)
       // a constructor of the body takes a set value, as the primary one (spec 11.3.6): it is not copied per member
       if (IsSetValue(paramType) && cls != null && !classInstanceArgs.ContainsKey(cls.Name) && funNode.Line < LibraryLine && p.Children[0] is { Kind: "Type" } setNode && setNode.Text == paramType
           && funNode.Text?.StartsWith("__init") != true) {
@@ -700,6 +712,11 @@ public sealed partial class CodeGen {
     // overloads differ by number, order or types of parameters; the return type alone doesn't count
     if (overloads.Any(existing => existing.Params.Select(param => param.Type).SequenceEqual(ps.Select(param => param.Type)))) {
       throw Error($"function '{name}' with these parameter types is already defined", funNode);
+    }
+    static string Unmarked(string type) => type.TrimStart('@', '_', '^', '~');
+    if (overloads.Any(existing => existing.Params.Select(param => Unmarked(param.Type)).SequenceEqual(ps.Select(param => Unmarked(param.Type))))) {
+      // f(Dog d) and f(@Dog d), f(@Dog d) and f(%Dog d): the call needs no marker, so it cannot choose between them (spec 13.2)
+      throw Error($"function '{name}' differs from another '{name}' only by the markers of its parameters: a call needs no marker, so it cannot choose (spec 13.2)", funNode);
     }
     if (ret != "void" && !IsMulti(ret) && !isExtern && !noBody) {
       MarkImplicitReturn(funNode);   // before ClassifyReturns, so a last expression that makes an object moves it
@@ -1005,6 +1022,8 @@ public sealed partial class CodeGen {
           return;
         }
         EmitDecl(s, sb, scope, pad);
+        EmitTrackedDecl(s, sb, scope, pad);   // a tracked struct in place: its pointer fields registered (spec 12.1)
+        EmitPersistentDecl(s, sb, scope, pad);   // arr<T> name as persistent id (spec 12.1)
         NoteTaskVar(s, scope);   // a Task variable made on its line knows its class (spec 20.9)
         NoteEventVar(s, scope);   // Event<Size> (spec 20.4)
         return;
@@ -1034,6 +1053,10 @@ public sealed partial class CodeGen {
         return;
 
       case "ArrDrop":
+        if (scope.Find(s.Text!) is VarInfo { PersistentGroup: not null } kept && IsArr(kept.Type)) {
+          sb.Append(pad).Append($"{kept.CName}.p = NULL; {kept.CName}.len = 0;\n");   // persistent: the block stays in its group (spec 12.1)
+          return;
+        }
         if (scope.Find(s.Text!) is VarInfo array && IsArr(array.Type)) {
           string drop = array.ArrFlag != null ? $"if ({array.ArrFlag}) {{ {ArrDropHelper(array.Type)}({array.CName}); }} {array.ArrFlag} = false;"
             : $"{HandoverDrop(array, array.CName, scope)}";
@@ -1085,6 +1108,12 @@ public sealed partial class CodeGen {
           EmitStmt(written, sb, scope, indent);   // m += x, s -= x ...: the calls of the members (spec 6.6)
           return;
         }
+        if (EmitPointerItemAssign(s, sb, scope, pad)) {
+          return;   // names[i] = pointer.to(->c): the block the item owned ends, the array owns the new one (spec 12.1)
+        }
+        if (EmitTrackedAssign(s, sb, scope, pad)) {
+          return;   // a pointer field of a tracked struct, or a tracked struct put in place (spec 12.1)
+        }
         sb.Append(pad).Append(AssignCode(s, scope)).Append(";\n");
         return;
 
@@ -1118,6 +1147,10 @@ public sealed partial class CodeGen {
         }
         if (s.Children[0].Kind == "Done") {
           EmitDone(s.Children[0], sb, scope, pad);
+          return;
+        }
+        if (s.Children[0].Kind == "TrackedEnd") {
+          EmitTrackedEnd(s.Children[0], sb, scope, pad);   // the memory of a local leaves the table of tracked pointers (spec 12.1)
           return;
         }
         if (BitfieldInPlace(s.Children[0], scope) is Node bitfieldAssign) {
@@ -1305,6 +1338,7 @@ public sealed partial class CodeGen {
     }
     CheckWaitGivesValue(s, scope);   // var x = wait t on a plain Task (spec 20.9)
     string type = ResolveDeclType(s, scope);
+    CheckTrackedCollection(type, s);   // vec<T> of a tracked struct (spec 12.1)
     if (!LibraryCode) {
       CheckTupleItems(type, s);
       CheckStructItems(type, s);
@@ -1708,7 +1742,7 @@ public sealed partial class CodeGen {
     "Interp" => type == "string",
     "Binary" => type == "string" && value.Text == "+",
     "Call" => value.Children[0] is { Kind: "Name" } callee && classes.ContainsKey(callee.Text!)
-      || CalleesOf(value) is { Count: > 0 } callees && callees.All(f => f.Gives.Contains(0)) || IsArr(type) && IsNewArray(value)
+      || CalleesOf(value, true) is { Count: > 0 } callees && callees.All(f => f.Gives.Contains(0)) || IsArr(type) && IsNewArray(value)   // a ->T result of a compiled library too
       || (type == "string" || IsArr(type)) && CalleesOf(value).Count == 0,   // s.trim(), the members of the runtime: a new string or array
     "Name" => scope.Find(value.Text!) is VarInfo held && !held.IsCounted && !held.IsWeak
       && (IsClass(type) && held.Own || IsArr(type) && held.OwnsArray || type == "string" && held.OwnFlag != null && !held.ReadOnlyString && !held.RefSlot),
@@ -2186,13 +2220,16 @@ public sealed partial class CodeGen {
         return new Expr($"({e.Code})", e.Type, e.Fresh);
       }
       case "Gift":
+        if (usesTracked && n.Children.Count > 0 && IsPlaceNode(n.Children[0])) {
+          CheckTrackedGift(TypingExpr(n.Children[0], scope).Type, n);   // ->s of a tracked struct (spec 12.1)
+        }
         return HandleGift(n, scope) ?? (setOwnedTypes > 0 ? SetGift(n, scope) : null) ?? GiftExpr(n, scope);   // ->h of a handle: it leaves h (spec 22)
       case "Lambda":
         return LambdaExpr(n, scope, expected);   // spec 13.3
       case "CountedOf":
         throw NotSupported("@x outside the value of a counted variable (@T x = @e, var x = @e, x = @e)", n);
       case "WeakOf":
-        throw Error("%x makes a weak reference: it is the value of a weak variable, field or parameter (%T w = %x, spec 12.7)", n);
+        throw Error("%x makes a weak reference: it is the value of a weak variable, field or parameter (%T w = x, spec 12.7)", n);
       case "Tuple":
         return TupleLiteral(n, scope, expected);
       case "EmptyNew":
@@ -2260,7 +2297,14 @@ public sealed partial class CodeGen {
         return IsExpr(n, scope);
       case "List":
         if (expected != null && IsArr(expected)) {
-          return ArrayLiteral(n, scope, expected);
+          var literal = ArrayLiteral(n, scope, expected);
+          if (IsCPtr(ArrElem(expected))) {
+            // [pointer.to(->a), ...]: the array owns the blocks its items took (spec 12.1)
+            string built = NewTemp();
+            string i = NewTemp();
+            return literal with { Code = $"({{ {CType(expected)} {built} = {literal.Code}; for (df_uns {i} = 0; {i} < {built}.len; {i}++) {{ df_own_adopt((void*){built}.p, (void*){built}.p[{i}]); }} {built}; }})" };
+          }
+          return literal;
         }
         if (expected != null && IsVec(expected)) {
           return VecLiteral(n, scope, expected);
@@ -2286,12 +2330,13 @@ public sealed partial class CodeGen {
         throw Error("map literals are written [k: v, ...] (spec 6.3): the { k: v } form is removed", n);
       case "Index":
         if (n.Children.Count == 2 && n.Children[0].Kind != "GenericRef" && n.Children[1].Kind != "Range" && PointerItemRead(n, scope) is Expr pointerItem) {
-          return pointerItem;   // p[i], p[] (spec 12.1)
+          return IsCPtr(pointerItem.Type) ? CPtrItemRead(pointerItem, n) : pointerItem;   // p[i], p[] (spec 12.1); of a **T, a C pointer
         }
         if (n.Children[1].Kind == "Empty") {
           throw Error("x[] is the first item of a pointer: write x[0] for other values (spec 12.1)", n);
         }
-        return UnboxRead(IndexExpr(n, scope));
+        var indexed = UnboxRead(IndexExpr(n, scope));
+        return IsCPtr(indexed.Type) ? CPtrItemRead(indexed, n) : indexed;   // names[i] of an arr<*T> (spec 12.1)
       case "AddressOf":
         return PointerOf(n.Children[0], false, scope, n, expected != null && IsPointer(expected) ? PointedType(expected) : null);   // *x (spec 12.1)
       case "WritablePointerOf":
@@ -3105,6 +3150,9 @@ public sealed partial class CodeGen {
     if (ThreadCreate(n, scope) is Expr thread) {
       return thread;   // Thread(runThis, ...) (spec 20.1, CodeGen.Threads.cs)
     }
+    if (PersistentsCall(n, scope) is Expr release) {
+      return release;   // persistents.release(id) (spec 12.1)
+    }
     if (PointerToCall(n, scope) is Expr pointerTo) {
       return pointerTo;   // pointer.to(x), pointer.to(&x) (spec 12.1)
     }
@@ -3287,7 +3335,7 @@ public sealed partial class CodeGen {
       if (callee.Kind == "Member" && LibraryStaticPath(path) is string library && StaticCall(library, args, scope, n) is Expr libraryCall) {
         return libraryCall;
       }
-      if (callee.Kind == "Name" && BareMethodCall(callee.Text!, args, scope, n) is Expr bare) {
+      if (callee.Kind == "Name" && !callee.Qualified && BareMethodCall(callee.Text!, args, scope, n) is Expr bare) {
         return bare;
       }
       if (callee.Kind == "Member" && StaticCall(path, args, scope, n) is Expr staticCall) {
@@ -3341,8 +3389,8 @@ public sealed partial class CodeGen {
       // a private constructor (spec 11.1.1): only the code of its class calls it, its static functions included
       throw Error($"this constructor of {DisplayName(f.Class!.Name)} is private: only the code of {DisplayName(f.Class.Name)} can call it", at);
     }
-    if (f.IsCtor && f.Visibility == Vis.Internal) {
-      CheckAccess(Vis.Internal, f.Class!, $"{DisplayName(f.Class!.Name)}({string.Join(", ", f.Params.Select(p => DisplayName(p.Type)))})", at);   // internal (spec 1.6.1): its namespace only
+    if (f.IsCtor && f.Visibility is Vis.Internal or Vis.Atrium) {
+      CheckAccess(f.Visibility, f.Class!, $"{DisplayName(f.Class!.Name)}({string.Join(", ", f.Params.Select(p => DisplayName(p.Type)))})", at);   // internal (spec 1.6.1): its namespace only
     }
     var (slots, problem) = MapArgs(f, args);
     if (slots == null) {

@@ -1,0 +1,29 @@
+// change(k) is change(&k) only for Writer: the functions named change disagree, so the & is known only when the call is compiled; the
+// borrow d of k.boss is still alive (spec 12, 13.1)
+import Root
+
+public class Dog(string name) {
+  public string name
+}
+
+public class Kennel() {
+  public Dog boss = Dog("Rex")
+}
+
+public class Writer() {
+  unrestricted fun change(&Kennel k) { k.boss = Dog("Max") }
+}
+
+public class Reader() {
+  unrestricted fun change(Kennel k) { Console.log(k.boss.name) }
+}
+
+fun run() {
+  Kennel k = Kennel()
+  Dog d = k.boss
+  Writer w = Writer()
+  w.change(k)
+  Console.log(d.name)
+}
+
+run()

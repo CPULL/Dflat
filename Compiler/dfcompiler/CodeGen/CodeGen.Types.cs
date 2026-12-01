@@ -383,7 +383,16 @@ public sealed partial class CodeGen {
   // inside the type arguments of a generic type, an array or a tuple: string? is not supported there yet
   int nestedTypeDepth = 0;
 
+  // a type as written; a collection whose items move cannot hold a tracked struct (spec 12.1)
   string ResolveType(Node n) {
+    string type = ResolveTypeWritten(n);
+    if (usesTracked && (n.Kind == "TupleType" || n.Kind == "Type" && n.Children.Count > 0)) {
+      CheckTrackedCollection(type, n);
+    }
+    return type;
+  }
+
+  string ResolveTypeWritten(Node n) {
     bool nests = n.Kind == "TupleType" || n.Kind == "Type" && n.Children.Count > 0;
     if (nests && handles.Count > 0 && n.Children.Any(child => child.Kind switch {
           "Type" => child.Text != null && IsHandle(child.Text),
@@ -520,7 +529,23 @@ public sealed partial class CodeGen {
           if (n.Children.Count != 1) {
             throw Error("arr needs one element type: arr<T>", n);
           }
-          string element = ResolveType(n.Children[0]);
+          string element;
+          if (IsPointerTypeNode(n.Children[0])) {
+            // arr<*byte>: the items are C pointers (spec 12.1)
+            pointerTypeNests++;
+            try {
+              element = ResolveType(n.Children[0]);
+            } finally {
+              pointerTypeNests--;
+            }
+            if (IsCallbackPointer(element)) {
+              throw NotSupported("an arr of callback pointers (spec 22)", n);
+            }
+            element = CPtrOf(CPointersOf(element, n));
+            NeedChunk("ptrarr");
+          } else {
+            element = ResolveType(n.Children[0]);
+          }
           if (IsMulti(element)) {
             throw Error("an array cannot hold multiple values", n);
           }

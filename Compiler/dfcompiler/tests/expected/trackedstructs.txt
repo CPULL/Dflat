@@ -1,0 +1,27 @@
+an array ends
+  inside: 1
+  after its block: null
+a value ends
+  a local value: 5
+  after its block: null
+a vec grows
+  after the vec grew: 10
+copies
+  the copy: 42
+  a declared copy: 42
+  the first after: null
+  the copy after: null
+constructions
+  constructed: 77
+  assigned a construction: 77
+  after: null
+a holder that ends first
+  a holder: 9
+  the holder ended first, the target ends now
+an arr of tracked structs
+  an item of an arr: 3
+  the item after: null
+a field of an object
+  in an object: 5
+end
+---- exit code 0 ----

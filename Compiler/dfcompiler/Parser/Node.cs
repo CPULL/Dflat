@@ -9,6 +9,9 @@ public sealed class Node {
 
   public string Kind { get; set; }
   public string? Text { get; set; }
+  // a name written qualified (gfx.glfw.createWindow), made bare by the namespace pass: a call of it never finds a method of the class it
+  // is written in (spec 16.1). The copies of a tree keep it
+  public bool Qualified { get; set; }
   public int Line { get; }
   public List<Node> Children { get; } = new();
 

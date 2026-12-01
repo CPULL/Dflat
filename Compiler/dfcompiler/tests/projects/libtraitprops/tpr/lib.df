@@ -1,0 +1,49 @@
+// a trait whose properties and field group have accessor blocks, and functions that give their result (spec 11.1.4, 11.1.4.1, 13.1.1,
+// 15.8): the interface exports the accessors of the trait and marks the group as a property, so the program reads and writes them
+// through the accessors; a ->T result of the library is the caller's, not a lend
+namespace tpr
+import Root
+
+public class Store {
+  public static map<u64, i32> xs = map<u64, i32>()
+  public static map<u64, i32> ys = map<u64, i32>()
+  public static map<u64, i32> levels = map<u64, i32>()
+}
+
+public trait Shape {
+  public readonly u64 id
+
+  public Shape(u64 key) {
+    id = key
+  }
+  public pos {
+    i32 x { R: { return Store.xs[id] } W: { Store.xs[id] = value } },
+    i32 y { R: { return Store.ys[id] } W: { Store.ys[id] = value } }
+  }
+  public i32 level {
+    R: { return Store.levels[id] }
+    W: { Store.levels[id] = value * 10 }
+  }
+}
+
+public class Box : Shape {
+  public Box(u64 key) : Shape(key) { }
+}
+
+public class Factory {
+  u64 next = 1
+  public fun ->Box make() {
+    u64 key = next
+    next++
+    Store.xs[key] = 0
+    Store.ys[key] = 0
+    Store.levels[key] = 0
+    return Box(key)
+  }
+  public fun u64 made() { return next - 1 }
+}
+
+// a default value that is a tuple of constants is exported with the function (spec 15.8)
+public fun i32 spread((i32 x, i32 y) at = (1, 2), (i32 w, i32 h) size = (10, 20)) {
+  return at.x + at.y + size.w + size.h
+}

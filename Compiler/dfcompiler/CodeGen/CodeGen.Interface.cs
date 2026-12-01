@@ -118,8 +118,13 @@ public sealed partial class CodeGen {
         if (!groupsDone.Add(group)) {
           continue;
         }
-        var members = list.Where(other => other.Name.StartsWith(group + ".")).Select(other => $"{FieldType(other)} {other.Name[(dot + 1)..]}{FieldDefault(other)}");
-        sb.Append($"{pad}public {mods}{group} {{ {string.Join(", ", members)} }}\n");
+        var groupFields = list.Where(other => other.Name.StartsWith(group + ".")).ToList();
+        var members = groupFields.Select(other => $"{FieldType(other)} {other.Name[(dot + 1)..]}{FieldDefault(other)}");
+        // fields with accessor blocks (spec 11.1.4.1): the group is written as a property, read and written through the get_ and set_ of
+        // each field (pos { r32 x, r32 y } property RW)
+        var accessed = groupFields.FirstOrDefault(other => other.HasAccessors);
+        string groupAccess = accessed == null ? "" : " property " + (accessed.CanRead ? "R" : "") + (accessed.CanWrite ? "W" : "");
+        sb.Append($"{pad}public {mods}{group} {{ {string.Join(", ", members)} }}{groupAccess}\n");
         continue;
       }
       // readonly: the program reads it, only the class writes it (spec 11.1.4); property R / W / RW: a property with accessor blocks,
@@ -423,10 +428,11 @@ public sealed partial class CodeGen {
     return sb.ToString();
   }
 
-  // the public methods of a trait that its interface writes (not its accessors and init functions)
+  // the public methods of a trait that its interface writes, with the get_ and set_ of its properties (the classes of the program and of
+  // the library that implement the trait call them, as the methods of a class); not its init functions
   IEnumerable<FunSig> InterfaceTraitMethods(ClassInfo trait) =>
     funs.Values.SelectMany(list => list).Where(f => f.Class == trait && f.Visibility == Vis.Public && !f.IsInit && !f.IsStaticInit
-      && f.LambdaCtx == null && !IsAccessorFun(f) && !f.Name.Split('.')[^1].StartsWith("__"));
+      && f.LambdaCtx == null && !f.Name.Split('.')[^1].StartsWith("__"));
 
   // a method of a trait in the interface: an abstract one, the declaration only (a call goes through the class of the object); one with
   // a body, with its symbol (the default implementation the classes of the trait use)
@@ -457,6 +463,10 @@ public sealed partial class CodeGen {
     "Neg" when ConstantText(n.Children[0]) is string inner => "-" + inner,
     "Name" => n.Text,
     "Member" when n.Children.Count == 1 && ConstantText(n.Children[0]) is string owner => owner + "." + n.Text,
+    // (0, 0), (x: 1, y: 2): a tuple of constants (spec 15.8)
+    "Tuple" when n.Children.All(item => ConstantText(item) != null) => "(" + string.Join(", ", n.Children.Select(item => ConstantText(item))) + ")",
+    "Named" when n.Children.Count == 1 && ConstantText(n.Children[0]) is string value => n.Text + ": " + value,
+    "Paren" when n.Children.Count == 1 && ConstantText(n.Children[0]) is string inner => "(" + inner + ")",
     _ => null
   };
 }

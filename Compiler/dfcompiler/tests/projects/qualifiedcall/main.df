@@ -1,0 +1,14 @@
+// a qualified call names the function of that namespace, also inside a class that has a method of the same name (spec 16.1)
+namespace app
+import Root
+
+class Factory {
+  public fun string make(i32 n) {
+    return "Factory.make, then " + app.tools.make(n)     // the function of app.tools, not this method again
+  }
+  public fun string bare(i32 n) { return make(n) }        // a bare name: the method of the class
+}
+
+Factory f = Factory()
+Console.log(f.make(1))
+Console.log(f.bare(2))

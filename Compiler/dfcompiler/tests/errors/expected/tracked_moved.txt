@@ -1,0 +1,1 @@
+tracked_moved.df(8): error: ->: the struct Info is or holds a tracked struct, which cannot move (spec 12.1); copy it with =

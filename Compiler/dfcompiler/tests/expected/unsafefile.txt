@@ -1,0 +1,4 @@
+function 7
+class 41
+top level 5
+---- exit code 0 ----

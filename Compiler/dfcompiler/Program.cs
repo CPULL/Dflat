@@ -4,10 +4,10 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.283alpha";
+  public const string Version = "0.0.295alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
-  public const string LanguageVersion = "0.0.41";
+  public const string LanguageVersion = "0.0.42";
 
   // the os and cpu pairs the compiler builds for, and the clang triple of each (a target equal to this machine passes none: clang's own default)
   static readonly Dictionary<string, string> Triples = new() {
@@ -320,6 +320,7 @@ public static class Program {
         libraryName = loader.LibraryBuildName;
       }
       CodeGen.LibraryBuild = libraryName;   // null for a program: --check-each compiles many projects in one process
+      CodeGen.UnsafeTopLevel = loader.UnsafeFiles.Contains(Path.GetFullPath(path));   // unsafe in the header of the root file (spec 16.2)
       string? dfiLibrary = libraryBuild ? libraryName : Environment.GetEnvironmentVariable("DFLAT_EMIT_DFI");
       (string Name, string Folder, string Namespace)? dfiRoot = dfiLibrary == null ? null : loader.DflatLibraries.Cast<(string Name, string Folder, string Namespace)?>().FirstOrDefault(lib => string.Equals(lib!.Value.Name, dfiLibrary, StringComparison.OrdinalIgnoreCase));
       CodeGen.InterfaceLibrary = dfiRoot?.Name;

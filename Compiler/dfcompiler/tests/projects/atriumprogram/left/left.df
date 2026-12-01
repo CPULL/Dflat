@@ -1,0 +1,10 @@
+namespace app.left
+
+atrium class Ledger {          // every namespace of the program sees it
+  public i32 total = 5
+}
+
+public class Shop {
+  atrium fun i32 secret() { return 30 }
+  public fun i32 shown() { return 7 }
+}

@@ -7,7 +7,7 @@ namespace dfcompiler;
 // field is a RawField node, the storage itself. Reading the property calls the getter, assigning it (=, op=, ++, --, a multiple
 // assignment) calls the setter. What an accessor lets out is a Panic: it has no error part, as the atEnd of a class.
 public sealed partial class CodeGen {
-  static readonly string[] VisibilityWords = { "public", "internal", "private", "unrestricted" };
+  static readonly string[] VisibilityWords = { "public", "internal", "atrium", "private", "unrestricted" };
 
   // the C-safe method names of the property name (a field of a group is "pos.x")
   static string GetterName(string property) => "get_" + property.Replace(".", "__");

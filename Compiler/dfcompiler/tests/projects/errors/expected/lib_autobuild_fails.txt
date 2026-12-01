@@ -1,0 +1,2 @@
+libs/bad/lib.df(4): error: cannot convert string to i32 implicitly; use a cast
+libs/bad/bad.dsprj: error: the library bad does not build (spec 15.8)

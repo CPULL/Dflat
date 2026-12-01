@@ -16,7 +16,7 @@ public sealed class Parser {
   };
 
   static readonly HashSet<string> Modifiers = new() {
-    "public", "internal", "const", "static", "asparent", "unrestricted"
+    "public", "internal", "atrium", "const", "static", "asparent", "unrestricted"
   };
 
   // Rust-style precedence, lowest first. "..", "??" and "? { }" sit below these.
@@ -486,6 +486,9 @@ public sealed class Parser {
     }
     if (DflibMode && ownerName == null && IsTargetBlock()) {
       return ParseTargetBlock();
+    }
+    if (Peek.Kind == TokenKind.Ident && Peek.Text == "unsafe" && PeekAt(1).Kind is TokenKind.Newline or TokenKind.Eof) {
+      return new Node("FileUnsafe", Next());   // unsafe alone on a line of the file header: the whole file is unsafe (spec 16.2, 12.1)
     }
     if (Peek.Kind == TokenKind.Ident && Peek.Text == "unsafe" && PeekAt(1).Is("{")) {
       var word = Next();
@@ -1541,12 +1544,19 @@ public sealed class Parser {
         ParseAccessors(first);
       }
       if (IsOp("_=")) {
-        throw Error("'_=' is removed: a weak reference is made with % in the expression, %Dog w = %first (spec 12.7)");
+        throw Error("'_=' is removed: a weak reference is made by a weak variable, %Dog w = first (spec 12.7)");
       }
       if (IsOp("=")) {
         var op = Next();
         SkipNewlines();
         first.Add(new Node("Init", op).Add(ParseExpr()));
+      }
+      if (Peek.Kind == TokenKind.Ident && Peek.Text == "timeout" && pos > 0 && Peek.Line == toks[pos - 1].Line
+          && first.Children.Any(child => child.Kind == "Counted") && first.Children.LastOrDefault() is { Kind: "Init" } countedInit
+          && countedInit.Children[0].Kind != "CountedOf") {
+        // &@Player p = Player() timeout 100: the default wait for the lock of the new object (spec 12.7), as @Player() timeout 100
+        var timeoutAt = Next();
+        countedInit.Children[0] = new Node("CountedOf", timeoutAt).Add(countedInit.Children[0]).Add(new Node("Timeout", timeoutAt).Add(ParseTimeoutOperand()));
       }
       if (Peek.Kind == TokenKind.Ident && Peek.Text == "timeout" && pos > 0 && Peek.Line == toks[pos - 1].Line) {
         // mutex i32 counter = 0 timeout 1000 (spec 20.13)
@@ -1635,9 +1645,18 @@ public sealed class Parser {
         var after = PeekAt(1);
         bool ends = after.Kind == TokenKind.Newline || after.Kind == TokenKind.Eof
           || after.Is("=") || after.Is("_=") || after.Is(",") || after.Is(";") || after.Is("}") || classMember && after.Is("{");
-        if (ends) {
+        // arr<*byte> names as persistent vulkanNames = ... (spec 12.1)
+        bool persistent = after.Kind is TokenKind.Ident or TokenKind.Keyword && after.Text == "as" && PeekAt(2).Kind == TokenKind.Ident && PeekAt(2).Text == "persistent"
+          && PeekAt(3).Kind == TokenKind.Ident && PeekAt(3).Line == name.Line;
+        if (ends || persistent) {
           Next();
           var decl = new Node("Decl", name, name.Text).Add(type);
+          if (persistent) {
+            Next();
+            Next();
+            var id = Next();
+            decl.Add(new Node("Persistent", id, id.Text));
+          }
           if (weak) {
             decl.Add(new Node("Weak", name));
           }
@@ -2240,10 +2259,10 @@ public sealed class Parser {
     }
     // class JsonNode internal(...): the visibility of the primary constructor (spec 11.1), public when none is written
     Token? ctorVisibility = null;
-    if (Peek.Kind == TokenKind.Keyword && Peek.Text is "public" or "internal" or "asparent" or "unrestricted" && PeekAt(1).Is("(")) {
+    if (Peek.Kind == TokenKind.Keyword && Peek.Text is "public" or "internal" or "atrium" or "asparent" or "unrestricted" && PeekAt(1).Is("(")) {
       ctorVisibility = Next();
       if (ctorVisibility.Text is "asparent" or "unrestricted") {
-        throw ErrorAt($"the primary constructor can be public or internal, not {ctorVisibility.Text}", ctorVisibility);
+        throw ErrorAt($"the primary constructor can be public, atrium or internal, not {ctorVisibility.Text}", ctorVisibility);
       }
     }
     if (IsOp("(")) {
@@ -2279,7 +2298,7 @@ public sealed class Parser {
     SkipTerminators();
     while (!IsOp("}")) {
       Token? visibility = null;
-      if (Peek.Kind == TokenKind.Keyword && Peek.Text is "public" or "internal") {
+      if (Peek.Kind == TokenKind.Keyword && Peek.Text is "public" or "internal" or "atrium") {
         visibility = Next();
       }
       if (Peek.Kind != TokenKind.Ident || Peek.Text is not ("R" or "W") || !PeekAt(1).Is(":")) {
@@ -2348,8 +2367,16 @@ public sealed class Parser {
       if (tag.Text is not ("fixed" or "compact")) {
         throw ErrorAt("the layout of a struct is <fixed> or <compact> (spec 11.1.5.6)", tag);
       }
-      ExpectOp(">");
       layout = new Node("Layout", tag, tag.Text);
+      if (IsOp(",")) {
+        Next();
+        var extra = ExpectIdent();
+        if (extra.Text != "tracked") {
+          throw ErrorAt("after the layout of a struct only tracked can be written: struct<fixed, tracked> (spec 11.1.5.6)", extra);
+        }
+        layout.Add(new Node("Tracked", extra));   // its pointer fields are tracked and it cannot move (spec 12.1)
+      }
+      ExpectOp(">");
     }
     var name = ExpectIdent();
     var node = new Node("Struct", name, name.Text);
@@ -2392,7 +2419,7 @@ public sealed class Parser {
         continue;
       }
       if (mods.Count > 0) {
-        throw ErrorAt(mods[0].Text is "public" or "internal" or "unrestricted" or "asparent"
+        throw ErrorAt(mods[0].Text is "public" or "internal" or "atrium" or "unrestricted" or "asparent"
           ? "the fields of a struct are always public: they take no visibility keyword (spec 11.1.5.1)"
           : $"'{mods[0].Text}' does not apply to the field of a struct (spec 11.1.5.1)", mods[0]);
       }

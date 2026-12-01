@@ -1,1 +1,1 @@
-bitnot_underscore.df(3): error: %x makes a weak reference: it is the value of a weak variable, field or parameter (%T w = %x, spec 12.7)
+bitnot_underscore.df(3): error: %x makes a weak reference: it is the value of a weak variable, field or parameter (%T w = x, spec 12.7)

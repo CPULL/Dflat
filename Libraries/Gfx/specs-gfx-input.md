@@ -151,7 +151,7 @@ import gfx.core
 import gfx.input
 
 GfxCtx ctx = GfxCtx()
-@Window win = ctx.createWindow("Game", 800, 600, null)
+Window win = ctx.createWindow("Game", 800, 600, null)
 
 // the actions: a name, a type, and the input events mapped to it
 &InputAction jump = Input.defineAction("jump", ActionType.Press)

@@ -1,0 +1,6 @@
+disagreeing modes
+  reader sees Rex
+  borrowed Rex
+  after the write Max
+end
+---- exit code 0 ----

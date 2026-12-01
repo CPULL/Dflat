@@ -1,0 +1,7 @@
+// a tracked struct cannot move: a vec moves its items when it grows (spec 12.1)
+namespace tracked_in_vec
+unsafe
+struct<fixed, tracked> Info { u32 count, pointer<i32> items }
+fun f() {
+  vec<Info> all = []
+}

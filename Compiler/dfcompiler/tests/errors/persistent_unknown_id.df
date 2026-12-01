@@ -1,0 +1,4 @@
+// persistents.release takes an id that some declaration writes as persistent (spec 12.1)
+namespace persistent_unknown_id
+import Root
+persistents.release(nothingHere)

@@ -1,0 +1,1 @@
+tracked_holder_return.df(6): error: a function cannot return the struct Outer: it is or holds a tracked struct, which cannot move (spec 12.1)

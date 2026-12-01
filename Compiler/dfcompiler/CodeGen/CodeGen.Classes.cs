@@ -6,6 +6,7 @@ namespace dfcompiler;
 enum Vis {
   Private,
   Internal,
+  Atrium,     // the whole library, or the whole program (spec 1.6.1)
   Public
 }
 
@@ -163,8 +164,9 @@ public sealed partial class CodeGen {
 
   static (Vis Visibility, bool Explicit, bool IsStatic, bool IsConst, bool IsOverride) ReadMods(Node member) {
     var mods = member.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ') ?? Array.Empty<string>();
-    Vis visibility = mods.Contains("public") || mods.Contains("unrestricted") ? Vis.Public : mods.Contains("internal") ? Vis.Internal : Vis.Private;
-    bool explicitVisibility = mods.Contains("public") || mods.Contains("internal") || mods.Contains("private") || mods.Contains("unrestricted") || mods.Contains("asparent");
+    Vis visibility = mods.Contains("public") || mods.Contains("unrestricted") ? Vis.Public : mods.Contains("atrium") ? Vis.Atrium
+      : mods.Contains("internal") ? Vis.Internal : Vis.Private;
+    bool explicitVisibility = mods.Contains("public") || mods.Contains("internal") || mods.Contains("atrium") || mods.Contains("private") || mods.Contains("unrestricted") || mods.Contains("asparent");
     return (visibility, explicitVisibility, mods.Contains("static"), mods.Contains("const"), mods.Contains("replace"));
   }
 
@@ -485,6 +487,7 @@ public sealed partial class CodeGen {
           }
           CheckFieldName(cls, member.Text!, member);
           CheckNoPointerField(type, member);   // spec 12.1
+          CheckTrackedCollection(type, member);   // vec<T> of a tracked struct (spec 12.1)
           var field = new FieldInfo(member.Text!, type, cls, member) {
             Visibility = visibility,
             IsStatic = isStatic,
@@ -702,7 +705,7 @@ public sealed partial class CodeGen {
       var mods = ModsOf(member);
       f.IsAsParent = mods.Contains("asparent");
       f.IsUnrestricted = mods.Contains("unrestricted");
-      if (mods.Count(mod => mod is "public" or "internal" or "private" or "asparent" or "unrestricted") > 1) {
+      if (mods.Count(mod => mod is "public" or "internal" or "atrium" or "private" or "asparent" or "unrestricted") > 1) {
         throw Error("a function has one visibility: public, internal, private, asparent or unrestricted", member);
       }
       if (f.IsAsParent && isStatic) {
@@ -918,7 +921,9 @@ public sealed partial class CodeGen {
         Class = cls,
         IsCtor = true,
         // class JsonNode internal(...): an internal primary constructor (spec 11.1); public when no keyword is written
-        Visibility = cls.Node.Children.Any(child => child.Kind == "PrimaryVisibility" && child.Text == "internal") ? Vis.Internal : Vis.Public,
+        Visibility = cls.Node.Children.FirstOrDefault(child => child.Kind == "PrimaryVisibility")?.Text switch {
+          "internal" => Vis.Internal, "atrium" => Vis.Atrium, _ => Vis.Public
+        },
         CtorInit = initSig
       };
       ctors.Add(ctorSig);
@@ -1418,8 +1423,8 @@ public sealed partial class CodeGen {
     if (target != currentClass && chosenCtor.Visibility == Vis.Private) {
       throw Error($"this constructor of {DisplayName(target.Name)} is private: a subclass cannot call it", n);
     }
-    if (chosenCtor.Visibility == Vis.Internal) {
-      CheckAccess(Vis.Internal, target, $"{DisplayName(target.Name)}({string.Join(", ", chosenCtor.Params.Select(p => DisplayName(p.Type)))})", n);   // a subclass in another namespace (spec 1.6.1)
+    if (chosenCtor.Visibility is Vis.Internal or Vis.Atrium) {
+      CheckAccess(chosenCtor.Visibility, target, $"{DisplayName(target.Name)}({string.Join(", ", chosenCtor.Params.Select(p => DisplayName(p.Type)))})", n);   // a subclass in another namespace (spec 1.6.1)
     }
     var chosen = chosenCtor.CtorInit!;
     if (target == currentClass && currentFun != null) {
@@ -1882,6 +1887,13 @@ public sealed partial class CodeGen {
   }
 
   void CheckAccess(Vis visibility, ClassInfo owner, string what, Node at) {
+    if (visibility == Vis.Atrium) {
+      // atrium (spec 1.6.1): the whole library of the class, or the whole program
+      if (LibraryCode || at.Line >= LibraryLine || owner.Node.Line >= LibraryLine || SourceMap.LibraryOf(at.Line) == SourceMap.LibraryOf(owner.Node.Line)) {
+        return;
+      }
+      throw Error($"'{what}' is atrium in {DisplayName(owner.Name)}: only the code of its library sees it", at);
+    }
     if (visibility == Vis.Internal) {
       // internal (spec 1.6.1): the namespace of the class and its sub-namespaces
       string? here = SourceMap.NamespaceOf(at.Line), home = SourceMap.NamespaceOf(owner.Node.Line);
@@ -2109,8 +2121,11 @@ public sealed partial class CodeGen {
   // array item, written &x in the call
   string ReferenceArg(ParamSig param, Node arg, Scope scope) {
     if (param.Ref == 2) {
+      if (arg.Kind is "CountedOf" or "WeakOf") {
+        throw Error($"'{param.Name}' is a & parameter: remove the {(arg.Kind == "CountedOf" ? "@" : "%")} (spec 13.1)", arg);
+      }
       if (arg.Kind != "WritableAddressOf") {
-        throw Error($"'{param.Name}' is written by the function: pass it as &variable", arg);
+        throw Error($"'{param.Name}' is written by the function: give it a variable, a field or an item (spec 13.1)", arg);
       }
       return WritableAddress(arg.Children[0], scope, param.Type, arg);
     }
@@ -2183,29 +2198,29 @@ public sealed partial class CodeGen {
     return "&" + lvalue.Code;
   }
 
-  // the marker of a counted or weak argument repeats the one of its parameter (spec 13.1): @x, &@x, %x, &%x. ->x gives the caller's usage;
-  // a new object, a result and null need no marker. Returns the argument without the &
+  // a counted or weak argument takes the marker of its parameter (spec 13.1): x is @x, &@x, %x or &%x; a marker written at the call must
+  // match. ->x gives the caller's usage; a new object, a result and null need no marker. Returns the argument without the &
   Node CallMarker(Node arg, string marker, bool writable, string what, Scope scope) {
     string kind = marker == "@" ? "CountedOf" : "WeakOf";
     string wanted = (writable ? "&" : "") + marker;
     if (arg.Kind == "WritableAddressOf" && arg.Children[0].Kind is "CountedOf" or "WeakOf") {
       var inner = arg.Children[0];
       if (inner.Kind != kind) {
-        throw Error($"{what} takes {wanted}: write {wanted}{Shown(inner.Children[0])} (spec 13.1)", arg);
+        throw Error($"{what} takes {wanted}: write {Shown(inner.Children[0])} without a marker, or {wanted}{Shown(inner.Children[0])} (spec 13.1)", arg);
       }
       if (!writable) {
-        throw Error($"{what} is read-only: write {marker}{Shown(inner.Children[0])}, without & (spec 13.1)", arg);
+        throw Error($"{what} is read-only: write {Shown(inner.Children[0])} without a marker, or {marker}{Shown(inner.Children[0])} (spec 13.1)", arg);
       }
       return inner;
     }
     if (arg.Kind is "CountedOf" or "WeakOf") {
       if (arg.Kind != kind || writable) {
-        throw Error($"{what} takes {wanted}: write {wanted}{Shown(arg.Children[0])} (spec 13.1)", arg);
+        throw Error($"{what} takes {wanted}: write {Shown(arg.Children[0])} without a marker, or {wanted}{Shown(arg.Children[0])} (spec 13.1)", arg);
       }
       return arg;
     }
-    if (arg.Kind is "Name" or "Member" or "Index" && arg is not { Kind: "Name", Text: "this" }) {
-      throw Error($"{what} takes {wanted}: write {wanted}{Shown(arg)} (spec 13.1)", arg);
+    if (IsBarePlace(arg)) {
+      return Synthetic(kind, arg).Add(arg);   // f(x): the marker of the parameter (spec 13.1)
     }
     return arg;   // null, ->x, a new object, a result
   }
@@ -2226,6 +2241,11 @@ public sealed partial class CodeGen {
       MarkAssigned(scope.Find(arg.Text!));   // the native fills it
       arg = OutArgument(param, arg);   // =res: the native writes the named result (spec 22)
     }
+    var implied = ImpliedWritable(param, arg);   // f(x) to a &T parameter is f(&x) (spec 13.1)
+    if (!ReferenceEquals(implied, arg) && !LibraryCode) {
+      CheckLateWrite(implied, arg);   // the lends of the statements before did not see this & (CodeGen.Lends.cs)
+    }
+    arg = implied;
     if (arg.Kind == "WritableAddressOf" && arg.Children.Count > 0 && arg.Children[0].Kind is not ("CountedOf" or "WeakOf")) {
       CheckUnrestrictedWrite(arg.Children[0], scope);   // f(&field) can change the object (spec 1.6.2)
     }
@@ -2274,7 +2294,7 @@ public sealed partial class CodeGen {
     }
     if (IsClass(param.Type) && CountedRef(arg.Kind == "WritableAddressOf" ? arg.Children[0] : arg, scope) is CountedRefInfo counted) {
       throw arg.Kind == "WritableAddressOf"
-        ? Error($"& is not allowed on the counted object '{counted.Name}': writing needs a read/write usage, &@T (spec 12.7)", arg)
+        ? Error($"'{counted.Name}' is counted and cannot be lent to the writable '{param.Name}': a counted object is written through a &@{counted.Type} parameter (spec 12.7)", arg)
         : Error($"'{counted.Name}' is counted and cannot be borrowed: the parameter '{param.Name}' takes a counted object only if declared @{counted.Type} {param.Name} (spec 12.7)", arg);
     }
     if (param.IsGift && arg.Kind == "Gift" && CountedRef(arg.Children[0], scope) is CountedRefInfo given) {
@@ -2287,7 +2307,7 @@ public sealed partial class CodeGen {
       if (IsByPointer(param) && param.Ref == 2) {
         // &string? s: the callee can give the caller's variable another text, or null (spec 7.1, 13.1)
         if (arg.Kind != "WritableAddressOf") {
-          throw Error($"'{param.Name}' can change the string?: write &{(arg.Kind == "Name" ? arg.Text : "x")} at the call", arg);
+          throw Error($"'{param.Name}' can change the string?: give it a variable, a field or an item (spec 13.1)", arg);
         }
         return ReferenceArg(param, arg, scope);
       }
@@ -2318,7 +2338,7 @@ public sealed partial class CodeGen {
     if (param.Ref == 2 && IsClass(param.Type)) {
       // &Parent name as parent: the object pointer; the call still writes &o
       if (arg.Kind != "WritableAddressOf") {
-        throw Error($"'{param.Name}' is a writable borrow: pass it as &object", arg);
+        throw Error($"'{param.Name}' is a writable borrow: give it a variable, a field or an item that holds the object (spec 13.1)", arg);
       }
       arg = arg.Children[0];
       CheckNotWritableBorrowOfCounted(arg, scope, arg);

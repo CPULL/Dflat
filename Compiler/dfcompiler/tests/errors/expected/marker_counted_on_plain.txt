@@ -1,0 +1,1 @@
+marker_counted_on_plain.df(5): error: 'plain' is a plain object: it starts counting only when it is moved, ->plain (spec 12.7)

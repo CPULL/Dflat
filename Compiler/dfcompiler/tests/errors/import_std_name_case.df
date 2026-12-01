@@ -1,0 +1,3 @@
+// an import writes the name of the stdlib as it is declared (spec 16.1)
+import root.console
+Console.log(1)

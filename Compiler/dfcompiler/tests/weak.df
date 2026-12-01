@@ -28,15 +28,15 @@ fun string probe(%Context c) {
 }
 
 @Context ctx = Context()
-var h = Handle(%ctx)
+var h = Handle(ctx)
 Console.log(h.read())
 Console.log(h.hasOther())
-h.link(%ctx)
+h.link(ctx)
 Console.log(h.hasOther())
 Console.log($"weak references {ctx.weakrefsCount}")
 %Context w
-Console.log(probe(%ctx))
-w = %ctx
+Console.log(probe(ctx))
+w = ctx
 enforce w {
   Console.log($"{w.id}, users inside enforce {ctx.usersCount}")
 } else {
@@ -50,18 +50,18 @@ ctx is done.                                // the last user: the object ends, t
 Console.log(h.read())
 Console.log(h.hasOther())
 enforce w { Console.log(w.id) } else { Console.log("w gone") }
-Console.log(probe(%copy))
+Console.log(probe(copy))
 copy is done.
 Console.log(h)
 
 // a weak field does not end with its holder
 Context plain8 = Context()
 plain8.id = 8                                // set before it is counted: a @T is read-only (spec 12.7)
-@Context ctx2 = @plain8
-var h2 = Handle(%ctx2)
+@Context ctx2 = ->plain8
+var h2 = Handle(ctx2)
 h2 is atEnd.
 Console.log($"{ctx2.id}, weak references {ctx2.weakrefsCount}")
-Console.log(probe(%ctx2))
+Console.log(probe(ctx2))
 
 // the temporary usage of enforce keeps the object alive while the block runs, and is released on every way out
 fun i32 early(%Context c) {
@@ -71,5 +71,5 @@ fun i32 early(%Context c) {
   }
   return 0
 }
-Console.log(early(%ctx2))
+Console.log(early(ctx2))
 Console.log($"users after early {ctx2.usersCount}")

@@ -1,1 +1,1 @@
-counted_property_marker.df(9): error: 'value' takes @: write @d (spec 13.1)
+counted_property_marker.df(9): error: 'd' is a plain object: it starts counting only when it is moved, ->d (spec 12.7)

@@ -37,20 +37,22 @@ public sealed partial class CodeGen {
     // the declarations of S that the atEnd uses, at any depth (not inside a function or a class written in S)
     var declared = new Dictionary<string, (Node Decl, string Type)>();
     var outer = new List<Node>();
-    void Visit(Node parent) {
+    void Visit(Node parent, Node? holder) {
       for (int index = 0; index < parent.Children.Count; index++) {
         var node = parent.Children[index];
         if (OwnTrailingAtEnd.Contains(node.Kind)) {
           continue;
         }
         if (node.Kind == "Decl" && node.Text != null && used.Contains(node.Text) && parent.Kind != "Params") {
-          parent.Children[index] = HoistedForAtEnd(node, parent.Kind == "Targets", declared, outer);
+          // a target of a multiple assignment (parent Targets, holder the MultiAssign): its place among the targets
+          var multi = parent.Kind == "Targets" && holder?.Kind == "MultiAssign" ? (holder, index) : ((Node, int)?)null;
+          parent.Children[index] = HoistedForAtEnd(node, parent.Kind == "Targets", declared, outer, multi);
           continue;
         }
-        Visit(node);
+        Visit(node, parent);
       }
     }
-    Visit(statement);
+    Visit(statement, null);
     var block = Synthetic("Block", statement);
     foreach (var decl in outer) {
       block.Add(decl);
@@ -62,11 +64,11 @@ public sealed partial class CodeGen {
   }
 
   // Dog d = Dog("x") inside S, used by the atEnd: Dog d is declared before S, and the declaration becomes d = Dog("x")
-  Node HoistedForAtEnd(Node decl, bool target, Dictionary<string, (Node Decl, string Type)> declared, List<Node> outer) {
+  Node HoistedForAtEnd(Node decl, bool target, Dictionary<string, (Node Decl, string Type)> declared, List<Node> outer, (Node Assign, int Index)? multi = null) {
     string name = decl.Text!;
     var typeNode = decl.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind));
     bool isVar = typeNode is { Kind: "Type", Text: "var" };
-    if (typeNode == null || isVar && (target || decl.Children.FirstOrDefault(child => child.Kind == "Init") == null)) {
+    if (typeNode == null || isVar && (target ? multi == null : decl.Children.FirstOrDefault(child => child.Kind == "Init") == null)) {
       throw NotSupported($"'{name}' is used by the atEnd of its statement and declared with var {(target ? "among several targets" : "without a value")}: write its type (14.2)", decl);
     }
     if (decl.Children.Any(child => child.Kind is "AtEndOf" or "Size")) {
@@ -94,7 +96,11 @@ public sealed partial class CodeGen {
       foreach (var child in markers) {
         hoisted.Add(child);
       }
-      if (isVar) {
+      if (isVar && multi is var (multiAssign, part)) {
+        // var a, var b = two(): the type of its part of the value; var a, var b = x, y: the type of its own value
+        var values = multiAssign.Children[1].Children;
+        hoisted.Add(values.Count == 1 ? Synthetic("TypeFrom", decl, "part" + part).Add(values[0]) : Synthetic("TypeFrom", decl).Add(values[part]));
+      } else if (isVar) {
         hoisted.Add(Synthetic("TypeFrom", decl).Add(decl.Children.First(child => child.Kind == "Init").Children[0]));   // var x = e: the type of e
       }
       if (weak) {
@@ -104,6 +110,9 @@ public sealed partial class CodeGen {
       outer.Add(hoisted);
     }
     if (target) {
+      if (isVar && multi is var (origin, _) && !atEndVarOrigins.ContainsKey(declared[name].Decl)) {
+        atEndVarOrigins[declared[name].Decl] = (atEndStatement!, origin);   // where the value is: its type needs the locals around it
+      }
       return Synthetic("Name", decl, name);   // a, d = f(): d is the variable declared before the statement
     }
     var init = decl.Children.FirstOrDefault(child => child.Kind is "Init" or "WeakInit");
@@ -208,10 +217,35 @@ public sealed partial class CodeGen {
       } catch (CompileException) {
         throw NotSupported($"'{decl.Text}' is used by the atEnd of its statement and declared with var from a value whose type is known only inside the statement: write its type (14.2)", decl);
       }
-      if (type is "void" or "null" || IsCountedType(type) || IsWeakType(type) || IsMulti(type)) {
-        throw NotSupported($"'{decl.Text}' is used by the atEnd of its statement and declared with var from {(type is "void" or "null" ? "a value without a type" : "a counted, weak or multiple value")}: write its type (14.2)", decl);
+      int? part = from.Text is string partText && partText.StartsWith("part") ? int.Parse(partText[4..]) : null;
+      bool readWrite = false;
+      if (part is int index && (IsMulti(type) || IsTuple(type)) && TupleElems(type) is var elems && index < elems.Count) {
+        type = elems[index].Type;   // var a, var b = two(): the type of its part
+        // a &@T part of a call (fun &@i32, bool f()): a read/write usage (spec 12.7)
+        readWrite = IsCountedType(type) && from.Children[0] is { Kind: "Call" } partCall && CalleesOf(partCall, true) is { Count: > 0 } partCallees
+          && partCallees.All(f => f.WritableCounted.Contains(index));
+      } else if (part != null) {
+        throw Error($"'{decl.Text}': the value of this statement does not give one part for each target", decl);
+      } else if (IsCountedType(type) || IsWeakType(type)) {
+        readWrite = from.Children[0] is { Kind: "Call" } call && CalleesOf(call, true) is { Count: > 0 } callees && callees.All(f => f.RetWritable);   // fun &@T, fun &%T
+      }
+      if (type is "void" or "null" || IsMulti(type)) {
+        throw NotSupported($"'{decl.Text}' is used by the atEnd of its statement and declared with var from {(type is "void" or "null" ? "a value without a type" : "a multiple value")}: write its type (14.2)", decl);
       }
       int at = decl.Children.FindIndex(child => child is { Kind: "Type", Text: "var" });
+      if (IsCountedType(type) || IsWeakType(type)) {
+        // var x = make() with fun @T make(), var w = k.recent() with fun %T: a counted or weak variable (spec 12.7, 13.1)
+        bool weak = IsWeakType(type);
+        readWrite |= IsWritablePart(type);
+        type = type[1..];
+        decl.Add(Synthetic(weak ? "Weak" : "Counted", decl));
+        if (readWrite) {
+          decl.Add(Synthetic("ReadWrite", decl));
+        }
+        if (weak) {
+          decl.Add(Synthetic("WeakInit", decl, "default").Add(Synthetic("Null", decl)));   // null until the statement sets it (spec 12.7)
+        }
+      }
       decl.Children[at] = Synthetic("ResolvedType", decl, type);
       decl.Children.Remove(from);
       typing.Vars[decl.Text!] = new VarInfo(type, "", false);

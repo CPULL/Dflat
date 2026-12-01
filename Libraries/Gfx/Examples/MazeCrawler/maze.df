@@ -1,0 +1,83 @@
+// MazeGenerator.df: builds a wall/empty grid for the maze, one byte per cell.
+// 255 = wall, 0 = empty. Cells are 64x64 pixels; the grid covers the window.
+namespace mazecrawler
+import Root
+
+class MazeGenerator(u32 cols, u32 rows) {
+  // Carves a maze with a random crawl (drunkard's walk), then punches a few extra holes.
+  // Returns a flat arr<byte>, row-major, one byte per cell: 255 = wall, 0 = empty.
+  public fun arr<byte> generateMaze() {
+    arr<byte> grid = arr<byte>[cols * rows]
+    for i in 0..grid.len {
+      grid[i] = 255
+    }
+
+    // start the crawl from a random cell
+    i64 x = Root.Random.int(0, (i64)cols - 1)
+    i64 y = Root.Random.int(0, (i64)rows - 1)
+    grid[(uns)(y * cols + x)] = 0
+
+    // direction offsets: left, right, up, down
+    arr<i64> dx = [-1, 1, 0, 0]
+    arr<i64> dy = [0, 0, -1, 1]
+
+    bool progress = true
+    while progress {
+      progress = false
+
+      // try every cell; from each empty cell, try carving into a random wall neighbour
+      for cy in 0..rows {
+        for cx in 0..cols {
+          uns at = (uns)(cy * cols + cx)
+          if grid[at] != 0 { continue }
+
+          // shuffle the 4 directions so the crawl has no fixed bias
+          arr<i32> order = [0, 1, 2, 3]
+          Root.Random.shuffle(order)
+
+          for i in 0..order.len {
+            i32 dir = order[i]
+            i64 nx = (i64)cx + dx[dir]
+            i64 ny = (i64)cy + dy[dir]
+            if nx < 0 || ny < 0 || nx >= (i64)cols || ny >= (i64)rows { continue }
+
+            uns nAt = (uns)(ny * (i64)cols + nx)
+            if grid[nAt] != 255 { continue }
+
+            // carving (nx, ny) must not create a hole: it must have exactly one empty
+            // neighbour (the one we are carving from) once carved, i.e. check its other
+            // 3 neighbours are still walls
+            u32 emptyNeighbours = 0
+            for j in 0..4 {
+              i64 mx = nx + dx[j]
+              i64 my = ny + dy[j]
+              if mx < 0 || my < 0 || mx >= (i64)cols || my >= (i64)rows { continue }
+              uns mAt = (uns)(my * (i64)cols + mx)
+              if grid[mAt] == 0 { emptyNeighbours++ }
+            }
+            if emptyNeighbours != 1 { continue }   // would merge two corridors: a hole
+
+            grid[nAt] = 0
+            progress = true
+          }
+        }
+      }
+    }
+
+    // punch 8 random extra holes through surviving walls
+    u32 holes = 0
+    u32 attempts = 0
+    while holes < 8 && attempts < 1000 {
+      attempts++
+      i64 hx = Root.Random.int(0, (i64)cols - 1)
+      i64 hy = Root.Random.int(0, (i64)rows - 1)
+      uns hAt = (uns)(hy * (i64)cols + hx)
+      if grid[hAt] == 255 {
+        grid[hAt] = 0
+        holes++
+      }
+    }
+
+    return ->grid
+  }
+}

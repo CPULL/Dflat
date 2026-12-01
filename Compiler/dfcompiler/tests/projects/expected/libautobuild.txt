@@ -1,0 +1,2 @@
+hello from auto
+---- exit code 0 ----

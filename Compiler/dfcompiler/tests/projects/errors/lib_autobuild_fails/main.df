@@ -1,0 +1,5 @@
+namespace app
+import Root
+import lib bad
+
+Console.log(broken())

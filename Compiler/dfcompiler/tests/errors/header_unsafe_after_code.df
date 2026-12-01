@@ -1,0 +1,5 @@
+// unsafe alone after the first line of code (spec 16.2)
+namespace header_unsafe_after_code
+import Root
+fun f() { }
+unsafe

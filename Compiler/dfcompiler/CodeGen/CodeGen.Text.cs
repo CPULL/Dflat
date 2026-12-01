@@ -49,11 +49,17 @@ public sealed partial class CodeGen {
     if (needs.Contains("sort")) {
       sb.Append(RuntimeSort.Source);
     }
+    if (needs.Contains("ptrack")) {
+      sb.Append(RuntimePtrTrack.Source);   // spec 12.1: the pointer fields of tracked structs
+    }
     if (needs.Contains("arriter")) {
       sb.Append(RuntimeArrIter.Source);   // spec 6.4: the open iterators and views of arr
     } else {
       sb.Append("#define df_ait_free(p) free(p)\n");   // no array is ever open: an array that ends frees its block at once
       sb.Append("#define df_buf_locked(p) false\n");   // ... and no async read holds one (stdlib 6.8.5)
+    }
+    if (needs.Contains("ptrarr")) {
+      sb.Append(RuntimePtrArr.Source);   // spec 12.1: the owned items of arrays of pointers, the persistent arrays
     }
     if (needs.Contains("map")) {
       sb.Append(RuntimeMap.Source);

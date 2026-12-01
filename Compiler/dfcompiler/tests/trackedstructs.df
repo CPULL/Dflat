@@ -1,0 +1,124 @@
+// tracked structs (spec 12.1, 11.1.5.6): a pointer field of a struct<fixed, tracked> becomes null when the memory it points into ends,
+// and follows a vec that grows; copies and constructions register their fields; a holder that ends first leaves the table
+namespace trackedstructs
+unsafe
+import Root
+
+struct<fixed, tracked> Info {
+  u32 count,
+  pointer<i32> items
+}
+
+fun show(string what, Info info) {
+  if info.items == null {
+    Console.log($"  {what}: null")
+  } else {
+    Console.log($"  {what}: {info.items[0]}")
+  }
+}
+
+fun arrayEnds() {
+  Info info = Info(count: 0)
+  if true {
+    arr<i32> values = [1, 2, 3]
+    info.items = pointer.to(values)
+    show("inside", info)
+  }
+  show("after its block", info)
+}
+
+fun valueEnds() {
+  Info info = Info(count: 1)
+  if true {
+    i32 n = 5
+    info.items = pointer.to(n)
+    show("a local value", info)
+  }
+  show("after its block", info)
+}
+
+fun vecGrows() {
+  vec<i32> v = [10]
+  Info info = Info(count: 1)
+  info.items = pointer.to(v)
+  for i in 0..100 {
+    v.add(i)
+  }
+  show("after the vec grew", info)
+}
+
+fun copies() {
+  Info first = Info(count: 1)
+  Info second = Info(count: 2)
+  if true {
+    arr<i32> values = [42]
+    first.items = pointer.to(values)
+    second = first
+    Info third = first
+    show("the copy", second)
+    show("a declared copy", third)
+  }
+  show("the first after", first)
+  show("the copy after", second)
+}
+
+fun constructed() {
+  Info outer = Info(count: 0)
+  if true {
+    arr<i32> values = [77]
+    Info built = Info(count: 1, items: pointer.to(values))
+    show("constructed", built)
+    outer = Info(count: 1, items: pointer.to(values))
+    show("assigned a construction", outer)
+  }
+  show("after", outer)
+}
+
+fun holderEndsFirst() {
+  arr<i32> keep = [9]
+  if true {
+    Info local = Info(count: 1)
+    local.items = pointer.to(keep)
+    show("a holder", local)
+  }
+  Console.log("  the holder ended first, the target ends now")
+}
+
+fun inArray() {
+  arr<Info> infos = arr<Info>[2]
+  if true {
+    arr<i32> values = [3]
+    infos[1].items = pointer.to(values)
+    show("an item of an arr", infos[1])
+  }
+  show("the item after", infos[1])
+}
+
+class Box {
+  public Info info = Info(count: 0)
+}
+
+fun inObject() {
+  arr<i32> values = [5]
+  Box box = Box()
+  box.info.items = pointer.to(values)
+  show("in an object", box.info)
+}
+
+Console.log("an array ends")
+arrayEnds()
+Console.log("a value ends")
+valueEnds()
+Console.log("a vec grows")
+vecGrows()
+Console.log("copies")
+copies()
+Console.log("constructions")
+constructed()
+Console.log("a holder that ends first")
+holderEndsFirst()
+Console.log("an arr of tracked structs")
+inArray()
+Console.log("a field of an object")
+inObject()
+Console.log("end")

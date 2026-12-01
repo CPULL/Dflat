@@ -1,0 +1,16 @@
+DFLIB {
+ compiler: 0.0.294alpha
+ library: auto
+ namespace: auto
+ runtime: 
+ stdlib: 
+}
+namespace auto
+class Greeter -> df_cls_auto__Greeter {
+  layout-win-x64: { const df_class* cls; df_string m_who; }
+  public fun ->string hello() -> f_auto_Greeter_hello
+  public Greeter(string who) -> f_auto_Greeter
+}
+ids -> df_libids_auto
+atLibStart -> df_libstart_auto
+atEnd -> df_libend_auto

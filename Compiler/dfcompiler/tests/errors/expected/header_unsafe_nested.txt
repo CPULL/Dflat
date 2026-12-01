@@ -1,0 +1,1 @@
+header_unsafe_nested.df(5): error: unsafe alone on a line goes in the header of the file (spec 16.2); a block is unsafe { ... }

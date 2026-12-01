@@ -1,0 +1,1 @@
+weak_multi_readonly_to_rw.df(11): error: this value is a read-only weak reference (%Dog): a &%Dog takes one from a &%T result (spec 12.7)

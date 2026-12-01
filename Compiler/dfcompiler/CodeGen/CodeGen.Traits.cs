@@ -257,7 +257,7 @@ public sealed partial class CodeGen {
         throw Error($"'{member.Text}' is already a property of {trait.Name}", member);
       }
       var mods = ModsOf(member);
-      if (mods.Count(mod => mod is "public" or "internal" or "private" or "asparent" or "unrestricted") > 1) {
+      if (mods.Count(mod => mod is "public" or "internal" or "atrium" or "private" or "asparent" or "unrestricted") > 1) {
         throw Error("a function has one visibility: public, internal, private, asparent or unrestricted", member);
       }
       var f = RegisterFun(member, null, trait)!;

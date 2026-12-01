@@ -82,7 +82,7 @@ struct Opponent {
 
   unrestricted fun bool isColliding(r64 playerDist, r64 playerX) {
     r64 ahead = distance - playerDist
-    ahead > -1.5 && ahead < 2.5 && Root.Math.abs(x - playerX) < 0.35
+    return ahead > -1.5 && ahead < 2.5 && Root.Math.abs(x - playerX) < 0.35
   }
 
   public fun bool isPassed(r64 playerDist) {

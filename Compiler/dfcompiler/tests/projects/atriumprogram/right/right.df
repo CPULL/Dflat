@@ -1,0 +1,8 @@
+namespace app.right
+import app.left
+
+public fun i32 audit() {
+  Ledger l = Ledger()
+  Shop s = Shop()
+  return l.total + s.secret() + s.shown()    // a sibling namespace: atrium is seen, internal would not be
+}

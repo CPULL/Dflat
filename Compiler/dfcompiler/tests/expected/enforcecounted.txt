@@ -1,0 +1,7 @@
+enforce with a counted result
+  assigned second users 1
+  declared declared users 1
+  var inferred users 1
+  null view gives null: true
+end
+---- exit code 0 ----

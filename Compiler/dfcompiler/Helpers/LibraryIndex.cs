@@ -6,7 +6,9 @@ namespace dfcompiler;
 // Where the libraries are (spec 22, 15.8): the compiler scans the project folder and its subfolders, and the folders of libdirs, for .dflib,
 // .dfpack and .dfbind files, and knows each one by its name; where it is does not matter. import lib <name> takes the one with that name: a
 // .dflib or a .dfpack is linked as it is; a .dfbind is first built into its .dflib (next to it) when that is missing, built by another
-// compiler or older than the .dfbind. The libraries a library requires (requires: lines of its .dflib) are linked too, at any depth.
+// compiler or older than the .dfbind. A Dflat library is found by its .dsprj (name=, or the last part of its root namespace) and is built
+// the same way when its .dflib or .dfpack is missing or older than its sources (spec 15.8). The libraries a library requires (requires:
+// lines of its .dflib) are linked too, at any depth.
 sealed partial class SourceLoader {
   sealed class LibraryCandidate {
     public required string Name { get; init; }
@@ -14,6 +16,9 @@ sealed partial class SourceLoader {
     public string? Version { get; init; }
     public string? Namespace { get; init; }   // its root namespace: a namespace named without import lib is reported as such
     public bool IsBinding => Path.EndsWith(".dfbind", StringComparison.OrdinalIgnoreCase);
+    public bool IsProject => Path.EndsWith(".dsprj", StringComparison.OrdinalIgnoreCase);
+    public string? LibFolder { get; init; }   // a project: the folder of its lib.df, where its interface and binaries are written
+    public bool Embed { get; init; }          // a project with embed-binaries: its interface is a .dfpack
   }
 
   // the natives of the built bindings that only their mappings call (hidden-native: lines)
@@ -68,10 +73,10 @@ sealed partial class SourceLoader {
       var inFolder = SingleFileScan && folder == LibraryFolders[0] ? Directory.GetFiles(folder).OrderBy(f => f, StringComparer.OrdinalIgnoreCase) : ScanFiles(folder);
       foreach (string file in inFolder) {
         string ext = System.IO.Path.GetExtension(file).ToLowerInvariant();
-        if (ext is not (".dflib" or ".dfpack" or ".dfbind") || !seen.Add(System.IO.Path.GetFullPath(file))) {
+        if (ext is not (".dflib" or ".dfpack" or ".dfbind" or ".dsprj") || !seen.Add(System.IO.Path.GetFullPath(file))) {
           continue;
         }
-        var candidate = ReadCandidate(file);
+        var candidate = ext == ".dsprj" ? ReadProjectCandidate(file) : ReadCandidate(file);
         if (candidate != null) {
           found.Add(candidate);
         }
@@ -79,10 +84,14 @@ sealed partial class SourceLoader {
     }
     // the .dflib built from a .dfbind (next to it, with its name) is that binding, not a second library
     var bindings = found.Where(candidate => candidate.IsBinding).ToList();
+    var projects = found.Where(candidate => candidate.IsProject).ToList();
     foreach (var candidate in found) {
-      bool builtBinding = !candidate.IsBinding && bindings.Any(binding => string.Equals(binding.Name, candidate.Name, StringComparison.OrdinalIgnoreCase)
+      bool builtBinding = !candidate.IsBinding && !candidate.IsProject && bindings.Any(binding => string.Equals(binding.Name, candidate.Name, StringComparison.OrdinalIgnoreCase)
         && string.Equals(System.IO.Path.GetDirectoryName(binding.Path), System.IO.Path.GetDirectoryName(candidate.Path), StringComparison.OrdinalIgnoreCase));
-      if (builtBinding) {
+      // the .dflib or .dfpack a library project built (next to its lib.df, with its name) is that project, not a second library
+      bool builtProject = !candidate.IsBinding && !candidate.IsProject && projects.Any(project => string.Equals(project.Name, candidate.Name, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(project.LibFolder, System.IO.Path.GetDirectoryName(candidate.Path), StringComparison.OrdinalIgnoreCase));
+      if (builtBinding || builtProject) {
         continue;
       }
       if (!libraryIndex.TryGetValue(candidate.Name, out var list)) {
@@ -135,6 +144,47 @@ sealed partial class SourceLoader {
     }
   }
 
+  // a .dsprj whose root file is lib.df: a Dflat library, known by its name= or by the last part of the root namespace of its lib.df (spec 16,
+  // 15.8); null for the project of a program
+  static LibraryCandidate? ReadProjectCandidate(string file) {
+    try {
+      string folder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(file))!;
+      string? name = null;
+      string? source = null;
+      bool embed = false;
+      foreach (string raw in File.ReadLines(file)) {
+        string line = raw.Trim();
+        int equal = line.IndexOf('=');
+        if (line.StartsWith(';') || equal <= 0) {
+          continue;
+        }
+        string key = line[..equal].Trim().ToLowerInvariant();
+        string value = line[(equal + 1)..].Trim();
+        if (key == "name") {
+          name = value;
+        } else if (key is "source" or "root") {
+          source = System.IO.Path.GetFullPath(System.IO.Path.Combine(folder, value));
+        } else if (key == "embed-binaries") {
+          embed = value.ToLowerInvariant() is "true" or "yes" or "1";
+        }
+      }
+      // no source=: the first of program.df, main.df, lib.df next to it (spec 19)
+      source ??= new[] { "program.df", "main.df", "lib.df" }.Select(root => System.IO.Path.Combine(folder, root)).FirstOrDefault(File.Exists);
+      if (source == null || !string.Equals(System.IO.Path.GetFileName(source), "lib.df", StringComparison.OrdinalIgnoreCase) || !File.Exists(source)) {
+        return null;
+      }
+      string? ns = File.ReadLines(source).Select(line => line.Trim()).FirstOrDefault(line => line.StartsWith("namespace "))?["namespace ".Length..].Trim();
+      if (string.IsNullOrEmpty(name)) {
+        name = ns?[(ns.LastIndexOf('.') + 1)..];   // the fallback of spec 16
+      }
+      return string.IsNullOrEmpty(name) ? null : new LibraryCandidate {
+        Name = name, Path = System.IO.Path.GetFullPath(file), Namespace = ns?.ToLowerInvariant(), LibFolder = System.IO.Path.GetDirectoryName(source), Embed = embed
+      };
+    } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+      return null;
+    }
+  }
+
   // import lib <name> [<version>], or a requires: line of a library: the library, found, built when it is a binding, and linked with the
   // libraries it requires
   CompiledLibrary ResolveLibrary(string name, string? version, string? kind, int line, string? requiredBy) {
@@ -164,7 +214,7 @@ sealed partial class SourceLoader {
       throw new CompileException($"two libraries {name}{(version == null ? "" : " " + version)}{by}: {string.Join(" and ", candidates.Select(candidate => candidate.Path))} (spec 22)", line);
     }
     var chosen = candidates[0];
-    string interfacePath = chosen.IsBinding ? EnsureBindingBuilt(chosen.Path, line) : chosen.Path;
+    string interfacePath = chosen.IsBinding ? EnsureBindingBuilt(chosen.Path, line) : chosen.IsProject ? EnsureProjectBuilt(chosen) : chosen.Path;
     AddCompiledLibrary(System.IO.Path.GetDirectoryName(interfacePath)!, interfacePath, chosen.Path);
     var library = CompiledLibraries[^1];
     library.Kind = kind;
@@ -174,6 +224,66 @@ sealed partial class SourceLoader {
       ResolveLibrary(required, requiredVersion, requiredKind, line, library.Name);   // the libraries it uses, at any depth (spec 22)
     }
     return library;
+  }
+
+  // a Dflat library is used through the .dflib or .dfpack its project builds (spec 15.8): built here when it is missing, built by another
+  // compiler, older than a .df file of the library folder or than its .dsprj, or without the binary of the target
+  string EnsureProjectBuilt(LibraryCandidate project) {
+    string folder = project.LibFolder!;
+    string interfacePath = System.IO.Path.Combine(folder, project.Name + (project.Embed ? ".dfpack" : ".dflib"));
+    if (!ProjectCurrent(project, interfacePath)) {
+      BuildWithCompiler(project.Path, $"the library {project.Name}", "15.8");
+      if (!File.Exists(interfacePath)) {
+        throw new SourceException($"{project.Path}: error: the library {project.Name} was built but {System.IO.Path.GetFileName(interfacePath)} is not in {folder} (spec 15.8)");
+      }
+    }
+    return interfacePath;
+  }
+
+  bool ProjectCurrent(LibraryCandidate project, string interfacePath) {
+    if (!File.Exists(interfacePath)) {
+      return false;
+    }
+    DateTime built = File.GetLastWriteTimeUtc(interfacePath);
+    if (built < File.GetLastWriteTimeUtc(project.Path) || built < File.GetLastWriteTimeUtc(typeof(Program).Assembly.Location)) {
+      return false;   // the project changed, or the compiler was built again
+    }
+    if (ScanFiles(project.LibFolder!).Any(file => file.EndsWith(".df", StringComparison.OrdinalIgnoreCase) && File.GetLastWriteTimeUtc(file) > built)) {
+      return false;
+    }
+    try {
+      if (project.Embed) {
+        var (text, binaries) = LibraryFiles.ReadDfc(interfacePath, false);
+        return text.Split('\n').Take(3).Any(line => line.Trim() == "compiler: " + Program.Version) && binaries.Any(binary => binary.Target == Target);
+      }
+    } catch (InvalidDataException) {
+      return false;
+    }
+    string binaryPath = System.IO.Path.Combine(project.LibFolder!, Target, Target.StartsWith("win-") ? project.Name + ".lib" : "lib" + project.Name + ".a");
+    return File.Exists(binaryPath) && File.ReadLines(interfacePath).Take(3).Any(line => line.Trim() == "compiler: " + Program.Version);
+  }
+
+  // another run of the compiler builds a library: a build has its own state (the source map, the code generator)
+  void BuildWithCompiler(string input, string what, string spec) {
+    string compiler = Environment.ProcessPath ?? throw new SourceException($"error: {what} cannot be built here: build it with dfcompiler {System.IO.Path.GetFileName(input)}");
+    var start = new ProcessStartInfo(compiler) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    start.ArgumentList.Add(input);
+    start.ArgumentList.Add("--target");
+    start.ArgumentList.Add(Target);
+    using var process = Process.Start(start) ?? throw new SourceException($"error: the compiler could not be started to build {input}");
+    var errors = process.StandardError.ReadToEndAsync();
+    string output = process.StandardOutput.ReadToEnd();
+    process.WaitForExit();
+    foreach (string text in errors.Result.Split('\n').Select(text => text.TrimEnd('\r')).Where(text => text != "")) {
+      if (text.Contains(": error: ")) {
+        Console.Error.WriteLine(text);   // the errors of the library, with its file and line
+      } else {
+        Warnings.Add(text);
+      }
+    }
+    if (process.ExitCode != 0) {
+      throw new SourceException($"{input}: error: {what} does not build (spec {spec}){(output.Contains("error") ? "\n" + output.Trim() : "")}");
+    }
   }
 
   // a .dfbind is used through the .dflib built from it (spec 22): built here when it is missing, built by another compiler, older than the

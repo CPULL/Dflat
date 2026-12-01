@@ -1,6 +1,10 @@
 // gfx.core (specs-gfx-core.md): the context, the windows, the textures, the 2D viewports and the frame cycle (2.9). FIRST
 // IMPLEMENTATION on the TEMPORARY C core (gfxcore.dflib). Not yet: screens, cameras, fonts, 3D and UI viewports, render textures,
 // the window events (2.3), linearBlending (2.5).
+//
+// The objects (1.5): a window, a viewport, a texture, a sprite are plain objects that the program owns. Each holds only the id of its
+// native part, which lives in the tables of GfxNative (the windows, the viewports, the nodes and their tree, the users of the
+// textures); its public fields are properties that read and write there. When an object ends, its native part goes.
 namespace gfx.core
 import lib dynamic glfw
 import lib dynamic gfxcore
@@ -43,84 +47,398 @@ internal struct Affine {
   }
 }
 
+// ---------------------------------------------------------------- the native side (1.5)
+
+internal class TextureState(i32 core, u32 width, u32 height) {
+  internal i32 core
+  internal u32 width
+  internal u32 height
+  internal u32 users                    // the sprites that draw it
+  internal bool orphan                  // its Texture object has ended: it goes with its last user
+}
+
+atrium enum NodeKind { Sprite, Framed }
+
+internal class NodeState(NodeKind kind, u64 viewport, u64 up) {
+  internal NodeKind kind
+  internal u64 viewport
+  internal u64 up                       // the parent node; 0: a root of its viewport
+  internal vec<u64> children = vec<u64>()
+  internal bool closed
+  internal bool visible = true
+  internal r32 x
+  internal r32 y
+  internal r32 rotation
+  internal r32 sx = 1
+  internal r32 sy = 1
+  internal r32 offx
+  internal r32 offy
+  internal i32 zindex
+  internal Color tint = Color(1, 1, 1, 1)
+  internal i32 texture = -1
+  internal r32 uvWidth = 1
+  internal r32 uvHeight = 1
+  internal u32 frame
+}
+
+internal class ViewportState(i32 window) {
+  internal i32 window
+  internal vec<u64> roots = vec<u64>()
+  internal bool closed
+  internal bool linearBlending          // not built yet: only the sRGB-space blending (2.5)
+}
+
+internal class WindowState(->GlfwWindow os, string title, ResizeMode resizeMode, u32 baseWidth, u32 baseHeight) {
+  internal GlfwWindow os
+  internal string title
+  internal ResizeMode resizeMode
+  internal u32 baseWidth
+  internal u32 baseHeight
+  internal bool integerScale
+  internal Color background = Color(0, 0, 0, 1)
+  internal vec<u64> viewports = vec<u64>()
+  internal i32 core = -1
+}
+
+// atrium: gfx.g2d (a sibling namespace) uses these members (spec 1.6.1); the programs never see them
+atrium class GfxNative {
+  internal static map<i32, WindowState> windows = map<i32, WindowState>()
+  internal static map<u64, ViewportState> viewports = map<u64, ViewportState>()
+  internal static map<u64, NodeState> nodes = map<u64, NodeState>()
+  internal static map<i32, TextureState> textures = map<i32, TextureState>()
+  internal static u64 nextId = 1
+
+  internal static fun u64 newId() {
+    u64 id = nextId
+    nextId++
+    return id
+  }
+
+  // ---- textures: the native side counts their users, the program never does (1.5, 2.5)
+  internal static fun useTexture(i32 core) {
+    if textures.hasKey(core) {
+      textures[core].users++
+    }
+  }
+  internal static fun releaseTexture(i32 core) {
+    if !textures.hasKey(core) { return }
+    textures[core].users--
+    if textures[core].orphan && textures[core].users == 0 {
+      gfxc_texture_destroy(core)
+      textures.removeAt(core)
+    }
+  }
+  internal static fun textureEnded(i32 core) {
+    if !textures.hasKey(core) { return }
+    textures[core].orphan = true
+    if textures[core].users == 0 {
+      gfxc_texture_destroy(core)
+      textures.removeAt(core)
+    }
+  }
+  internal static fun u32 textureWidth(i32 core) {
+    if textures.hasKey(core) { return textures[core].width }
+    return 0
+  }
+  internal static fun u32 textureHeight(i32 core) {
+    if textures.hasKey(core) { return textures[core].height }
+    return 0
+  }
+
+  // ---- nodes: the tree lives here; the Dflat nodes never point at each other (3)
+  atrium static fun u64 newNode(NodeKind kind, u64 viewport, u64 parent, i32 texture) {
+    u64 id = newId()
+    NodeState n = NodeState(kind, viewport, parent)
+    n.texture = texture
+    useTexture(texture)
+    if viewports.hasKey(viewport) && viewports[viewport].closed || parent != 0 && nodes.hasKey(parent) && nodes[parent].closed {
+      n.closed = true                   // made by a closed viewport or node: it is closed from the start (1.5)
+    } else if parent != 0 {
+      nodes[parent].children.add(id)
+    } else if viewports.hasKey(viewport) {
+      viewports[viewport].roots.add(id)
+    }
+    nodes[id] = ->n
+    return id
+  }
+  internal static fun closeNode(u64 id) {
+    if !nodes.hasKey(id) { return }
+    nodes[id].closed = true
+    for child in nodes[id].children {
+      closeNode(child)
+    }
+  }
+  internal static fun detach(u64 id) {
+    u64 parent = nodes[id].up
+    u64 viewport = nodes[id].viewport
+    if parent != 0 && nodes.hasKey(parent) {
+      nodes[parent].children.remove(id)
+    } else if parent == 0 && viewports.hasKey(viewport) {
+      viewports[viewport].roots.remove(id)
+    }
+  }
+  // the object of the node has ended: it leaves the tree, its children are closed (1.5, 3.1)
+  atrium static fun nodeEnded(u64 id) {
+    if !nodes.hasKey(id) { return }
+    detach(id)
+    for child in nodes[id].children {
+      closeNode(child)
+      nodes[child].up = 0
+    }
+    releaseTexture(nodes[id].texture)
+    nodes.removeAt(id)
+  }
+  internal static fun setParent(u64 id, u64 parent) {
+    if !nodes.hasKey(id) || !nodes.hasKey(parent) || nodes[id].closed || nodes[parent].closed { return }
+    if nodes[id].viewport != nodes[parent].viewport {
+      throw GfxException("setParent: the new parent is in another viewport (3.1)")
+    }
+    u64 above = parent
+    while above != 0 {
+      if above == id {
+        throw GfxException("setParent: a node cannot go under its own child (3.1)")
+      }
+      above = nodes[above].up
+    }
+    detach(id)
+    nodes[id].up = parent
+    nodes[parent].children.add(id)
+  }
+  atrium static fun setTexture(u64 id, i32 core) {
+    if !nodes.hasKey(id) { return }
+    useTexture(core)
+    releaseTexture(nodes[id].texture)
+    nodes[id].texture = core
+  }
+  atrium static fun setTexel(u64 id, r32 uvWidth, r32 uvHeight) {
+    if !nodes.hasKey(id) { return }
+    nodes[id].uvWidth = uvWidth
+    nodes[id].uvHeight = uvHeight
+  }
+  atrium static fun r32 uvWidth(u64 id) {
+    if nodes.hasKey(id) { return nodes[id].uvWidth }
+    return 1
+  }
+  atrium static fun r32 uvHeight(u64 id) {
+    if nodes.hasKey(id) { return nodes[id].uvHeight }
+    return 1
+  }
+  atrium static fun setFrame(u64 id, u32 frame) {
+    if nodes.hasKey(id) { nodes[id].frame = frame }
+  }
+  atrium static fun u32 frameOf(u64 id) {
+    if nodes.hasKey(id) { return nodes[id].frame }
+    return 0
+  }
+
+  // ---- viewports and windows: ending or closing one closes what it holds (1.5, 2.2)
+  internal static fun closeViewport(u64 id) {
+    if !viewports.hasKey(id) { return }
+    viewports[id].closed = true
+    for root in viewports[id].roots {
+      closeNode(root)
+    }
+  }
+  internal static fun viewportEnded(u64 id) {
+    if !viewports.hasKey(id) { return }
+    closeViewport(id)
+    for root in viewports[id].roots {
+      nodes[root].up = 0
+    }
+    i32 window = viewports[id].window
+    if windows.hasKey(window) {
+      windows[window].viewports.remove(id)
+    }
+    viewports.removeAt(id)
+  }
+  internal static fun closeWindow(i32 core) {
+    if !windows.hasKey(core) { return }
+    for vp in windows[core].viewports {
+      closeViewport(vp)
+    }
+    gfxc_window_detach(core)   // the surface and the swapchain end before the OS window (2.2)
+    windows.removeAt(core)     // the state ends: its GLFW window is destroyed
+  }
+}
+
 // ---------------------------------------------------------------- textures (2.5)
 
-public class Texture(u32 width, u32 height, PixelFormat format, FilteringMode filtering, i32 core) {
+public class Texture {
   public readonly u32 width
   public readonly u32 height
   public readonly PixelFormat format
   public readonly FilteringMode filtering
   internal readonly i32 core
+
+  internal Texture(u32 w, u32 h, PixelFormat f, FilteringMode filter, i32 id) {
+    width = w
+    height = h
+    format = f
+    filtering = filter
+    core = id
+  }
+  // the id of its native part, for gfx.g2d (see GfxNative)
+  atrium i32 nativeId { R: { return core } }
 } atEnd {
-  gfxc_texture_destroy(core)
+  GfxNative.textureEnded(core)   // it stays on the GPU while sprites still draw it (2.5)
 }
 
-// ---------------------------------------------------------------- nodes (3.1) and the 2D viewport (2.4)
+// ---------------------------------------------------------------- nodes (3.1)
 
 public trait Node2D {
-  public vec<&@Node2D> children = vec<&@Node2D>()
-  public bool visible = true
-  public pos { r32 x, r32 y }
-  public r32 rotation
-  public scale { r32 x = 1, r32 y = 1 }
-  public pivot { r32 offx, r32 offy }
-  public i32 zindex
-  public Color tint = Color(1, 1, 1, 1)
+  // the id of its native part, used by the nodes of gfx.g2d (a sibling namespace: atrium, spec 1.6.1)
+  atrium readonly u64 id
 
-  // FIRST IMPLEMENTATION: addChild takes any Node2D (the spec has addChild<T : Node2D>), and the parent reference is not kept yet
-  public fun &@Node2D addChild(&@Node2D node) {
-    children.add(&@node)
-    return node
+  atrium Node2D(u64 node) {
+    id = node
   }
-  public uns childCount { R: { return children.len } }
+
+  public bool visible {
+    R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].visible } return false }
+    W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].visible = value } }
+  }
+  public bool closed { R: { return !GfxNative.nodes.hasKey(id) || GfxNative.nodes[id].closed } }
+  public pos {
+    r32 x {
+      R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].x } return 0 }
+      W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].x = value } }
+    },
+    r32 y {
+      R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].y } return 0 }
+      W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].y = value } }
+    }
+  }
+  public r32 rotation {
+    R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].rotation } return 0 }
+    W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].rotation = value } }
+  }
+  public scale {
+    r32 x {
+      R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].sx } return 1 }
+      W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].sx = value } }
+    },
+    r32 y {
+      R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].sy } return 1 }
+      W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].sy = value } }
+    }
+  }
+  public pivot {
+    r32 offx {
+      R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].offx } return 0 }
+      W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].offx = value } }
+    },
+    r32 offy {
+      R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].offy } return 0 }
+      W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].offy = value } }
+    }
+  }
+  public i32 zindex {
+    R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].zindex } return 0 }
+    W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].zindex = value } }
+  }
+  public Color tint {
+    R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].tint } return Color(1, 1, 1, 1) }
+    W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].tint = value } }
+  }
+  public uns childCount { R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].children.len } return 0 } }
+
+  // a child, created by this node and given to the caller (3.1)
+  public fun ->Sprite addSprite(Texture texture) {
+    u64 viewport = 0
+    if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
+    return Sprite(GfxNative.newNode(NodeKind.Sprite, viewport, id, texture.core))
+  }
+  // moves this node under another node of the same viewport (3.1)
+  public fun setParent(Node2D parent) {
+    GfxNative.setParent(id, parent.id)
+  }
 }
 
-public class Viewport2D {
-  public vec<&@Node2D> children = vec<&@Node2D>()
-  public bool linearBlending = false      // not built yet: only the sRGB-space blending (2.5)
-  internal bool closed
+// ---------------------------------------------------------------- the 2D viewport (2.4)
 
-  public fun &@Sprite addSprite(@Texture texture) {
-    &@Sprite s = Sprite(@texture)
-    children.add(&@s)
+public class Viewport2D {
+  internal u64 id
+
+  internal Viewport2D(u64 viewport) {
+    id = viewport
+  }
+
+  public bool closed { R: { return !GfxNative.viewports.hasKey(id) || GfxNative.viewports[id].closed } }
+  public bool linearBlending {
+    R: { if GfxNative.viewports.hasKey(id) { return GfxNative.viewports[id].linearBlending } return false }
+    W: { if GfxNative.viewports.hasKey(id) { GfxNative.viewports[id].linearBlending = value } }
+  }
+
+  // a sprite with the start values of its most used fields, given to the caller (2.4)
+  public fun ->Sprite addSprite(Texture texture, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1)) {
+    Sprite s = Sprite(GfxNative.newNode(NodeKind.Sprite, id, 0, texture.core))
+    s.pos = pos
+    s.scale = scale
     return s
   }
-  public fun &@FramedSprite addFramedSprite(@Texture texture, r32 uvWidth, r32 uvHeight) {
-    &@FramedSprite s = FramedSprite(@texture, uvWidth, uvHeight)
-    children.add(&@s)
-    return s
+  public fun ->FramedSprite addFramedSprite(Texture texture, r32 uvWidth, r32 uvHeight) {
+    u64 node = GfxNative.newNode(NodeKind.Framed, id, 0, texture.core)
+    GfxNative.setTexel(node, uvWidth, uvHeight)
+    return FramedSprite(node)
   }
+} atEnd {
+  GfxNative.viewportEnded(id)
 }
 
 // ---------------------------------------------------------------- windows (2.2)
 
-// what changes in a window, kept by the context (2.2): the window object holds only its base size
-internal class WindowState(->GlfwWindow os, string title, ResizeMode resizeMode) {
-  internal GlfwWindow os
-  internal string title
-  internal ResizeMode resizeMode
-  internal bool integerScale
-  internal Color background = Color(0, 0, 0, 1)
-  internal vec<&@Viewport2D> viewports = vec<&@Viewport2D>()
-  internal i32 core = -1
-}
-
-public class Window(u32 width, u32 height, i32 core) {
+public class Window {
   public readonly u32 width                 // the base size: the units of the world (2.2)
   public readonly u32 height
   internal readonly i32 core
 
-  public string title { R: { return GfxCtx.stateOf(core).title } }
-  public Color background { R: { return GfxCtx.stateOf(core).background } }
-  public ResizeMode resizeMode { R: { return GfxCtx.stateOf(core).resizeMode } }
-  public bool integerScale { R: { return GfxCtx.stateOf(core).integerScale } }
+  internal Window(u32 w, u32 h, i32 id) {
+    width = w
+    height = h
+    core = id
+  }
 
-  unrestricted fun setTitle(string title) { GfxCtx.setTitle(core, title) }
-  unrestricted fun setBackground(Color color) { GfxCtx.setBackground(core, color) }
-  unrestricted fun setResizeMode(ResizeMode mode) { GfxCtx.setResizeMode(core, mode) }
-  unrestricted fun setIntegerScale(bool on) { GfxCtx.setIntegerScale(core, on) }
-  unrestricted fun &@Viewport2D createViewport2D() { return GfxCtx.addViewport2D(core) }
-  unrestricted fun close() { GfxCtx.closeCore(core) }
+  public bool closed { R: { return !GfxNative.windows.hasKey(core) } }
+  public string title {
+    R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].title } return "" }
+    W: {
+      if GfxNative.windows.hasKey(core) {
+        GfxNative.windows[core].title = value
+        setWindowTitle(GfxNative.windows[core].os, value)
+      }
+    }
+  }
+  public Color background {
+    R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].background } return Color(0, 0, 0, 1) }
+    W: { if GfxNative.windows.hasKey(core) { GfxNative.windows[core].background = value } }
+  }
+  public ResizeMode resizeMode {
+    R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].resizeMode } return ResizeMode.None }
+    W: { if GfxNative.windows.hasKey(core) { GfxNative.windows[core].resizeMode = value } }
+  }
+  public bool integerScale {
+    R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].integerScale } return false }
+    W: { if GfxNative.windows.hasKey(core) { GfxNative.windows[core].integerScale = value } }
+  }
+
+  // one 2D viewport, in front of the others (2.4); on a closed window it is closed from the start (1.5)
+  public fun ->Viewport2D createViewport2D() {
+    u64 id = GfxNative.newId()
+    ViewportState state = ViewportState(core)
+    if GfxNative.windows.hasKey(core) {
+      GfxNative.windows[core].viewports.add(id)
+    } else {
+      state.closed = true
+    }
+    GfxNative.viewports[id] = ->state
+    return Viewport2D(id)
+  }
+  // closes the window now; ending the object does the same (2.2)
+  public fun close() {
+    GfxNative.closeWindow(core)
+  }
+} atEnd {
+  GfxNative.closeWindow(core)
 }
 
 // ---------------------------------------------------------------- the input of the windows (specs-gfx-input.md 8)
@@ -149,18 +467,7 @@ fun onCursor(GlfwWindow w, r64 x, r64 y) {
 
 // ---------------------------------------------------------------- the context (2)
 
-// the GLFW window: outside GfxCtx, where createWindow is the method of the context (a qualified gfx.glfw.createWindow inside the class
-// still finds the method: compiler bug, noted in TODO.md)
-fun ->GlfwWindow osWindow(i32 width, i32 height, string title) {
-  GlfwWindow w = createWindow(width, height, title)
-  return ->w
-}
-
-
 public class GfxCtx {
-  public vec<@Window> windows = vec<@Window>()
-  internal static map<i32, WindowState> states = map<i32, WindowState>()
-
   public GfxCtx() {
     if !init() {
       throw GfxException("GLFW cannot start")
@@ -171,7 +478,7 @@ public class GfxCtx {
   }
 
   // a texture from raw premultiplied pixels (2.5); FIRST IMPLEMENTATION: only Rgba8Srgb, and a window must exist first
-  public fun @Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) {
+  public fun ->Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) {
     if format != PixelFormat.Rgba8Srgb && format != PixelFormat.Default {
       throw GfxException("only Rgba8Srgb textures for now")
     }
@@ -182,17 +489,18 @@ public class GfxCtx {
     if id < 0 {
       unsafe { throw GfxException(lastError()) }
     }
+    GfxNative.textures[id] = TextureState(id, width, height)
     return Texture(width, height, PixelFormat.Rgba8Srgb, filtering, id)
   }
 
-  public fun @Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
+  public fun ->Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
     windowHint(GLFW_CLIENT_API, GLFW_NO_API)
     if resizeMode == ResizeMode.None {
       windowHint(GLFW_RESIZABLE, GLFW_FALSE)
     } else {
       windowHint(GLFW_RESIZABLE, GLFW_TRUE)
     }
-    GlfwWindow os = osWindow((i32)width, (i32)height, title)
+    GlfwWindow os = gfx.glfw.createWindow((i32)width, (i32)height, title)   // qualified: the GLFW function, not this method (spec 16.1)
     if os == null {
       throw GfxException("the window cannot be created")
     }
@@ -201,22 +509,10 @@ public class GfxCtx {
       unsafe { throw GfxException(lastError()) }
     }
     attachInput(os)
-    WindowState state = WindowState(->os, title, resizeMode)
+    WindowState state = WindowState(->os, title, resizeMode, width, height)
     state.core = core
-    states[core] = ->state
-    @Window w = Window(width, height, core)
-    windows.add(@w)
-    return w
-  }
-
-  public fun closeWindow(@Window window) {
-    closeCore(window.core)
-    for i in 0..windows.len {
-      if windows[i].core == window.core {
-        windows.removeAt(i)
-        break
-      }
-    }
+    GfxNative.windows[core] = ->state
+    return Window(width, height, core)
   }
 
   // one frame (2.9): the events and the input, then each window is drawn and presented
@@ -224,7 +520,7 @@ public class GfxCtx {
     Input.beginFrame()
     glfwPollEvents()
     bool first = true
-    for k, s in states {
+    for k, s in GfxNative.windows {
       if first {
         i32 ww, i32 wh = windowSize(s.os)
         Input.endFrame((r64)ww, (r64)wh)
@@ -234,32 +530,8 @@ public class GfxCtx {
     }
   }
 
-  public fun bool closeRequested(@Window window) {
-    return states.hasKey(window.core) && windowShouldClose(states[window.core].os)
-  }
-
-  // ---------------------------------------------------------------- the state of the windows
-
-  internal static fun WindowState stateOf(i32 core) { return states[core] }
-  internal static fun setTitle(i32 core, string title) {
-    states[core].title = title
-    setWindowTitle(states[core].os, title)
-  }
-  internal static fun setBackground(i32 core, Color color) { states[core].background = color }
-  internal static fun setResizeMode(i32 core, ResizeMode mode) { states[core].resizeMode = mode }
-  internal static fun setIntegerScale(i32 core, bool on) { states[core].integerScale = on }
-  internal static fun &@Viewport2D addViewport2D(i32 core) {
-    &@Viewport2D vp = Viewport2D()
-    states[core].viewports.add(&@vp)
-    return vp
-  }
-  internal static fun closeCore(i32 core) {
-    if !states.hasKey(core) { return }
-    for vp in states[core].viewports {
-      enforce vp { vp.closed = true }
-    }
-    gfxc_window_detach(core)   // the surface and the swapchain end before the OS window (2.2)
-    states.removeAt(core)      // the state ends: its GLFW window is destroyed
+  public fun bool closeRequested(Window window) {
+    return GfxNative.windows.hasKey(window.core) && windowShouldClose(GfxNative.windows[window.core].os)
   }
 
   // ---------------------------------------------------------------- drawing
@@ -299,15 +571,8 @@ public class GfxCtx {
     }
     u32 fbw, u32 fbh = frameSize(s.core)
     i32 bw, i32 bh = windowSize(s.os)
-    // the base size of the window is the one it was created with (the state does not keep it yet: the window object has it)
-    r32 baseW = (r32)bw
-    r32 baseH = (r32)bh
-    for w in windows {
-      if w.core == s.core {
-        baseW = (r32)w.width
-        baseH = (r32)w.height
-      }
-    }
+    r32 baseW = (r32)s.baseWidth
+    r32 baseH = (r32)s.baseHeight
     // KeepPixelSize and None: one unit is one logical pixel, so the framebuffer pixels per unit is its content scale
     r32 fw = (r32)fbw
     r32 fh = (r32)fbh
@@ -324,49 +589,51 @@ public class GfxCtx {
     // world units to clip space: the rectangle shows rw / sx by rh / sy units
     Affine toClip = Affine(2 * sx / rw, 0, 0, 2 * sy / rh, -1, -1)
     for i in 0..s.viewports.len {
-      uns at = s.viewports.len - 1 - i        // from the last to the first: the first is drawn in front (2.4)
-      &@Viewport2D vp = s.viewports[at]
-      enforce vp {
-        vec<DrawItem> items = vec<DrawItem>()
-        for n in vp.children {
-          collect(&@n, toClip, &items)
-        }
-        items.sort((DrawItem p, DrawItem q) { (p.z - q.z) * 65536 + ((i32)p.seq - (i32)q.seq) })   // zindex, then tree order (3.6)
-        for it in items {
-          gfxc_draw_quad(s.core, it.texture, it.m.a, it.m.b, it.m.c, it.m.d, it.m.tx, it.m.ty, it.u0, it.v0, it.u1, it.v1,
-                         it.tint.r, it.tint.g, it.tint.b, it.tint.a)
-        }
+      u64 vp = s.viewports[s.viewports.len - 1 - i]   // the last created is drawn in front (2.4)
+      if !GfxNative.viewports.hasKey(vp) || GfxNative.viewports[vp].closed {
+        continue
+      }
+      vec<DrawItem> items = vec<DrawItem>()
+      for root in GfxNative.viewports[vp].roots {
+        collect(root, toClip, items)
+      }
+      items.sort((DrawItem p, DrawItem q) { (p.z - q.z) * 65536 + ((i32)p.seq - (i32)q.seq) })   // zindex, then tree order (3.6)
+      for it in items {
+        gfxc_draw_quad(s.core, it.texture, it.m.a, it.m.b, it.m.c, it.m.d, it.m.tx, it.m.ty, it.u0, it.v0, it.u1, it.v1,
+                       it.tint.r, it.tint.g, it.tint.b, it.tint.a)
       }
     }
     gfxc_frame_end(s.core)
   }
 
   // the visible nodes, depth-first: the global transform of each one (one pass per frame, 3.5)
-  static fun collect(&@Node2D n, Affine parent, &vec<DrawItem> items) {
-    enforce n {
-      if !n.visible { return }
-      r32 cosr = (r32)Math.cos(n.rotation)
-      r32 sinr = (r32)Math.sin(n.rotation)
-      // local: move to pos, rotate, scale, around the pivot
-      Affine local = Affine(cosr * n.scale.x, sinr * n.scale.x, -sinr * n.scale.y, cosr * n.scale.y, n.pos.x, n.pos.y)
-        .after(Affine(1, 0, 0, 1, -n.pivot.offx, -n.pivot.offy))
-      Affine global = parent.after(local)
-      if n is Sprite sprite {
-        r32 w = (r32)sprite.texture.width
-        r32 h = (r32)sprite.texture.height
-        items.add(DrawItem(n.zindex, (u32)items.len, sprite.texture.core, global.after(Affine(w, 0, 0, h, 0, 0)), 0, 0, 1, 1, n.tint))
-      } else if n is FramedSprite framed {
-        r32 w = (r32)framed.texture.width * framed.texel.uvWidth
-        r32 h = (r32)framed.texture.height * framed.texel.uvHeight
-        u32 perRow = (u32)Math.max(1, Math.floor(1 / framed.texel.uvWidth))
-        r32 u0 = (r32)(framed.frame % perRow) * framed.texel.uvWidth
-        r32 v0 = (r32)(framed.frame / perRow) * framed.texel.uvHeight
-        items.add(DrawItem(n.zindex, (u32)items.len, framed.texture.core, global.after(Affine(w, 0, 0, h, 0, 0)), u0, v0,
-                           u0 + framed.texel.uvWidth, v0 + framed.texel.uvHeight, n.tint))
+  static fun collect(u64 id, Affine parent, &vec<DrawItem> items) {
+    if !GfxNative.nodes.hasKey(id) { return }
+    NodeState n = GfxNative.nodes[id]
+    if !n.visible || n.closed { return }
+    r32 cosr = (r32)Math.cos(n.rotation)
+    r32 sinr = (r32)Math.sin(n.rotation)
+    // local: move to pos, rotate, scale, around the pivot
+    Affine local = Affine(cosr * n.sx, sinr * n.sx, -sinr * n.sy, cosr * n.sy, n.x, n.y)
+      .after(Affine(1, 0, 0, 1, -n.offx, -n.offy))
+    Affine global = parent.after(local)
+    if n.texture >= 0 && GfxNative.textures.hasKey(n.texture) {
+      r32 w = (r32)GfxNative.textureWidth(n.texture)
+      r32 h = (r32)GfxNative.textureHeight(n.texture)
+      if n.kind == NodeKind.Sprite {
+        items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(Affine(w, 0, 0, h, 0, 0)), 0, 0, 1, 1, n.tint))
+      } else {
+        r32 fwid = w * n.uvWidth
+        r32 fhei = h * n.uvHeight
+        u32 perRow = (u32)Math.max(1, Math.floor(1 / n.uvWidth))
+        r32 u0 = (r32)(n.frame % perRow) * n.uvWidth
+        r32 v0 = (r32)(n.frame / perRow) * n.uvHeight
+        items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(Affine(fwid, 0, 0, fhei, 0, 0)), u0, v0,
+                           u0 + n.uvWidth, v0 + n.uvHeight, n.tint))
       }
-      for child in n.children {
-        collect(&@child, global, &items)
-      }
+    }
+    for child in n.children {
+      collect(child, global, items)
     }
   }
 }

@@ -39,7 +39,14 @@ public sealed partial class CodeGen {
   List<Node>? LowerEnforceStatement(Node statement, Node holder, int index, Node? fun) {
     if (statement.Kind == "Decl" && statement.Children.FirstOrDefault(child => child.Kind == "Init") is Node init && init.Children[0].Kind == "EnforceExpr") {
       if (statement.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind)) is { Kind: "Type", Text: "var" }) {
-        return HoistEnforceExpr(statement);   // var r = enforce ...: the type comes from the expression
+        if (statement.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ').Contains("const") == true) {
+          return HoistEnforceExpr(statement);   // const var r = enforce ...: r takes the value of a hidden variable
+        }
+        // var r = enforce ...: r is the variable of the expression, its type comes from the expression (counted when it gives @T,
+        // LowerCountedVars)
+        var enforceExpr = init.Children[0];
+        init.Children[0] = Synthetic("ZeroLike", enforceExpr).Add(enforceExpr.Children[0]);
+        return new List<Node> { statement, EnforceStatementOf(enforceExpr, statement.Text!) };
       }
       statement.Children.Remove(init);
       return new List<Node> { statement, EnforceStatementOf(init.Children[0], statement.Text!) };
@@ -102,7 +109,12 @@ public sealed partial class CodeGen {
     holder.Children[at] = Synthetic("Name", enforceExpr, name);
     var decl = Synthetic("Decl", enforceExpr, name).Add(Synthetic("Type", enforceExpr, "var"))
       .Add(Synthetic("Init", enforceExpr).Add(Synthetic("ZeroLike", enforceExpr).Add(enforceExpr.Children[0])));
-    return new List<Node> { decl, EnforceStatementOf(enforceExpr, name), statement };
+    var lowered = new List<Node> { decl, EnforceStatementOf(enforceExpr, name), statement };
+    if (statement.Kind is "Assign" or "MultiAssign" or "ExprStmt" or "Decl") {
+      // when the variable is counted (LowerCountedVars), its usage ends after the statement: x = enforce f() leaves only x as a user
+      lowered.Add(Synthetic("ExprStmt", statement).Add(Synthetic("Done", statement, "ifCounted").Add(Synthetic("Name", statement, name))));
+    }
+    return lowered;
   }
 
   static (Node Holder, int Index)? FindEnforceExpr(Node node) {

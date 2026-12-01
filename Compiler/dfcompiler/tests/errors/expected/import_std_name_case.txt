@@ -1,0 +1,1 @@
+import_std_name_case.df(2): error: 'console' is written 'Console' in root: an import writes the name as it is declared, only the namespace part is case-insensitive (spec 16.1)

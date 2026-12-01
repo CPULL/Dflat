@@ -1,0 +1,4 @@
+namespace app
+import lib al
+
+Root.Console.log(al.core.base())

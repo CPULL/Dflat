@@ -113,19 +113,19 @@ public class Input {
     return false
   }
 
-  // what gfx.core gives at each ctx.update() (8.5): the events of the frame, then its end. Public for now (gfx.core is a sibling
-  // namespace, internal does not reach it: TODO.md); no GLFW type here, the GLFW callbacks are in gfx.core
-  public static fun beginFrame() {
+  // what gfx.core gives at each ctx.update() (8.5): the events of the frame, then its end. atrium: gfx.core is a sibling namespace
+  // (spec 1.6.1); no GLFW type here, the GLFW callbacks are in gfx.core
+  atrium static fun beginFrame() {
     moveX = 0
     moveY = 0
   }
-  public static fun feedKey(i32 key, bool down) {
+  atrium static fun feedKey(i32 key, bool down) {
     if key >= 0 && key < 512 { keys[(uns)key] = down }
   }
-  public static fun feedButton(i32 button, bool down) {
+  atrium static fun feedButton(i32 button, bool down) {
     if button >= 0 && button < 8 { buttons[(uns)button] = down }
   }
-  public static fun feedCursor(r64 x, r64 y, bool first) {
+  atrium static fun feedCursor(r64 x, r64 y, bool first) {
     if !first {
       moveX += x - mouseX
       moveY += y - mouseY
@@ -133,7 +133,7 @@ public class Input {
     mouseX = x
     mouseY = y
   }
-  public static fun endFrame(r64 width, r64 height) {
+  atrium static fun endFrame(r64 width, r64 height) {
     if width > 0 { windowWidth = width }
     if height > 0 { windowHeight = height }
     for (name, &InputAction a) in actions {

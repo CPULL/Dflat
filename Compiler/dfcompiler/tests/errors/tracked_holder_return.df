@@ -1,0 +1,6 @@
+// a struct that holds a tracked struct cannot move either (spec 12.1)
+namespace tracked_holder_return
+unsafe
+struct<fixed, tracked> Info { u32 count, pointer<i32> items }
+struct<fixed> Outer { Info info, u32 n }
+fun i32, Outer make() { return 1, Outer(n: 2) }

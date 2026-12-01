@@ -23,9 +23,9 @@ fun put(&arr<string> screen, i32 px, i32 py, char c) {
 }
 
 fun render(&arr<string> screen, vec<Particle> particles) {
-  clear(&screen)
+  clear(screen)
   for Particle p in particles {
-    put(&screen, (i32)p.x, (i32)p.y, p.symbol)
+    put(screen, (i32)p.x, (i32)p.y, p.symbol)
   }
 
   Console.clear()
@@ -56,9 +56,9 @@ fun main() {
   arr<string> screen = arr<string>[20]
   vec<Particle> particles = []
 
-  explode(&particles, 18.0, 16.0, 40)
-  explode(&particles, 42.0, 14.0, 32)
-  explode(&particles, 30.0, 17.0, 28)
+  explode(particles, 18.0, 16.0, 40)
+  explode(particles, 42.0, 14.0, 32)
+  explode(particles, 30.0, 17.0, 28)
 
   for i32 frame = 0..55 {
     for &Particle p in particles {
@@ -78,13 +78,13 @@ fun main() {
       i--
     }
 
-    render(&screen, particles)
+    render(screen, particles)
 
     if frame == 16 {
-      explode(&particles, 25.0, 15.0, 35)
+      explode(particles, 25.0, 15.0, 35)
     }
     if frame == 33 {
-      explode(&particles, 48.0, 13.0, 30)
+      explode(particles, 48.0, 13.0, 30)
     }
 
     Time.sleep(45)

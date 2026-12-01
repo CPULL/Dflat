@@ -1,8 +1,8 @@
 // Names qualified by their namespace (spec 16, 1.6.1): a clash is solved by the own namespace or by the qualified name
 namespace app
 import app.zoo
-alias app.farm as farm
 import Root
+alias app.farm as farm
 
 internal class Keeper {        // internal: app.zoo and app.zoo.small (sub-namespaces) see it
   public string name = "Kim"

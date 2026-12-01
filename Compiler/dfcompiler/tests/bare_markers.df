@@ -1,0 +1,55 @@
+// Markers only where something is declared (spec 12, 12.7, 13.1): the arguments are written bare and take the mode of their parameter;
+// ->x is still written; a marker written at the call must match
+namespace bare_markers
+import Root
+
+class Dog {
+  public string name
+  public i32 level
+  public Dog(string n) { name = n }
+}
+
+fun rename(&Dog d) { d.name = "Max" }
+fun keep(@Dog d) { Console.log($"keep {d.name} {d.usersCount}") }
+fun train(&@Dog d) { enforce d { d.level++ } }
+fun watch(%Dog d) { enforce d { Console.log($"watch {d.name}") } else { Console.log("gone") } }
+fun increment(&i32 value) { value += 1 }
+fun twice(&i32(i32) f) { f = (i32 x) { x * 2 } }
+
+Dog rex = Dog("Rex")
+rename(rex)                                  // &Dog: rex is written
+Console.log(rex.name)
+i32 counter = 1
+increment(counter)
+Console.log(counter)
+fun functionValue() {
+  i32(i32) f = (i32 x) { x }
+  twice(f)                                   // &i32(i32): f gets another function value
+  Console.log(f(21))
+}
+functionValue()
+@Dog shared = Dog("Bob")
+keep(shared)                                 // @Dog: a new usage for the call
+keep(@shared)                                // a matching marker is allowed
+watch(shared)                                // %Dog from a counted variable
+%Dog w = shared                              // a weak reference: no marker on the value
+watch(w)
+Console.log($"weak {shared.weakrefsCount}")
+&@Dog rw = Dog("Rw") timeout 100
+train(rw)
+enforce rw { Console.log($"level {rw.level}") }
+Dog plain = Dog("Fido")
+@Dog moved = ->plain                         // plain starts counting and is lost
+keep(moved)
+vec<i32> nums = [1, 2, 3]
+i32 last
+nums.pop(last)
+Console.log(last)
+i32 code
+i32.tryParse("7", code)
+Console.log(code)
+list<@Dog> pack = []
+pack.add(shared)
+Console.log($"users {shared.usersCount}")
+(%Dog, i32) t = (shared, 1)                 // a weak part of a tuple: no marker on the value
+Console.log($"weak {shared.weakrefsCount}")

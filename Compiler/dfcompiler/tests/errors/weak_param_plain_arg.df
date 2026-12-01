@@ -1,0 +1,5 @@
+namespace weak_param_plain_arg
+class Dog { }
+fun watch(%Dog d) { }
+Dog plain = Dog()
+watch(plain)

@@ -1,0 +1,3 @@
+; arrays of pointers given to C as T**, items that own their blocks, persistent arrays (spec 12.1)
+source=main.df
+csource=native.c

@@ -62,6 +62,9 @@ public sealed partial class CodeGen {
       } else if (node.Kind == "Call" && node.Children.Count > 0 && node.Children[0] is { Kind: "Member" or "SafeMember" } callee && callee.Children.Count > 0) {
         MarkObject(callee.Children[0], inside);   // S.items.add(x), S.dog.rename(...): a method can change it
       }
+      foreach (var maybe in MaybeWrittenArgs(node)) {
+        Mark(maybe, inside);   // f(S.count) where some f takes &: its & is known only when the call is compiled (CodeGen.ImpliedMarkers.cs)
+      }
       foreach (var child in node.Children) {
         Visit(child, inside);
       }

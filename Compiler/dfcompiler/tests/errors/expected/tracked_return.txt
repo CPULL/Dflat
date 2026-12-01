@@ -1,0 +1,1 @@
+tracked_return.df(5): error: a function cannot return the struct Info: it is or holds a tracked struct, which cannot move (spec 12.1)

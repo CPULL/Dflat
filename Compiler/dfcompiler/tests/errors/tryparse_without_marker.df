@@ -1,2 +1,0 @@
-i32 code
-i32.tryParse("7", code)

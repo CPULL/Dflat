@@ -395,8 +395,8 @@ sealed partial class SourceLoader {
           }
         } else if (statement.Kind == "Trait" && traitRecords.TryGetValue(statement.Line, out var traitRecord)) {
           statement.Add(new Node("ImportedRecord", new Token(TokenKind.Ident, "", statement.Line, 0), traitRecord));
-          foreach (var member in statement.Children.SelectMany(child => child.Kind == "Block" ? child.Children : new List<Node> { child }).Where(member => member.Kind is "Fun" or "Decl")) {
-            Mark(member);   // a method with a body: the symbol of its default implementation
+          foreach (var member in GroupsOpened(statement.Children.SelectMany(child => child.Kind == "Block" ? child.Children : new List<Node> { child })).Where(member => member.Kind is "Fun" or "Decl")) {
+            Mark(member);   // a method with a body: the symbol of its default implementation; a property, a field of a group with accessors
           }
         } else if (statement.Kind == "Class" && records.TryGetValue(statement.Line, out var record)) {
           if (record.Layout == null) {
@@ -405,7 +405,7 @@ sealed partial class SourceLoader {
           var where = new Token(TokenKind.Ident, "", statement.Line, 0);
           statement.Add(new Node("ImportedRecord", where, record.Record));
           statement.Add(new Node("ImportedLayout", where, record.Layout));
-          foreach (var member in statement.Children.First(child => child.Kind == "Block").Children.Where(member => member.Kind is "Fun" or "Decl")) {
+          foreach (var member in GroupsOpened(statement.Children.First(child => child.Kind == "Block").Children).Where(member => member.Kind is "Fun" or "Decl")) {
             Mark(member);
           }
         }
@@ -415,6 +415,11 @@ sealed partial class SourceLoader {
       }
     }
   }
+
+  // the members of a class or a trait, with the fields of its groups in place of the groups (pos { r32 x, r32 y } property RW: each field of
+  // the group is a property, spec 11.1.4.1)
+  static IEnumerable<Node> GroupsOpened(IEnumerable<Node> members) =>
+    members.SelectMany(member => member.Kind == "FieldGroup" ? member.Children.Where(field => field.Kind == "Decl") : new[] { member });
 
   // trait Name [: Parent] -> <descriptor> {
   static readonly System.Text.RegularExpressions.Regex DfiTraitLine =

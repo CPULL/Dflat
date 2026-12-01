@@ -1,0 +1,18 @@
+DFLIB {
+ compiler: 0.0.294alpha
+ library: al
+ namespace: al
+ runtime: 
+ stdlib: 
+}
+namespace al
+import al.core
+ids -> df_libids_al
+atLibStart -> df_libstart_al
+atEnd -> df_libend_al
+namespace al.core
+import al
+class Gadget -> df_cls_al__core__Gadget {
+  layout-win-x64: { const df_class* cls; int32_t m_code; }
+  public Gadget() -> f_al_Gadget
+}

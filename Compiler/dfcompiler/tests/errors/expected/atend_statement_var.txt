@@ -1,1 +1,0 @@
-atend_statement_var.df(6): error: feature not supported: 'x' is used by the atEnd of its statement and declared with var among several targets: write its type (14.2)

@@ -1,0 +1,9 @@
+// a tracked struct cannot move: -> (spec 12.1)
+namespace tracked_moved
+unsafe
+struct<fixed, tracked> Info { u32 count, pointer<i32> items }
+fun keep(->Info info) { }
+fun f() {
+  Info info = Info(count: 1)
+  keep(->info)
+}

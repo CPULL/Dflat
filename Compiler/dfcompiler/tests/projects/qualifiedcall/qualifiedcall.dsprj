@@ -1,0 +1,2 @@
+; a qualified call inside a class that has a method of the same name (spec 16.1)
+source=main.df

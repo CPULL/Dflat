@@ -1,0 +1,15 @@
+var among several targets
+  targets: 2 'two' 5 'five'
+  targets: 0 '' 0 ''
+var of a counted value
+  counted: Rex users 1, Max 9 users 1
+  end Max
+  end Rex
+var of a weak value
+  weak: Boss
+  weak part: Boss 4
+  weak references: 2
+after: weak references 0
+end
+  end Boss
+---- exit code 0 ----

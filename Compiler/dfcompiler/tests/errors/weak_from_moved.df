@@ -1,0 +1,4 @@
+namespace weak_from_moved
+class Dog { }
+Dog plain = Dog()
+%Dog w = ->plain

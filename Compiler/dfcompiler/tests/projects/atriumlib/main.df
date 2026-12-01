@@ -1,0 +1,7 @@
+// a program uses a library whose sibling namespaces share atrium names (spec 1.6.1, 16.1)
+namespace app
+import Root
+import lib al
+import al.parts
+
+Console.log(total())

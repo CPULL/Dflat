@@ -1,0 +1,6 @@
+namespace app
+import lib al
+import al.core
+
+Gadget g = Gadget()
+Root.Console.log(g.code)

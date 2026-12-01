@@ -1,0 +1,7 @@
+namespace al.core
+
+atrium fun i32 base() { return 40 }
+
+public class Gadget {
+  atrium i32 code = 2
+}

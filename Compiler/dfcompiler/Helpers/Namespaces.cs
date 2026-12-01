@@ -11,7 +11,7 @@ namespace dfcompiler;
 // - a name declared in more than one namespace gets a hidden name of its own (Dog_ns_a_b_c), so the merged program has no clash;
 //   the messages and the printing show the real name (SourceMap.ShowNames, SourceMap.PrintName).
 sealed partial class SourceLoader {
-  enum NsVis { Namespace, Internal, Public }
+  enum NsVis { Namespace, Internal, Atrium, Public }   // Atrium: every namespace of the same library (spec 1.6.1, 16.1)
 
   sealed class NsDecl {
     public NsDecl(string name, string ns, NsVis vis, Node node) {
@@ -205,23 +205,23 @@ sealed partial class SourceLoader {
         int dot = path.LastIndexOf('.');
         string parent = dot < 0 ? "" : path[..dot];
         string name = dot < 0 ? path : import.Text![(dot + 1)..];
-        // the name in any case, as the namespace (spec 16.1): the exact spelling first, else the only one of that namespace that matches
+        // only the namespace part is case-insensitive (spec 16.1): the name is written as it is declared
         NsDecl? decl = null;
         if (dot >= 0 && knownNamespaces.Contains(parent)) {
           decl = nsDecls.TryGetValue(name, out var exact) ? exact.FirstOrDefault(d => d.Ns == parent) : null;
           if (decl == null) {
-            var matches = nsDecls.Where(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
-              .SelectMany(pair => pair.Value).Where(d => d.Ns == parent).ToList();
-            if (matches.Select(d => d.Name).Distinct().Count() > 1) {
-              throw new CompileException($"'{import.Text}' matches {string.Join(" and ", matches.Select(d => d.Name).Distinct())} of {parent}: write the name as it is declared (spec 16.2)", import.Line);
+            var other = nsDecls.Where(pair => string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase))
+              .SelectMany(pair => pair.Value).FirstOrDefault(d => d.Ns == parent);
+            if (other != null) {
+              throw new CompileException($"'{name}' is written '{other.Name}' in {parent}: an import writes the name as it is declared, only the namespace part is case-insensitive (spec 16.1)", import.Line);
             }
-            decl = matches.FirstOrDefault();
           }
         }
         if (decl == null) {
           throw new CompileException($"cannot find '{import.Text}': an import names a namespace or one declaration of a namespace (spec 16.2)", import.Line);
         }
-        bool visible = decl.Vis == NsVis.Public || decl.Vis != NsVis.Namespace && Encloses(decl.Ns, file.Namespace) || decl.Ns == file.Namespace;
+        bool visible = decl.Vis == NsVis.Public || decl.Vis != NsVis.Namespace && Encloses(decl.Ns, file.Namespace) || decl.Ns == file.Namespace
+          || SameLibrary(decl, import.Line);
         if (!visible) {
           throw new CompileException($"'{decl.Name}' of {decl.Ns} is not public: it cannot be imported (spec 16.1, 16.2)", import.Line);
         }
@@ -260,7 +260,8 @@ sealed partial class SourceLoader {
 
   static NsVis VisibilityOf(Node statement) {
     var mods = statement.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ') ?? Array.Empty<string>();
-    return mods.Contains("public") || mods.Contains("unrestricted") ? NsVis.Public : mods.Contains("internal") ? NsVis.Internal : NsVis.Namespace;
+    return mods.Contains("public") || mods.Contains("unrestricted") ? NsVis.Public : mods.Contains("atrium") ? NsVis.Atrium
+      : mods.Contains("internal") ? NsVis.Internal : NsVis.Namespace;
   }
 
   // the hidden names of a declaration: the class itself, its constructors and the chains to itself
@@ -501,10 +502,11 @@ sealed partial class SourceLoader {
       }
       int dot = path.LastIndexOf('.');
       string parent = path[..dot].ToLowerInvariant();
-      // the name in any case, as the namespaces (spec 16.1): import root.console is import Root.Console; the name as declared from here on
+      // only the namespace part is case-insensitive (spec 16.1): import root.Console is import Root.Console, import root.console is an error
       string name = path[(dot + 1)..];
-      if (StdChildren.TryGetValue(parent, out var known) && known.Keys.FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) is string declared) {
-        name = declared;
+      if (StdChildren.TryGetValue(parent, out var known) && !known.ContainsKey(name)
+          && known.Keys.FirstOrDefault(key => string.Equals(key, name, StringComparison.OrdinalIgnoreCase)) is string declared) {
+        throw new CompileException($"'{name}' is written '{declared}' in {path[..dot]}: an import writes the name as it is declared, only the namespace part is case-insensitive (spec 16.1)", statement.Line);
       }
       if (!StdNamespaces.Contains(parent) || !StdChildren.TryGetValue(parent, out var names) || !names.TryGetValue(name, out var written)) {
         throw new CompileException($"'{path}' is not a namespace or a name of the standard library: import Root, Root.IO, Root.Tasks, or one name of them (Root.Console, Root.IO.File)", statement.Line);
@@ -578,6 +580,7 @@ sealed partial class SourceLoader {
         target.Kind = "Name";
         target.Text = found.Internal;
         target.Children.Clear();
+        target.Qualified = true;   // written qualified: not a method of the class around it (spec 16.1)
         return true;
       }
     }
@@ -609,6 +612,9 @@ sealed partial class SourceLoader {
 
   static bool Encloses(string outer, string inner) => outer == "" || inner.StartsWith(outer + ".");
 
+  // atrium (spec 1.6.1, 16.1): a declaration seen by every namespace of its library, or of the program, from the line that uses it
+  static bool SameLibrary(NsDecl decl, int line) => decl.Vis == NsVis.Atrium && SourceMap.LibraryOf(decl.Node.Line) == SourceMap.LibraryOf(line);
+
   HashSet<string> ImportsOf(SourceFile file) =>
     file.Tree.Children.Where(statement => statement.Kind == "Import" && statement.Text != null).Select(statement => statement.Text!.ToLowerInvariant()).ToHashSet();
 
@@ -620,12 +626,13 @@ sealed partial class SourceLoader {
       return own;
     }
     // the enclosing namespaces, nearest first
-    var enclosing = list.Where(decl => decl.Vis != NsVis.Namespace && Encloses(decl.Ns, here)).OrderByDescending(decl => decl.Ns.Length).FirstOrDefault();
+    var enclosing = list.Where(decl => (decl.Vis is NsVis.Internal or NsVis.Public || SameLibrary(decl, line)) && Encloses(decl.Ns, here))
+      .OrderByDescending(decl => decl.Ns.Length).FirstOrDefault();
     if (enclosing != null) {
       return enclosing;
     }
     var imports = ImportsOf(scope.File);
-    var imported = list.Where(decl => decl.Vis == NsVis.Public && (imports.Contains(decl.Ns) || imports.Contains(decl.Ns + "." + name.ToLowerInvariant()))).ToList();
+    var imported = list.Where(decl => (decl.Vis == NsVis.Public || SameLibrary(decl, line)) && (imports.Contains(decl.Ns) || imports.Contains(decl.Ns + "." + name.ToLowerInvariant()))).ToList();
     var namespaces = imported.Select(decl => decl.Ns).Distinct().ToList();
     if (namespaces.Count > 1) {
       throw new CompileException($"'{name}' is declared in the imported namespaces {string.Join(" and ", namespaces.Select(ns => $"'{ns}'"))}: "
@@ -658,7 +665,7 @@ sealed partial class SourceLoader {
     }
     CheckLibraryImported(scope.File, ns, line);   // a qualified name of a library namespace needs import lib in this file too (spec 16)
     string here = scope.File.Namespace;
-    bool visible = decl.Ns == here || decl.Vis == NsVis.Public || decl.Vis == NsVis.Internal && Encloses(decl.Ns, here);
+    bool visible = decl.Ns == here || decl.Vis == NsVis.Public || decl.Vis == NsVis.Internal && Encloses(decl.Ns, here) || SameLibrary(decl, line);
     if (!visible) {
       throw new CompileException(NotVisible(decl, here, true, qualified: true), line);
     }
@@ -671,6 +678,7 @@ sealed partial class SourceLoader {
     return decl.Vis switch {
       NsVis.Namespace => $"{what} has no visibility keyword: only its own namespace sees it (mark it internal or public to use it from {where})",
       NsVis.Internal => $"{what} is internal: only its namespace and the sub-namespaces see it (mark it public to use it from {where})",
+      NsVis.Atrium => $"{what} is atrium: only the code of its library sees it (mark it public to use it from {where})",
       _ => qualified || imported ? $"{what} is not visible from {where}"
         : $"{what} is public: import {decl.Ns} or write {decl.Ns}.{decl.Name}",
     };

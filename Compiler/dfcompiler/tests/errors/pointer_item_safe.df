@@ -1,0 +1,7 @@
+// storing a pointer in an item of an arr is unsafe code (spec 12.1)
+namespace pointer_item_safe
+import Root
+fun f() {
+  arr<byte> a = "x".toCStr()
+  arr<*byte> names = [pointer.to(->a)]
+}

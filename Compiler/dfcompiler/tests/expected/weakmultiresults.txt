@@ -1,0 +1,10 @@
+after unused: 1
+new Boss 7
+kept: 2
+after discard: 2 7
+reassigned: 3
+level 5
+field Boss
+with field: 5 1
+end Boss
+---- exit code 0 ----

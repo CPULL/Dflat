@@ -34,17 +34,15 @@ It is a library giving 5 namespaces:
 - A camera is technically just a matrix applied to all the vertices to find where they are
 
 ### 1.3 Notes
-- The Vulkan objects are C handles (`handle`, spec 22) held inside the Dflat classes; the program never sees them. A handle cannot be copied, only moved
-- Ownership follows the tree pattern of 12.7: what the program and the library both hold is counted (`@T`, `&@T` when the program writes it), and the references back to an owner are weak (`%T`)
-- Context owns everything. Closing a window cascades to its viewports and their nodes; textures and fonts are counted
-- Writing a counted read/write object (`&@T`) happens inside `enforce` (12.7)
+- The objects of gfx are plain objects with one owner, the program: there are no counted objects (`@T`) and no weak references (`%T`) in the API (1.5)
+- Closing a window cascades to its viewports and their nodes (2.2)
 - Plan: implement Core + 2D first, then 3D and UI
 - Later: 2D clipping, tilemaps
 - The node traits (GfxNode, Node2D, Node3D, UINode), Camera, Quaternion, Vec2, Vec3, Matrix4 and Color live in gfx.core
 - The math and color structs are `struct<fixed>` (11.1.5.6): the same layout as C and the shaders, so they are given to C by copy
 - Memory alignment of the structs is a priority: `<fixed>` structs use the natural C alignment and the fields are never reordered
 - Their methods that return a new value are `unrestricted` (1.6.2): they can be called on a value lent read-only (a plain parameter)
-- The objects are created only by the functions of their owner (`createWindow`, `addSprite`, ...), not by their constructors
+- The objects are created only by the functions of what they belong to (`createWindow`, `addSprite`, ...), not by their constructors; the function gives the new object to the caller
 - Performance is a primary concern, especially the transform cache (3.5)
 - Errors: exceptions and silent exceptions, produced when needed
 
@@ -58,24 +56,39 @@ It is a library giving 5 namespaces:
   - Unity and Unreal are left-handed, so converting from them includes a mirror (the triangle winding flips); Unreal also needs a unit scale (centimeters to meters)
   - Code copied from other engines is not expected to work unchanged, so the matrices are optional
 
+### 1.5 Objects
+What a program sees:
+- A window, a viewport, a texture, a font, a sprite, a label, a camera are plain objects. The function that creates one gives it to the caller, who owns it, as with any object made by a constructor:
+```
+Window win = ctx.createWindow("Game", 800, 600)
+Viewport2D vp = win.createViewport2D()
+Texture wall = ctx.loadTexture(pixels, PixelFormat.Rgba8Srgb, 8, 8)
+Sprite pacman = vp.addSprite(wall)
+pacman.pos.x = 100                     // a plain write: no &, no enforce, no lock
+arr<Sprite>[64] walls                  // an array owns its sprites, as any array of objects
+```
+- The owner reads and writes the object freely, as any object it owns (12). It can give it away with `->`, lend it, keep it in a field or a collection
+- When the object ends (its owner ends, `is atEnd.`, the collection drops it), it leaves the screen: a sprite is no longer drawn, a viewport and its nodes go, a window closes
+- Something that uses another object keeps it alive on its side, without the program seeing it: a texture ended by the program stays on the GPU while sprites still draw it, and goes when the last one leaves. The program never counts anything
+- An object whose parent has gone is closed: a viewport of a closed window, a sprite of a closed viewport. It draws nothing, its writes do nothing and its reads give the last values (the Dflat rule: try, and on failure take the default and go on). `closed` tells it
+
+How it works (for the authors of gfx, not needed to use it):
+- Each object holds a private link to its native part (the C handle of spec 22, a field that is not public). The program cannot reach it, copy it or free it: it is the same as the OS handle inside a `File` of Root.IO
+- The public fields are properties (11.1.4; a field of a group can have its own accessors, 11.1.4.1): `W:` gives the new value to the native part, `R:` reads it back (or a copy kept in the object)
+- The native part does the sharing: it counts the users of a texture or a font, keeps the tree of the nodes and the list of the viewports of each window. The Dflat objects never point at each other
+
 ## 2. Context, Windows & Viewports
 The context needs to be initialized first, all other operations require the context to be available.
 ```
 GfxCtx ctx = gfx.core.GfxCtx()
 
 public class GfxCtx {
-  public vec<@Window> windows
-  public vec<@Texture> textures
-  public vec<@Font> fonts
-
-  public fun @Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) // load a texture from raw pixels, premultiplied (2.5)
-  public fun @Texture createRenderTexture(u32 width, u32 height, PixelFormat format, FilteringMode filtering = FilteringMode.Linear) // creates an empty texture that can be used to draw items inside or have a camera to render over it
-  public fun @Font loadFont(string path, r32 size, string characters) // loads a font (formats have to be specified, TTF is a good candidate), only the specified characters will be generated
-  public fun @Window createWindow(string title, u32 width, u32 height, Screen screen, ResizeMode resizeMode = ResizeMode.KeepPixelSize) // creates a window with the specified size and title on the screen (the primary one if not given)
-  public fun closeWindow(@Window window) // removes it from windows, closes its viewports and destroys the OS window (2.2)
+  public fun Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) // load a texture from raw pixels, premultiplied (2.5)
+  public fun Texture createRenderTexture(u32 width, u32 height, PixelFormat format, FilteringMode filtering = FilteringMode.Linear) // creates an empty texture that can be used to draw items inside or have a camera to render over it
+  public fun Font loadFont(string path, r32 size, string characters) // loads a font (formats have to be specified, TTF is a good candidate), only the specified characters will be generated
+  public fun Window createWindow(string title, u32 width, u32 height, Screen screen, ResizeMode resizeMode = ResizeMode.KeepPixelSize) // creates a window with the specified size and title on the screen (the primary one if not given)
   public fun update() // render + swap all windows
-  public fun update(@Window window) // render + swap single-window
-  public fun flush() // releases the textures and fonts that only the context still uses
+  public fun update(Window window) // render + swap single-window
 }
 ```
 
@@ -110,8 +123,8 @@ The screen where a window appears is a parameter of `createWindow`.
 ### 2.2 Window
 - For now a window has just a size
 - The background color belongs to the window: it is the clear color of its framebuffer, applied at the start of each frame. The default value is not defined yet (black?)
-- A window owns its viewports. Closing a window cascades to its viewports and their nodes
-- Decided: the program, the viewports and the events hold a window as a read-only `@Window`: no lock and no `enforce` around its use. The window object holds only what never changes after its creation (the OS window and the base size); what changes (the title, the viewports, the resize mode, the integer scale, the background) is kept by the context for each window. The methods of the window are `unrestricted` (1.6.2): they give the change to the context or to the OS, and the window object itself is never written. The cost is one lookup from the window to its data in the context on each call, and those calls are rare (mostly at setup)
+- The program owns its windows (1.5). Closing a window cascades to its viewports and their nodes: they are closed (1.5)
+- The window object holds only its link to the native window and the base size; the title, the resize mode, the integer scale and the background are properties kept by the native side
 
 ```
 // in the .dfbind of gfx (spec 22): the OS window, freed when the field that owns it ends
@@ -123,23 +136,16 @@ public enum ResizeMode { None, KeepPixelSize, Stretch, Fit, FitWidth, FitHeight 
 
 public class Window {
   public readonly size { u32 width, u32 height }   // the base size, given to createWindow: the units of the world (below)
-  GlfwWindow osWindow                              // not public: the program never sees it
+  public readonly bool closed { R: ... }
+  public string title { R: ... W: ... }
+  public Color background { R: ... W: ... }        // clear color of the window
+  public ResizeMode resizeMode { R: ... W: ... }   // KeepPixelSize when not given to createWindow
+  public bool integerScale { R: ... W: ... }       // pixel art: the scale is a whole number (x1, x2, x3...)
 
-  // the state kept by the context (read-only properties, changed through the methods)
-  public string title { R: ... }
-  public Color background { R: ... }               // clear color of the window
-  public ResizeMode resizeMode { R: ... }          // KeepPixelSize when not given to createWindow
-  public bool integerScale { R: ... }              // pixel art: the scale is a whole number (x1, x2, x3...)
-  public vec<@Viewport> viewports { R: ... }
-
-  unrestricted fun setTitle(string title)
-  unrestricted fun setBackground(Color color)
-  unrestricted fun setResizeMode(ResizeMode mode)
-  unrestricted fun setIntegerScale(bool on)
-  unrestricted fun @Viewport2D createViewport2D() // Add one 2D viewport
-  unrestricted fun @Viewport3D createViewport3D() // Add one 3D viewport
-  unrestricted fun @ViewportUI createViewportUI() // Add one UI viewport
-  unrestricted fun close()                         // the same as ctx.closeWindow(this)
+  public fun Viewport2D createViewport2D()         // Add one 2D viewport, in front of the others (2.4)
+  public fun Viewport3D createViewport3D()         // Add one 3D viewport
+  public fun ViewportUI createViewportUI()         // Add one UI viewport
+  public fun close()                               // closes the window now; ending the object does the same
 }
 ```
 Decided: no other window methods than the ones above for now, as they would have to be replicable on all the targets.
@@ -158,15 +164,14 @@ Resizing (as in the old gfx spec, close to the stretch modes of Godot):
   - With `Stretch`, each axis is rounded on its own (for example x3 by x2)
   - With `None` and `KeepPixelSize` the scale is always x1, so it has no effect
 - The bars take the background color of the window
-- The viewports are counted: the program can still hold one after its window is gone, so ending the window cannot end them. `close()` (internal to gfx, on the Viewport trait) frees what the viewport has on the GPU and marks it closed; a closed viewport draws nothing, adding to it does nothing, and its object ends with its last usage
-- The order matters: each swapchain and surface is destroyed before the OS window, so the context closes the viewports of a window first, and the OS window ends after them
-- A window is counted too (the context holds one usage in `windows`, the program others), so `win is atEnd.` is not possible (12.4: only for plain owners) and `win is done.` only releases the program's usage. Decided: `ctx.closeWindow(win)` (or `win.close()`) removes it from `windows` and runs the cascade above; a usage the program still holds sees a closed window, and the object ends with its last usage
+- A window closes when its object ends or with `close()`. Its viewports, which the program may still own, are closed (1.5): what they have on the GPU is freed, they draw nothing and adding to them does nothing
+- The order matters: each swapchain and surface is destroyed before the OS window, so the viewports of a window are closed first, and the OS window ends after them
 
 ### 2.3 Window events
 - Window events use the Event registry of the language (spec 20.4): events are identified by a name only, the payload is a struct, there is no automatic sender (the payload carries which window), the payload is passed readonly and events are not cross process
 - Decided: a single event for all window events, whose payload carries the kind
 - The registry is global by name, so the name has a prefix: `gfx.window`
-- The window in the payload is its sender (`Sender<Window>`, Dflat spec 20.4.6): the id of the window, not a reference (the data of an event holds no object and no weak reference, 20.4.2). A receiver uses its own `@Window`, and `wait on windowEvent from win` takes only the events of that window
+- The window in the payload is its sender (`Sender<Window>`, Dflat spec 20.4.6): the id of the window, not a reference (the data of an event holds no object and no weak reference, 20.4.2). A receiver uses its own `Window`, and `wait on windowEvent from win` takes only the events of that window
 - The code below is an example to be discussed, not the final shape of the spec
 - Resize carries the new size; close, focus, minimize and restore carry only the window. Keyboard, mouse and similar events belong to gfx.input ([Input](specs-gfx-input.md))
 
@@ -188,7 +193,7 @@ windowEvent.send(WindowEvent(win, WindowEventType.Resize, 800, 600))
 
 // user side, inside a task
 wait on windowEvent as info {
-  if info.eventType == WindowEventType.Close { win.close() }      // win: the @Window of the task
+  if info.eventType == WindowEventType.Close { win.close() }      // win: the Window of the task
 }
 ```
 How a task gets the event, both ways are valid:
@@ -204,43 +209,40 @@ Open: whether a Close event only notifies or the window closes by itself when no
 - **UI**: layout structures + items, simplified HTML+CSS style; no camera
 
 - Core provides viewports; layers draw only into viewports
-- Each viewport belongs to a window; created by the window (window.createViewport2D/3D/UI)
-- Draw order is per window, in the order of `Window.viewports`: the first entry is drawn in front of everything, the last entry is drawn beyond everything (drawing runs from the last entry to the first)
+- Each viewport belongs to a window; created by the window (window.createViewport2D/3D/UI), which gives it to the caller (1.5)
+- Draw order is per window: the viewport created last is drawn in front of the others. The window keeps the order on its native side (open: a way to change it)
 - No mixing of node types: one viewport class per layer, sharing a Viewport trait, so each holds only the node types it can handle
 
 ```
 public trait Viewport : ShaderHolder {
-  public %Window window                 // weak: the window owns the viewport
-  public readonly bool closed           // set by close(): its window is gone
+  public readonly bool closed { R: ... }    // its window is gone (1.5)
   public Color ambientColor             // ambient light of the viewport, used by the materials inside or by the post shader
   public r32 ambientPower
 
-  internal fun close()                  // frees its GPU objects; called by the window (2.2)
 }
 
 public class Viewport2D : Viewport {
-  public Camera camera                  // owned, attached directly
+  public Camera camera                  // owned by the viewport, attached directly
   public bool linearBlending = false    // false: blends in sRGB space, as the painting tools; true: in linear space (2.5)
-  public vec<&@Node2D> children
 
-  public fun &@Sprite addSprite(@Texture texture)
-  public fun &@Label addLabel(@Font font, string text)
+  public fun Sprite addSprite(Texture texture, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1))
+  public fun FramedSprite addFramedSprite(Texture texture, r32 uvWidth, r32 uvHeight)
+  public fun Label addLabel(Font font, string text)
 }
 
 public class Viewport3D : Viewport {
-  public %Camera refCamera              // the active one among the cameras in the world
-  public vec<&@Node3D> children
+  public fun useCamera(Camera camera)   // the active one among the cameras of the world, kept on the native side
 }
 
 public class ViewportUI : Viewport {
-  public vec<&@UINode> children         // no camera
+  // no camera
 
 	public fun replaceDOM(string dom) { ... } // You pass a DOM string and the nodes will be generated
 	public fun string getDOM() { ... } // Returns a serialized representation of the DOM
 }
 ```
 Possibilities and open points:
-- Viewport2D could also have `addChild<T : Node2D>(&@T node)` like the nodes (3.1)
+- `addSprite` takes the start values of the most used fields, so a sprite is set before it is drawn; the other fields are written after (1.5)
 - Screen shader: a viewport may have a shader attached (a screen shader) that applies a post processing to the view. A viewport with a shader renders into an offscreen texture first, then a full-screen pass runs the shader over it; without a shader it draws straight to the window, so the extra pass only costs when used. It is the same mechanism as the camera `targetTexture` and the render texture. The output of a shaded viewport has to be composited with the layers below it. The viewport is a `ShaderHolder` (5.6): the parameters of the shader (a strength value...) are typed fields, like in a material. A null `shader` means no screen shader
 
 ### 2.5 Textures
@@ -249,7 +251,7 @@ Possibilities and open points:
 - Format via PixelFormat enum (includes compressed formats). In Vulkan compression is just another format, so no separate field is needed
 - Visible flag: writable (render textures = writable). The usage of a Vulkan image is fixed at creation (sampled, transfer destination, color attachment), so the mark must exist at creation. A compressed format cannot be writable or a render target
 - Canvas will use writable textures to allow drawing
-- They are counted (`@Texture`); the context holds one usage of each, so a texture nobody else uses stays alive until `flush` on the context releases it
+- The program owns its textures (1.5). A sprite or a camera that uses a texture keeps it alive on the native side: a texture the program has ended stays on the GPU until the last sprite that draws it leaves
 - A render texture needs layout transitions between "being rendered to" and "being sampled": handled internally by the library
 - Color space: textures say which space their pixels are in. Decided: the color images (what an artist paints) are in sRGB formats by default (`Rgba8Srgb`, `Bgra8Srgb`): the hardware converts them to linear when it samples them. The data textures (normal maps, masks) use the plain formats
 - The windows draw into an sRGB framebuffer: the hardware converts back to sRGB when it writes, and the blending happens in linear space, as lighting needs (3D always blends in linear). A 2D viewport blends in sRGB space by default, as the painting tools do, so the result matches what the artist saw; `linearBlending` makes it blend in linear (2.4)
@@ -277,7 +279,7 @@ public class Texture {
 - The atlas texture of a font belongs to the font and is not shared (it would be useless to share it)
 - Font size is defined by the font, because it is a pre-rendered texture; Label scale can tweak it
 - Kerning must be possible in the future, variable size of characters should be implemented from day 1
-- They are counted (`@Font`) and released by `flush`, as textures
+- The program owns its fonts; the labels that use a font keep it alive on the native side, as textures (2.5)
 - Open: how an atlas is created without reading a TTF, as the characters and their positions have to be described. Two ways: a grid (the cell size and the characters in order give the positions) or an explicit table, one `FontCoords` per character, like the BMFont `.fnt` text file
 
 ```
@@ -314,7 +316,7 @@ public class Camera : Node3D {
   public r32 near
   public r32 far
   public bool pixelPerfect              // ortho: 1 world unit = 1 pixel, orthoHeight ignored, position snapped
-  public @Texture targetTexture         // null = viewport; must be writable
+  public Texture targetTexture { W: ... }   // null = viewport; must be writable; kept alive on the native side while used (2.5)
 
   // Matrices (read only, calculated)
   public Matrix4 viewMatrix { R: globalMatrix.inverse() }
@@ -334,8 +336,8 @@ The aspect ratio comes from the window (or from `targetTexture` when set) and is
 
 ## 3. Graphic nodes
 - All the node traits are in gfx.core
-- A node is counted and read/write (`&@`): its parent and the program both hold it; the parent reference is weak
-- `getChild<T>` gives null when the child at the index is not a T
+- A node is a plain object owned by the program (1.5). The tree (parent, children, the order of the children) is kept by the native side: the Dflat nodes never point at each other
+- A node whose viewport or parent has gone is closed (1.5)
 - Each node has a local position and rotation (relative to the parent, centered on the parent value) and a global position and rotation. At the end position, rotation and scale combine into a 4x4 matrix (`Matrix4`)
 - The global values are properties: they are calculated on read and the write sets the local field from the wanted global value. The `calculate` below is pseudo code
 - The matrices are read only properties, cached (3.5)
@@ -344,9 +346,8 @@ The aspect ratio comes from the window (or from `targetTexture` when set) and is
 ### 3.1 Node traits
 ```
 public trait GfxNode {
-  public %GfxNode parent                // weak: the parent owns the node
-  public vec<&@GfxNode> children
   public bool visible = true
+  public readonly bool closed { R: ... }   // its viewport or its parent is gone (1.5)
 }
 
 public trait Node2D : GfxNode {
@@ -357,12 +358,11 @@ public trait Node2D : GfxNode {
   public i32 zindex
   public Color tint
 
-  // Hierarchy
-  public fun &@T addChild<T : Node2D>(&@T node)
-  public fun &@T removeChild<T : Node2D>(&@T node)
-  public fun &@Node2D removeChild(uns index)
-  public fun &@T getChild<T : Node2D>(uns index)
-  public uns childCount { R: children.length }
+  // Hierarchy (kept by the native side)
+  public fun Sprite addSprite(Texture texture)  // a child, created by its parent and given to the caller
+  public fun Label addLabel(Font font, string text)
+  public fun setParent(Node2D parent)           // moves the node under another node of the same viewport
+  public uns childCount { R: ... }
 
   // Local changes (relative to the parent)
   public fun move(Vec2 offset)
@@ -384,12 +384,9 @@ public trait Node3D : GfxNode {
   public scale { r32 x = 1, r32 y = 1, r32 z = 1 }
   public pivot { r32 offx, r32 offy, r32 offz }
 
-  // Hierarchy
-  public fun &@T addChild<T : Node3D>(&@T node)
-  public fun &@T removeChild<T : Node3D>(&@T node)
-  public fun &@Node3D removeChild(uns index)
-  public fun &@T getChild<T : Node3D>(uns index)
-  public uns childCount { R: children.length }
+  // Hierarchy (kept by the native side)
+  public fun setParent(Node3D parent)
+  public uns childCount { R: ... }
 
   // Local changes
   public fun move(Vec3 offset)
@@ -414,9 +411,10 @@ node.pos = Vec2(5.0, 5.0)
 node.pos.x = 99
 ```
 - Tint is for 2D only: there is no tint on Node3D
-- `addChild` has a bound on the type: adding a node of the wrong layer is a compile error; if the check is done at runtime it throws an exception
-- Decided: a child is created by its parent, `node.addChild(Sprite, texture)`: the type of the node, then the parameters of its constructor. The parent creates the node already complete, so there is never a detached node (no node without context and viewport). The language needs to forward the constructor arguments by type
-- `addChild(&@T node)` stays for reparenting an existing node
+- A child is created by its parent (`hero.addSprite(swordTex)`), already complete, so there is never a detached node (no node without context and viewport). The caller owns it, as every node (1.5)
+- `setParent` moves an existing node: a node of another layer is a compile error (the types say so), another viewport raises an exception
+- Ending a node ends its children on the native side: their objects, which the program may still own, are closed (1.5)
+- Open: reading the children of a node (the program owns the node objects, so the native side cannot give them back as objects)
 
 ### 3.4 Quaternion
 - Unit quaternion for 3D rotation, by value, 4 x r32 (x, y, z, w), layout compatible with C and shaders (`struct<fixed>`)
@@ -727,7 +725,7 @@ uint:   rgba32ui rgba16ui rgb10_a2ui rgba8ui rg32ui rg16ui rg8ui r32ui r16ui r8u
 
 ```
 public trait ShaderHolder<S : Shader> {
-  public @S shader                      // shared, null = no shader
+  public S shader { W: ... }            // null = no shader; kept alive on the native side while used (1.5)
   // + one typed field for each public field of S, generated by the compiler
 }
 
@@ -899,7 +897,7 @@ CONFLICTS (both versions kept, not resolved):
 OPEN ITEMS:
 - Built-in names that clash: the input `vertex` with the stage function `vertex`, the input `texture` with the function `texture`
 - Where the parameter values live: on the holder for graphics (`Material<MyShader>`), on the shader object for compute (`test.inputPar = abc`)
-- The common type for the holders: a `Mesh` holds `@Material`, a viewport is a `ShaderHolder`; with `Material<S>` and `ShaderHolder<S>` they need a non-generic base or a generic node and viewport
+- The common type for the holders: a `Mesh` holds a `Material`, a viewport is a `ShaderHolder`; with `Material<S>` and `ShaderHolder<S>` they need a non-generic base or a generic node and viewport
 - Names of the runtime exceptions for a shader that does not match
 - GPU buffers must be clearly defined (storage buffers vs textures used as data buffers)
 - Layout of `<fixed>` structs in shader buffers: std140 vs std430 (check or specify)
@@ -925,6 +923,7 @@ OPEN ITEMS:
 - Fonts: how an atlas is created without TTF reading (for example from an image and a character grid)
 - Rendering internals: batching, the details of the sorting, culling (the frame cycle is 2.9)
 - Threading: which tasks may call gfx, and where the OS messages are pumped
-- Lifetime: `flush`, shutdown
+- Lifetime: shutdown; what a closed object gives on read (1.5)
+- Threads: an object is used by the runnable that owns it; what happens when two runnables use objects of the same window
 - The WebGPU backend: how it is selected and packaged inside the single library
 - Text console (7)

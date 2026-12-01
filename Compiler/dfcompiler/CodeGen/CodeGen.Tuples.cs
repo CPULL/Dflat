@@ -58,8 +58,11 @@ public sealed partial class CodeGen {
       return null;
     }
     var value = TupleItemNode(item);
+    if (IsBarePlace(value)) {
+      value = Synthetic("WritableAddressOf", value).Add(value);   // (items[i], true): the part says & (spec 3.2, 13.1)
+    }
     if (value is not { Kind: "WritableAddressOf", Children.Count: 1 }) {
-      throw Error($"this part is a writable borrow, &{DisplayName(expected[1..])}: write &place (spec 3.2)", item);
+      throw Error($"this part is a writable borrow, &{DisplayName(expected[1..])}: give it a variable, a field or an item (spec 3.2)", item);
     }
     string lentType = expected[1..];
     CheckWritableLend(value.Children[0], lentType, scope);
@@ -127,6 +130,11 @@ public sealed partial class CodeGen {
       if (IsCountedType(elems[index].Type)) {
         bool writablePart = currentFun?.WritableCounted.Contains(index) == true;
         sb.Append($"{pad}df_rc* {temp} = {CountedPartReturn(s.Children[index], scope, CountedBase(elems[index].Type), s.Children[index], writablePart)};\n");   // spec 12.7
+        continue;
+      }
+      if (IsWeakType(elems[index].Type)) {
+        // return k.lastSeen, n with fun %Dog, i32 f(): one more weak reference for the caller, read/write for &%T (spec 13.1, 12.7)
+        sb.Append($"{pad}df_rc* {temp} = {WeakValue(s.Children[index], scope, elems[index].Type[1..], s.Children[index], IsWritablePart(elems[index].Type))};\n");
         continue;
       }
       if (IsValueLend(elems[index].Type)) {
@@ -259,6 +267,26 @@ public sealed partial class CodeGen {
           resolved.Add(new Expr($"{temp}.e{index}", CountedUsageType));
           continue;
         }
+        if (IsWeakType(elems[index].Type)) {
+          // %Dog w, i32 n = recent(): the target takes the weak reference the function gave (spec 13.1, 12.7)
+          string weakType = elems[index].Type[1..];
+          if (targets[index].Kind == "Discard") {
+            sb.Append($"{pad}df_rc_unweak({temp}.e{index});\n");
+            resolved.Add(null);
+            continue;
+          }
+          if (WeakTarget(targets[index], scope) is not (string partType, bool partWritable)) {
+            throw Error($"this value is a weak reference to a {DisplayName(weakType)}: its target is a weak variable (%{DisplayName(weakType)} x) (spec 12.7)", targets[index]);
+          }
+          if (!IsSubtype(weakType, partType)) {
+            throw Error($"this value is a weak reference to a {DisplayName(weakType)}, not to a {DisplayName(partType)}", targets[index]);
+          }
+          if (partWritable && !IsWritablePart(elems[index].Type)) {
+            throw Error($"this value is a read-only weak reference (%{DisplayName(weakType)}): a &%{DisplayName(partType)} takes one from a &%T result (spec 12.7)", targets[index]);
+          }
+          resolved.Add(new Expr($"{temp}.e{index}", WeakUsageType));
+          continue;
+        }
         if (CountedTarget(targets[index], scope) is (string newType, bool newWritable)) {
           // @Dog a, i32 n = make() with fun ->Dog, i32 make(): the given object starts counting, as for @Dog x = make() (spec 12.7)
           bool given = values[0] is { Kind: "Call" } call && CalleesOf(call) is { Count: > 0 } callees && callees.All(f => f.Gives.Contains(index));
@@ -371,7 +399,7 @@ public sealed partial class CodeGen {
       CheckLentPartTarget(s, targets[index], index, resolved[index], scope);
       AssignTarget(targets[index], resolved[index], sb, scope, pad, ownValues);
       if (targets[index].Kind == "Decl" && values.Count == 1 && values[0] is { Kind: "Call" } lendingCall && scope.Find(targets[index].Text!) is VarInfo lent
-          && IsClass(lent.Type) && !lent.Own && !LentPartGiven(lendingCall, index)) {
+          && IsClass(lent.Type) && !lent.Own && !lent.IsWeak && !lent.IsCounted && !LentPartGiven(lendingCall, index)) {
         // the new variable borrows the object: read-only unless written &T, and what it comes from stays as it is until its last use (spec 12)
         lent.ReadOnlyRef = !targets[index].Children.Any(child => child.Kind == "ReadWrite");
         CheckLentTarget(targets[index], lendingCall, lent, scope);
@@ -490,6 +518,10 @@ public sealed partial class CodeGen {
       AssignCountedTarget(target, value.Value.Code, sb, scope, pad);
       return;
     }
+    if (value.Value.Type == WeakUsageType) {
+      AssignWeakTarget(target, value.Value.Code, sb, scope, pad);
+      return;
+    }
     if (PropertyTarget(target, scope) is var (propertyObj, property)) {
       sb.Append(pad).Append(PropertySet(propertyObj, property, CValue(value.Value, target), scope, target).Code).Append(";\n");   // the setter
       return;
@@ -551,6 +583,45 @@ public sealed partial class CodeGen {
 
   // the type of a usage taken for a counted target of a multiple assignment
   const string CountedUsageType = "@usage";
+  // ... and of a weak reference given to a weak target
+  const string WeakUsageType = "%usage";
+
+  // a weak target of a multiple assignment: a %T declaration, a weak variable or a weak field; null for the others
+  (string Type, bool Writable)? WeakTarget(Node target, Scope scope) {
+    if (target.Kind == "Decl") {
+      if (!target.Children.Any(child => child.Kind == "Weak")) {
+        return null;
+      }
+      return (ResolveType(target.Children.First(child => TypeNodeKinds.Contains(child.Kind))), target.Children.Any(child => child.Kind == "ReadWrite"));
+    }
+    if (target.Kind is "Name" or "Member" && WeakRef(target, scope) is CountedRefInfo weak) {
+      return (weak.Type, IsWritableRef(weak));
+    }
+    return null;
+  }
+
+  // the weak reference goes to the target; the one the target held before is let go
+  void AssignWeakTarget(Node target, string reference, StringBuilder sb, Scope scope, string pad) {
+    if (target.Kind == "Decl") {
+      if (!frames.Peek().Hoisted.TryGetValue(target.Text!, out var hoisted) || !hoisted.IsWeak) {
+        throw NotSupported("A weak variable in this place (only in blocks and function bodies for now)", target);
+      }
+      if (scope.Vars.ContainsKey(target.Text!)) {
+        throw Error($"'{target.Text}' is already declared in this scope", target);
+      }
+      sb.Append($"{pad}{hoisted.CName} = {reference};\n");
+      scope.Vars[target.Text!] = hoisted;
+      assign.Unassigned.Remove(hoisted);
+      return;
+    }
+    var place = CountedFieldTarget(target, scope);   // as w = value (WeakAssign)
+    if (place.IsConst) {
+      throw Error($"'{target.Text}' is const", target);
+    }
+    MarkAssigned(place.Variable);
+    string old = NewTemp();
+    sb.Append($"{pad}{{ df_rc* {old} = {place.Code}; {place.Code} = {reference}; df_rc_unweak({old}); }}\n");
+  }
 
   // the part index of a call gives the object (->T): the target owns it
   bool LentPartGiven(Node call, int index) => CalleesOf(call) is { Count: > 0 } callees && callees.All(f => f.Gives.Contains(index));

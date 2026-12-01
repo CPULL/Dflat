@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.283alpha
+ compiler: 0.0.294alpha
  library: plain
  namespace: tests.plain
  runtime: 

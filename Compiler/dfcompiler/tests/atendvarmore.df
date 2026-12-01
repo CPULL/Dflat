@@ -1,0 +1,59 @@
+// atEnd after a statement (spec 14.2, form 3) that uses locals declared with var among several targets (each takes the type of its part,
+// or of its own value), and var of a counted or weak value (a counted or weak variable, spec 12.7, 13.1)
+import Root
+
+class Dog(string name) {
+  public string name
+} atEnd { Console.log($"  end {name}") }
+
+class Kennel {
+  @Dog boss = @Dog("Boss")
+  unrestricted fun %Dog recent() { return %boss }
+  unrestricted fun %Dog, i32 recentWithAge() { return %boss, 4 }
+  unrestricted fun uns users() { return boss.usersCount }
+  unrestricted fun uns weaks() { return boss.weakrefsCount }
+}
+
+fun i32, string two() { return 2, "two" }
+fun @Dog adopt(string n) { return @Dog(n) }
+fun @Dog, i32 adoptAged(string n) { return @Dog(n), 9 }
+
+fun targets(bool take) {
+  if take {
+    var n, var s = two()
+    var a, var b = 5, "five"
+  } atEnd {
+    Console.log($"  targets: {n} '{s}' {a} '{b}'")
+  }
+}
+
+fun counted() {
+  if true {
+    var d = adopt("Rex")
+    var e, var age = adoptAged("Max")
+  } atEnd {
+    Console.log($"  counted: {d.name} users {d.usersCount}, {e.name} {age} users {e.usersCount}")
+  }
+}
+
+fun weak(Kennel k) {
+  if true {
+    var w = k.recent()
+    var v, var years = k.recentWithAge()
+  } atEnd {
+    enforce w { Console.log($"  weak: {w.name}") }
+    enforce v { Console.log($"  weak part: {v.name} {years}") }
+    Console.log($"  weak references: {k.weaks()}")
+  }
+}
+
+Console.log("var among several targets")
+targets(true)
+targets(false)
+Console.log("var of a counted value")
+counted()
+Console.log("var of a weak value")
+Kennel k = Kennel()
+weak(k)
+Console.log($"after: weak references {k.weaks()}")
+Console.log("end")

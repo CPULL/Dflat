@@ -6,7 +6,7 @@ class Dog(string name) {
 fun take(->Dog d) { }
 fun f(bool c) {
   Dog d = Dog("a")
-  @Dog e = @d
+  @Dog e = ->d
   Console.log(d.name)
 }
 f(true)

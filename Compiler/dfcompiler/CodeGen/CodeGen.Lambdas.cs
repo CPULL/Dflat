@@ -769,7 +769,7 @@ public sealed partial class CodeGen {
     if (IsByPointer(param) && param.Ref == 2) {
       // &fun(i32) f: the callee can give the caller's variable another function value (spec 13.3.2, 13.1)
       if (arg.Kind != "WritableAddressOf") {
-        throw Error($"'{param.Name}' can change the function value: write &{(arg.Kind == "Name" ? arg.Text : "x")} at the call", arg);
+        throw Error($"'{param.Name}' can change the function value: give it a variable, a field or an item (spec 13.1)", arg);
       }
       return ReferenceArg(param, arg, scope);
     }

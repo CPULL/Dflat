@@ -1,0 +1,4 @@
+namespace marker_counted_init_on_plain
+class Dog { }
+Dog plain = Dog()
+@Dog counted = @plain

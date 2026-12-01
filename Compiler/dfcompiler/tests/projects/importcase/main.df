@@ -1,8 +1,8 @@
-// imports in any case (spec 16.1): a namespace of the program and its single names, written in another case
+// imports (spec 16.1): the namespace part of the program in any case, the single names as they are declared
 // import Root.Console gives Console only (Math is Root.Math)
 namespace app
-import App.Shapes.circle, APP.shapes.TWICE
-import root.console
+import App.Shapes.Circle, APP.shapes.twice
+import root.Console
 
 var c = Circle(1.5)
 var s = app.shapes.Square(2.0)

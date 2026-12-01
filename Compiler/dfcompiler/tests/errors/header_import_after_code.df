@@ -1,0 +1,5 @@
+// an import after the first line of code (spec 16.2)
+namespace header_import_after_code
+import Root
+fun f() { }
+import Root.IO

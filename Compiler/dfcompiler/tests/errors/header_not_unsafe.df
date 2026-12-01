@@ -1,0 +1,31 @@
+// the same code without unsafe in the header: the addr to pointer transmute is unsafe code (spec 12.1)
+namespace header_not_unsafe
+import Root
+
+class Raw(i32 seed) {
+  public i32 seed
+  public fun i32 viaAddr() {
+    arr<i32> values = [seed, seed + 1]
+    *i32 p = pointer.to(values)
+    addr a = p
+    *i32 back = [*i32]a
+    return back[1]
+  }
+}
+
+fun i32 readBack() {
+  arr<i32> values = [7, 8, 9]
+  *i32 p = pointer.to(values)
+  addr a = p
+  *i32 back = [*i32]a
+  return back[0]
+}
+
+Console.log($"function {readBack()}")
+Raw r = Raw(40)
+Console.log($"class {r.viaAddr()}")
+arr<i32> top = [5]
+*i32 tp = pointer.to(top)
+addr ta = tp
+*i32 tb = [*i32]ta
+Console.log($"top level {tb[0]}")

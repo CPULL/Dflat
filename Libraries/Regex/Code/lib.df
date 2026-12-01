@@ -426,7 +426,7 @@ class RxParser(string pattern) {
         i++
       }
       if i >= end || !isDigitCode(p[i]) then throw RegexSyntaxException(i, pattern, "Invalid count")
-      u32 lo = readNumber(&i)
+      u32 lo = readNumber(i)
       u32 hi = lo
       while i < end && p[i] == 32u {
         i++
@@ -436,7 +436,7 @@ class RxParser(string pattern) {
         while i < end && p[i] == 32u {
           i++
         }
-        hi = i < end && isDigitCode(p[i]) ? { readNumber(&i), INF }
+        hi = i < end && isDigitCode(p[i]) ? { readNumber(i), INF }
       }
       while i < end && p[i] == 32u {
         i++
@@ -688,12 +688,12 @@ class RxParser(string pattern) {
         break
       }
       any = true
-      u32 lo = setChar(&classes)
+      u32 lo = setChar(classes)
       if lo == INF then continue
       if pos + 1 < p.len && p[pos] == 45u && p[pos + 1] != 93u {
         uns dash = pos
         pos++
-        u32 hi = setChar(&classes)
+        u32 hi = setChar(classes)
         if hi == INF then throw RegexSyntaxException(dash, pattern, "Invalid range")
         if hi < lo then throw RegexSyntaxException(dash, pattern, "Reversed range")
         ranges.add(lo)
@@ -958,7 +958,7 @@ class RxProgram {
     vec<uns> slots = []
     arr<u32> marks = newMarks(chars.len)
     u32 gen = 0u
-    return searchFrom(chars, 0, &slots, &marks, &gen) != NOMATCH
+    return searchFrom(chars, 0, slots, marks, gen) != NOMATCH
   }
 
   unrestricted fun ->RegexResult match(string text) {
@@ -969,7 +969,7 @@ class RxProgram {
     vec<uns> slots = []
     uns from = 0
     while from <= chars.len {
-      if searchFrom(chars, from, &slots, &marks, &gen) == NOMATCH then break
+      if searchFrom(chars, from, slots, marks, gen) == NOMATCH then break
       found.add(makeMatch(chars, slots))
       if !global then break
       from = nextFrom(slots)
@@ -989,7 +989,7 @@ class RxProgram {
     uns count = 0
     uns from = 0
     while from <= chars.len {
-      if searchFrom(chars, from, &slots, &marks, &gen) == NOMATCH then break
+      if searchFrom(chars, from, slots, marks, gen) == NOMATCH then break
       result += piece(chars, copied, slots[0])
       result += expand(chars, replacement, slots)
       copied = slots[1]
@@ -1023,7 +1023,7 @@ class RxProgram {
       for uns i = 0..slotCount {
         slots.add(NOPOS)
       }
-      if run(chars, 0, start, NOPOS, &slots, memoOn, &marks, gen, &stack) then return start
+      if run(chars, 0, start, NOPOS, slots, memoOn, marks, gen, stack) then return start
       start++
     }
     return NOMATCH
@@ -1213,7 +1213,7 @@ class RxProgram {
             }
           }
         } else if op == OP_LOOK {
-          if look(chars, pc + 1, pos, b, &slots, &stack) {
+          if look(chars, pc + 1, pos, b, slots, stack) {
             pc = (uns)a
           } else {
             alive = false
@@ -1242,7 +1242,7 @@ class RxProgram {
     vec<uns> inner = []      // the stack of the lookaround; its saves to keep go on the stack of the caller
     bool found = false
     if kind == LOOK_AHEAD || kind == LOOK_AHEAD_NOT {
-      found = run(chars, sub, pos, NOPOS, &copy, false, &none, 0u, &inner)
+      found = run(chars, sub, pos, NOPOS, copy, false, none, 0u, inner)
     } else {
       // behind: a start at or before pos whose match ends exactly at pos, the nearest first
       uns start = pos + 1
@@ -1251,7 +1251,7 @@ class RxProgram {
         for uns i = 0..slots.len {
           copy[i] = slots[i]
         }
-        found = run(chars, sub, start, pos, &copy, false, &none, 0u, &inner)
+        found = run(chars, sub, start, pos, copy, false, none, 0u, inner)
       }
     }
     bool negative = kind == LOOK_AHEAD_NOT || kind == LOOK_BEHIND_NOT

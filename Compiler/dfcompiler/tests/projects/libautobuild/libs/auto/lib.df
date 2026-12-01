@@ -1,0 +1,8 @@
+// a small library that nobody builds before the program: the program that imports it builds it (spec 15.8)
+namespace auto
+import Root
+
+public class Greeter(string who) {
+  string who
+  public fun string hello() { return $"hello from {who}" }
+}

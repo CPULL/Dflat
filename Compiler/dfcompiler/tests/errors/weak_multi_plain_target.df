@@ -1,0 +1,13 @@
+// a weak result among several results needs a weak target (spec 13.1, 12.7)
+class Dog(string name) {
+  public string name
+}
+class Kennel {
+  @Dog boss = Dog("Boss")
+  public fun %Dog, i32 recent() { return %boss, 1 }
+}
+fun go() {
+  Kennel k = Kennel()
+  Dog d, i32 n = k.recent()
+}
+go()

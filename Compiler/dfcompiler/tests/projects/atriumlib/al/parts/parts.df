@@ -1,0 +1,7 @@
+namespace al.parts
+import al.core
+
+public fun i32 total() {
+  Gadget g = Gadget()
+  return base() + g.code       // al.core is a sibling: atrium names are seen in the whole library
+}

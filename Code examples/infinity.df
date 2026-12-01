@@ -6,14 +6,14 @@ alias Root.Console as console
 
 const string ESC = "\u{1b}"
 
-fun ->string pixel(i32 iter, i32 maxIter) {
+fun string pixel(i32 iter, i32 maxIter) {
   string esc = "\u{1b}"
   r64 t = (r64)iter / (r64)maxIter
   r64 u = 1.0 - t
   i32 r = (i32)(9.0 * u * t * t * t * 255.0)
   i32 g = (i32)(15.0 * u * u * t * t * 255.0)
   i32 b = (i32)(8.5 * u * u * u * t * 255.0)
-  esc + $"[48;2;{r};{g};{b}m "
+  return esc + $"[48;2;{r};{g};{b}m "
 }
 
 fun main() {

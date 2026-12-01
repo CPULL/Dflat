@@ -1,0 +1,4 @@
+namespace bad
+import Root
+
+public fun i32 broken() { return "not a number" }

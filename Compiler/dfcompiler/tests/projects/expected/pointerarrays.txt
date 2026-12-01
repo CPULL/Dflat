@@ -1,0 +1,10 @@
+  a moved: 0
+direct: 34
+in a struct field: 5
+read back: 98
+replaced item: 5
+kept by C after the function ended: 9
+released
+  before is atEnd: 5
+end
+---- exit code 0 ----

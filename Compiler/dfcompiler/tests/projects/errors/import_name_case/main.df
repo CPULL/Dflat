@@ -1,0 +1,3 @@
+// an import writes the name of the program as it is declared (spec 16.1)
+namespace app
+import app.shapes.circle

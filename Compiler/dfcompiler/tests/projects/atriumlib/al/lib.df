@@ -1,0 +1,2 @@
+// a library split into sibling namespaces (al.core, al.parts) that share atrium names (spec 1.6.1, 16.1); its interface leaves them out
+namespace al

@@ -108,7 +108,9 @@ public sealed partial class CodeGen {
       if (IsCallbackPointer(p.Type)) {
         cParams.Add(CallbackFnType(PointedType(p.Type)));   // a callback: the C function pointer with its convention (spec 22)
       } else if (IsPointer(p.Type)) {
-        cParams.Add((IsWritablePointer(p.Type) ? "" : "const ") + CType(PointedType(p.Type)) + "*");   // only the cursor crosses (spec 12.1)
+        // only the cursor crosses (spec 12.1); a **T read-only is T* const* (the const goes after a pointed type that is itself a pointer)
+        cParams.Add(IsWritablePointer(p.Type) ? CType(PointedType(p.Type)) + "*"
+          : IsCPtr(PointedType(p.Type)) ? CType(PointedType(p.Type)) + " const*" : "const " + CType(PointedType(p.Type)) + "*");
       } else if (p.Pointer != 0) {
         cParams.Add((p.Pointer == 1 ? "const " : "") + CType(p.Type) + "*");
       } else if (p.Ref == 2) {

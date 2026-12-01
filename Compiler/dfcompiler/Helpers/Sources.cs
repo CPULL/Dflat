@@ -326,11 +326,76 @@ sealed partial class SourceLoader {
     var lexer = new Lexer(text, lineBase + 1);
     var parser = new Parser(lexer.Tokenize());
     var tree = parser.ParseProgram();
+    if (full.EndsWith(".df", StringComparison.OrdinalIgnoreCase)) {
+      ApplyFileHeader(tree, full);
+    }
     Warnings.AddRange(preprocessor.Warnings.Select(warning => SourceMap.Fix(Shift(warning, lineBase))));
     Warnings.AddRange(lexer.Warnings.Concat(parser.Warnings).Select(SourceMap.Fix));
     var file = new SourceFile(full, tree, index);
     parsed[full] = file;
     return file;
+  }
+
+  // the files whose header says unsafe (spec 16.2, 12.1)
+  public HashSet<string> UnsafeFiles { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+  static readonly HashSet<string> HeaderKinds = new() { "Namespace", "NamespaceLocal", "Import", "ImportGroup", "ImportLib", "FileUnsafe" };
+
+  // the header of a file (spec 16.2): namespace, then the import lines and the unsafe line in any order, before the first line of code. An
+  // unsafe header makes every function and class of the file unsafe, as if each were marked (spec 12.1)
+  void ApplyFileHeader(Node tree, string path) {
+    Node? firstCode = null;
+    bool unsafeFile = false;
+    foreach (var child in tree.Children) {
+      if (!HeaderKinds.Contains(child.Kind)) {
+        firstCode ??= child;
+        continue;
+      }
+      if (firstCode != null && child.Kind != "Namespace" && child.Kind != "NamespaceLocal") {
+        string what = child.Kind == "FileUnsafe" ? "unsafe" : child.Kind == "ImportLib" ? "import lib" : "import";
+        throw new CompileException($"{what} goes in the header of the file, after namespace and before the first line of code (spec 16.2)", child.Line);
+      }
+      unsafeFile |= child.Kind == "FileUnsafe";
+    }
+    if (FindNested(tree, "FileUnsafe", true) is Node nested) {
+      throw new CompileException("unsafe alone on a line goes in the header of the file (spec 16.2); a block is unsafe { ... }", nested.Line);
+    }
+    tree.Children.RemoveAll(child => child.Kind == "FileUnsafe");
+    if (!unsafeFile) {
+      return;
+    }
+    UnsafeFiles.Add(path);
+    foreach (var declaration in tree.Children) {
+      if (declaration.Kind is "Fun" or "Class") {
+        MarkUnsafe(declaration);
+      } else if (declaration.Kind is "Struct" or "Trait") {
+        foreach (var member in declaration.Children.Where(member => member.Kind is "Fun" or "Constructor")) {
+          MarkUnsafe(member);   // the methods of a struct or a trait, one by one
+        }
+      }
+    }
+  }
+
+  static void MarkUnsafe(Node declaration) {
+    var mods = declaration.Children.FirstOrDefault(child => child.Kind == "Mods");
+    if (mods == null) {
+      declaration.Children.Insert(0, new Node("Mods", new Token(TokenKind.Ident, "unsafe", declaration.Line, 1), "unsafe"));
+    } else if (mods.Text?.Split(' ').Contains("unsafe") != true) {
+      mods.Text = string.IsNullOrEmpty(mods.Text) ? "unsafe" : mods.Text + " unsafe";
+    }
+  }
+
+  // the first node of that kind below the top level of the tree (nested: not the children of the root)
+  static Node? FindNested(Node node, string kind, bool root) {
+    foreach (var child in node.Children) {
+      if (!root && child.Kind == kind) {
+        return child;
+      }
+      if (FindNested(child, kind, false) is Node found) {
+        return found;
+      }
+    }
+    return null;
   }
 
   // the preprocessor counts the lines of its file from 1

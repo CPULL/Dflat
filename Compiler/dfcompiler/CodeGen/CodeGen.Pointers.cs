@@ -29,7 +29,8 @@ public sealed partial class CodeGen {
     return name;
   }
 
-  string PointerMangle(string pointed) => IsCallbackPointee(pointed) ? $"cb{CallbackId(pointed)}" : IsPointer(pointed) ? "p_" + PointerMangle(PointedType(pointed)) : Mangle(pointed);
+  string PointerMangle(string pointed) => IsCallbackPointee(pointed) ? $"cb{CallbackId(pointed)}" : IsPointer(pointed) ? "p_" + PointerMangle(PointedType(pointed))
+    : IsCPtr(pointed) ? "c_" + PointerMangle(PointedType(PointerOfCPtr(pointed))) : Mangle(pointed);
 
   // *T, &*T, pointer<T>, pointer<&T>: the pointed type must be a plain value
   string ResolvePointerType(Node n, Node pointedNode, bool writable, bool ownDepth) {
@@ -64,7 +65,7 @@ public sealed partial class CodeGen {
     if (IsArr(pointed) || IsVec(pointed) || IsList(pointed)) {
       throw NotSupported("pointers to collections (pointer.to(buff), *a[i], next steps of spec 12.1)", at);
     }
-    if (IsNumeric(pointed) || pointed is "bool" or "char" || IsEnum(pointed) || IsPointer(pointed)) {
+    if (IsNumeric(pointed) || pointed is "bool" or "char" || IsEnum(pointed) || IsPointer(pointed) || IsCPtr(pointed)) {
       return;
     }
     if (IsStruct(pointed)) {
@@ -103,7 +104,24 @@ public sealed partial class CodeGen {
       throw Error("pointer.to takes one value: pointer.to(x), or pointer.to(&x) for a writable pointer (spec 12.1)", n);
     }
     var arg = args[0];
+    if (arg is { Kind: "Gift", Children.Count: 1 }) {
+      return OwningPointer(arg, scope, n);   // pointer.to(->a): the item of an arr<*T> takes the block of a (spec 12.1)
+    }
     return arg.Kind == "WritableAddressOf" ? PointerOf(arg.Children[0], true, scope, n) : PointerOf(arg, false, scope, n);
+  }
+
+  // pointer.to(->a): a pointer to the block of a, which leaves a; the array whose item it becomes owns the block (spec 12.1)
+  Expr OwningPointer(Node gift, Scope scope, Node at) {
+    var moved = ExprOf(gift, scope);
+    if (!IsArr(moved.Type)) {
+      throw Error($"pointer.to(->a) takes the block of an arr, not of {DisplayName(moved.Type)} (spec 12.1)", at);
+    }
+    string elem = ArrElem(moved.Type);
+    CheckPointee(elem, at);
+    NeedChunk("ptrarr");
+    string type = PointerType(elem, false);
+    string held = NewTemp();
+    return new Expr($"({{ {CType(moved.Type)} {held} = {moved.Code}; df_own_pend((void*){held}.p); ({PointerCType(type)}){{ {held}.p, {held}.p, (int64_t){held}.len, NULL }}; }})", type, true);
   }
 
   // *x, &*x, pointer.to(x): a pointer to the place, bounded to one item
@@ -614,7 +632,10 @@ public sealed partial class CodeGen {
   static bool HasUnsafeMod(Node? node) => node?.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ').Contains("unsafe") == true;
 
   // inside unsafe { }, an unsafe function or a method of an unsafe class (spec 12.1)
-  bool InUnsafe => unsafeDepth > 0 || HasUnsafeMod(currentFun?.Node) || HasUnsafeMod(currentClass?.Node);
+  bool InUnsafe => unsafeDepth > 0 || HasUnsafeMod(currentFun?.Node) || HasUnsafeMod(currentClass?.Node) || UnsafeTopLevel && fn?.IsMain == true && currentClass == null;
+
+  // the root file of the program has unsafe in its header: its top-level code is unsafe too (spec 16.2, 12.1)
+  public static bool UnsafeTopLevel { get; set; }
 
   // a class marked unsafe can be used only from unsafe code (spec 12.1)
   void CheckUnsafeClassUse(ClassInfo? cls, Node at) {
@@ -736,10 +757,30 @@ public sealed partial class CodeGen {
     if (IsCallbackPointer(type)) {
       throw NotSupported("a callback pointer in a struct field (spec 22)", at);
     }
-    if (IsPointer(PointedType(type)) || PointedType(type) == "string") {
+    if (PointedType(type) == "string") {
       throw NotSupported($"a field {DisplayName(type)} (a pointer field points to a plain value or a struct)", at);
     }
-    return CPtrOf(type);
+    return CPtrOf(CPointersOf(type, at));
+  }
+
+  // **T where C sees T**: the pointer points to bare C pointers (the items of an arr<*T>, spec 12.1); deeper nesting is not built
+  string CPointersOf(string type, Node at) {
+    if (!IsPointer(type) || !IsPointer(PointedType(type))) {
+      return type;
+    }
+    string inner = PointedType(type);
+    if (IsPointer(PointedType(inner)) || IsCallbackPointer(inner)) {
+      throw NotSupported($"{DisplayName(type)} given to C (a pointer to pointers to pointers, or to callbacks)", at);
+    }
+    return PointerType(CPtrOf(inner), IsWritablePointer(type));
+  }
+
+  // names[i] of an arr<*T>, p[i] of a **T: the C pointer read back, unbounded (spec 12.1)
+  Expr CPtrItemRead(Expr item, Node at) {
+    CheckUnsafeCPointer("reading a pointer item", at);
+    string type = PointerOfCPtr(item.Type);
+    string temp = NewTemp();
+    return new Expr($"({{ {CPtrCType(item.Type)} {temp} = {item.Code}; ({CType(type)}){{ {temp}, {temp}, -1, NULL }}; }})", type);
   }
 
   void CheckUnsafeCPointer(string what, Node at) {
@@ -767,7 +808,10 @@ public sealed partial class CodeGen {
         ? $"a read-only pointer ({DisplayName(e.Type)}) cannot become writable: make a writable one with &*x or pointer.to(&x) (spec 12.1)"
         : $"cannot convert {DisplayName(e.Type)} to {DisplayName(type)} (spec 12.1)", at);
     }
-    CheckUnsafeCPointer("storing a pointer in a struct field", at);
+    CheckUnsafeCPointer("storing a pointer in a struct field or an arr item", at);
+    if (usesTracked) {
+      return TrackedPointerValue(e, cptr);   // pending until the field of a tracked struct adopts it (spec 12.1)
+    }
     return $"(({CPtrCType(cptr)})({e.Code}).cur)";
   }
 

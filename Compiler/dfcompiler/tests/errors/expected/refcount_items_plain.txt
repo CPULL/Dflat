@@ -1,1 +1,1 @@
-refcount_items_plain.df(6): error: the item takes @: write @plain (spec 13.1)
+refcount_items_plain.df(6): error: 'plain' is a plain object: it starts counting only when it is moved, ->plain (spec 12.7)

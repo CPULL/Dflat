@@ -1,0 +1,5 @@
+namespace marker_counted_on_plain
+class Dog { }
+fun keep(@Dog d) { }
+Dog plain = Dog()
+keep(@plain)

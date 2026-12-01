@@ -1,0 +1,15 @@
+Max
+2
+42
+keep Bob 2
+keep Bob 2
+watch Bob
+watch Bob
+weak 1
+level 1
+keep Fido 2
+3
+7
+users 2
+weak 2
+---- exit code 0 ----

@@ -1,0 +1,2 @@
+; the library the program imports does not build: its errors, then the library named (spec 15.8)
+source=main.df

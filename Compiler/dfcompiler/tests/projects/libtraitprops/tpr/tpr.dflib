@@ -1,0 +1,40 @@
+DFLIB {
+ compiler: 0.0.294alpha
+ library: tpr
+ namespace: tpr
+ runtime: map
+ stdlib: map<u64, i32>,mapIterator<u64, i32>,mapKeys<u64, i32>,mapValues<u64, i32>
+}
+namespace tpr
+class Store -> df_cls_tpr__Store {
+  layout-win-x64: { const df_class* cls; }
+  public static map<u64, i32> xs -> s_tpr_Store_xs
+  public static map<u64, i32> ys -> s_tpr_Store_ys
+  public static map<u64, i32> levels -> s_tpr_Store_levels
+  public Store() -> f_tpr_Store
+}
+class Box : Shape -> df_cls_tpr__Box {
+  layout-win-x64: { const df_class* cls; uint64_t t_Shape_id; int32_t t_Shape_pos__x; int32_t t_Shape_pos__y; int32_t t_Shape_level; }
+  public Box(u64 key) -> f_tpr_Box
+}
+class Factory -> df_cls_tpr__Factory {
+  layout-win-x64: { const df_class* cls; uint64_t m_next; }
+  public fun ->Box make() -> f_tpr_Factory_make error
+  public fun u64 made() -> f_tpr_Factory_made
+  public Factory() -> f_tpr_Factory
+}
+trait Shape -> df_trait_Shape {
+  public readonly u64 id
+  public pos { i32 x, i32 y } property RW
+  public i32 level property RW
+  public fun i32 get_pos__x() -> f_tpr_Shape_get_pos__x
+  public fun set_pos__x(i32 value) -> f_tpr_Shape_set_pos__x
+  public fun i32 get_pos__y() -> f_tpr_Shape_get_pos__y
+  public fun set_pos__y(i32 value) -> f_tpr_Shape_set_pos__y
+  public fun i32 get_level() -> f_tpr_Shape_get_level
+  public fun set_level(i32 value) -> f_tpr_Shape_set_level
+}
+public fun i32 spread((i32 x,i32 y) at = (1, 2), (i32 w,i32 h) size = (10, 20)) -> f_tpr_spread error
+ids -> df_libids_tpr
+atLibStart -> df_libstart_tpr
+atEnd -> df_libend_tpr

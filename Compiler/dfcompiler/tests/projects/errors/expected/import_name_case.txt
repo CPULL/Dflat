@@ -1,0 +1,1 @@
+main.df(3): error: 'circle' is written 'Circle' in app.shapes: an import writes the name as it is declared, only the namespace part is case-insensitive (spec 16.1)

@@ -1,0 +1,16 @@
+// the properties and the field group of a library trait are read and written through their accessors; the result of a library
+// function written ->T is given to the caller (spec 11.1.4.1, 13.1.1, 15.8)
+namespace app
+import Root
+import lib tpr
+
+Factory f = Factory()
+Box a = f.make()
+Box b = f.make()
+Console.log($"made {f.made()}")              // f is not lent to a or b: their results are given
+a.pos.x = 5
+a.pos.x += 2
+a.pos = (a.pos.x, 9)
+b.level = 3                                  // the setter stores 30
+Console.log($"{a.pos.x} {a.pos.y} {Store.xs[a.id]} {b.level} {Store.levels[b.id]}")
+Console.log($"{spread()} {spread((5, 5))} {spread((0, 0), (1, 1))}")

@@ -1,0 +1,1 @@
+tracked_bad_tag.df(3,15): error: after the layout of a struct only tracked can be written: struct<fixed, tracked> (spec 11.1.5.6)

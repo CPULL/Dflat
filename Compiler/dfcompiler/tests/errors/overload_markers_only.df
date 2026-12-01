@@ -1,0 +1,4 @@
+namespace overload_markers_only
+class Dog { }
+fun show(@Dog d) { }
+fun show(%Dog d) { }

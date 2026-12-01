@@ -1,0 +1,5 @@
+// a tracked struct cannot move: a function cannot return it (spec 12.1)
+namespace tracked_return
+unsafe
+struct<fixed, tracked> Info { u32 count, pointer<i32> items }
+fun Info make() { return Info(count: 1) }

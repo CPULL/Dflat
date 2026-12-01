@@ -1,0 +1,1 @@
+weak_multi_plain_target.df(11): error: this value is a weak reference to a Dog: its target is a weak variable (%Dog x) (spec 12.7)

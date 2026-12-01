@@ -1,14 +1,39 @@
 // gfx.g2d (specs-gfx-g2d.md): the 2D nodes. FIRST IMPLEMENTATION: Sprite and FramedSprite; the draw order (3.6) is in gfx.core.
 // Not yet: Label, Canvas.
+//
+// A sprite is a plain object that the program owns (specs-gfx-core.md 1.5): it holds only the id of its native part (gfx.core,
+// GfxNative), and its fields (from Node2D) read and write there. When the sprite ends, it leaves the screen.
 namespace gfx.g2d
 import gfx.core
 
-public class Sprite(@Texture texture) : Node2D {
-  public @Texture texture
+public class Sprite : Node2D {
+  // made only by Viewport2D.addSprite and Node2D.addSprite (gfx.core, a sibling namespace: atrium, spec 1.6.1)
+  atrium Sprite(u64 node) : Node2D(node) { }
+
+  public Texture texture { W: { GfxNative.setTexture(id, value.nativeId) } }   // kept alive on the native side while used (2.5)
+} atEnd {
+  GfxNative.nodeEnded(id)
 }
 
-public class FramedSprite(@Texture texture, r32 uvWidth, r32 uvHeight) : Node2D {
-  public @Texture texture
-  public texel { r32 uvWidth = uvWidth, r32 uvHeight = uvHeight }   // UV coordinates 0.5, 0.5 give 4 frames
-  public u32 frame
+public class FramedSprite : Node2D {
+  // made only by Viewport2D.addFramedSprite (gfx.core)
+  atrium FramedSprite(u64 node) : Node2D(node) { }
+
+  public Texture texture { W: { GfxNative.setTexture(id, value.nativeId) } }
+  public texel {                                 // UV coordinates 0.5, 0.5 give 4 frames
+    r32 uvWidth {
+      R: { return GfxNative.uvWidth(id) }
+      W: { GfxNative.setTexel(id, value, GfxNative.uvHeight(id)) }
+    },
+    r32 uvHeight {
+      R: { return GfxNative.uvHeight(id) }
+      W: { GfxNative.setTexel(id, GfxNative.uvWidth(id), value) }
+    }
+  }
+  public u32 frame {
+    R: { return GfxNative.frameOf(id) }
+    W: { GfxNative.setFrame(id, value) }
+  }
+} atEnd {
+  GfxNative.nodeEnded(id)
 }

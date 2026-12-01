@@ -360,19 +360,20 @@ static const df_descriptor df_desc_ReadLockBecameWriteLockException = { 55, "Rea
 static const df_descriptor df_desc_StringTruncatedException = { 56, "StringTruncatedException", &df_desc_Exception, true };
 static const df_descriptor df_desc_PrecisionLostException = { 57, "PrecisionLostException", &df_desc_Exception, true };
 /* Root.Tasks (spec 20.1, 20.2) */
-static const df_descriptor df_desc_WaitTimeoutException = { 58, "WaitTimeoutException", &df_desc_Exception, true };
 static const df_descriptor df_desc_TaskAlreadyTerminatedException = { 59, "TaskAlreadyTerminatedException", &df_desc_Exception, true };
 static const df_descriptor df_desc_TaskWasNotStartedException = { 60, "TaskWasNotStartedException", &df_desc_Exception, true };
 static const df_descriptor df_desc_CalledANotRunningTaskException = { 61, "CalledANotRunningTaskException", &df_desc_Exception, false };
 static const df_descriptor df_desc_TaskAlreadyStartedException = { 62, "TaskAlreadyStartedException", &df_desc_Exception, false };
-static const df_descriptor df_desc_ReturnOutsideATaskException = { 63, "ReturnOutsideATaskException", &df_desc_Exception, false };
-static const df_descriptor df_desc_WaitingWithoutTimeoutException = { 64, "WaitingWithoutTimeoutException", &df_desc_Exception, false };
+static const df_descriptor df_desc_ReturnProvidedOutsideATaskException = { 63, "ReturnProvidedOutsideATaskException", &df_desc_Exception, false };
 static const df_descriptor df_desc_ThreadStartedByAThreadException = { 65, "ThreadStartedByAThreadException", &df_desc_Exception, false };
 static const df_descriptor df_desc_SignalModeMismatchException = { 66, "SignalModeMismatchException", &df_desc_Exception, false };
 static const df_descriptor df_desc_ExclusiveSignalBusyException = { 67, "ExclusiveSignalBusyException", &df_desc_Exception, false };
 static const df_descriptor df_desc_ReservedSignalException = { 68, "ReservedSignalException", &df_desc_Exception, false };
 static const df_descriptor df_desc_WaitingOnANotOwnedTaskException = { 70, "WaitingOnANotOwnedTaskException", &df_desc_Exception, false };
 static const df_descriptor df_desc_TokenAlreadyRegisteredException = { 71, "TokenAlreadyRegisteredException", &df_desc_Exception, false };
+static const df_descriptor df_desc_IncompatibleTypeInGenericException = { 72, "IncompatibleTypeInGenericException", &df_desc_Exception, true };
+static const df_descriptor df_desc_MissingWritableIteratorForCustomCollectionException = { 73, "MissingWritableIteratorForCustomCollectionException", &df_desc_Exception, false };
+static const df_descriptor df_desc_WritingOnALockedBufferException = { 74, "WritingOnALockedBufferException", &df_desc_Exception, false };
 static const df_descriptor df_desc_DuplicateEventNameWithDataMismatchException = { 69, "DuplicateEventNameWithDataMismatchException", &df_desc_Exception, false };
 /* the soft kill (spec 20.10): the runnable ends at a checkpoint; no catch takes it (not an Exception), atEnd blocks and enforce scopes
    unwind as for any exception */
@@ -1666,6 +1667,12 @@ static void df_fn_drop(df_fn* slot) {
 
 static void* df_tmpf(void* p, void (*fn)(void*));
 
+/* an item lent with & to a call keeps its collection frozen as an open iterator (spec 6.4, 13.1): the counter goes down with the
+   temporaries of the statement */
+static void df_iter_unfreeze(void* counter) {
+  (*(df_uns*)counter)--;
+}
+
 static void df_fn_ctx_release(void* ctx) {
   df_fn f = { NULL, (df_lhead*)ctx };
   df_fn_release(f);
@@ -1863,6 +1870,132 @@ typedef struct {
 
 static DF_TLS char df_thread_mark;
 
+/* ---- the fair queues of the locks (G1: mutex, semaphore, &@T): who waits for a busy lock gets it in the order of arrival. One list
+   for every lock, keyed by its address; a waiter tries to take the lock only when it is the first one for that key, an unlock wakes
+   the waiters. A free lock with nobody waiting is taken with one atomic operation ---- */
+#ifdef DF_TASKS
+typedef struct df_fq_node {
+  struct df_fq_node* next;
+  const void* key;
+} df_fq_node;
+
+#ifdef _WIN32
+static df_mutex df_fq_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE df_fq_changed = CONDITION_VARIABLE_INIT;
+#else
+static df_mutex df_fq_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t df_fq_changed = PTHREAD_COND_INITIALIZER;
+#endif
+static df_fq_node* df_fq_head = NULL;
+static df_fq_node* df_fq_tail = NULL;
+static int64_t df_fq_waiters = 0;   /* 0: an unlock wakes nobody, a lock takes the fast path */
+
+static void df_fq_broadcast(void) {
+#ifdef _WIN32
+  WakeAllConditionVariable(&df_fq_changed);
+#else
+  pthread_cond_broadcast(&df_fq_changed);
+#endif
+}
+
+static void df_fq_leave(df_fq_node* n) {
+  df_fq_node* before = NULL;
+  for (df_fq_node* at = df_fq_head; at; before = at, at = at->next) {
+    if (at == n) {
+      if (before) {
+        before->next = at->next;
+      } else {
+        df_fq_head = at->next;
+      }
+      if (df_fq_tail == at) {
+        df_fq_tail = before;
+      }
+      break;
+    }
+  }
+  DF_ATOMIC_SUB(df_fq_waiters, 1);
+}
+
+static bool df_fq_first(df_fq_node* n) {
+  for (df_fq_node* at = df_fq_head; at; at = at->next) {
+    if (at->key == n->key) {
+      return at == n;
+    }
+  }
+  return false;
+}
+
+/* an unlock: the waiters look again */
+static void df_fq_wake(void) {
+  if (DF_ATOMIC_LOAD(df_fq_waiters) == 0) {
+    return;
+  }
+  df_mutex_lock(&df_fq_lock);
+  df_fq_broadcast();
+  df_mutex_unlock(&df_fq_lock);
+}
+
+/* waits in line for the lock at key: take(obj, want) tries it once; false when until passes or the cancel signal arrives (spec 20.10).
+   serve: NULL serves the calls through the handle as every wait does (DF_SERVING); DF_FQ_NOSERVE serves none; a task serves its calls */
+#define DF_FQ_NOSERVE ((void*)1)
+static bool df_fq_acquire(const void* key, bool (*take)(void* obj, int64_t want), void* obj, int64_t want, int64_t until, void* serve) {
+  df_fq_node n = { NULL, key };
+  df_mutex_lock(&df_fq_lock);
+  if (df_fq_tail) {
+    df_fq_tail->next = &n;
+  } else {
+    df_fq_head = &n;
+  }
+  df_fq_tail = &n;
+  DF_ATOMIC_ADD(df_fq_waiters, 1);
+  bool got = false;
+  for (;;) {
+    if (df_fq_first(&n) && take(obj, want)) {
+      got = true;
+      break;
+    }
+    int64_t left = until - df_mono_ms();
+    if (left <= 0 || DF_CANCEL_ASKED()) {
+      break;
+    }
+    df_mutex_unlock(&df_fq_lock);
+    if (serve == NULL) {
+      DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
+    } else if (serve != DF_FQ_NOSERVE && df_serve_hook != NULL) {
+      df_serve_hook(serve);
+    }
+    df_mutex_lock(&df_fq_lock);
+    if (df_fq_first(&n) && take(obj, want)) {
+      got = true;   /* freed while the calls were served: its wake came before this sleep, so it is taken now */
+      break;
+    }
+    int64_t slice = left < 10 ? left : 10;   /* short: the calls to serve and the cancel signal are seen */
+#ifdef _WIN32
+    SleepConditionVariableSRW(&df_fq_changed, &df_fq_lock, (DWORD)slice, 0);
+#else
+    struct timespec at;
+    clock_gettime(CLOCK_REALTIME, &at);
+    int64_t ns = at.tv_nsec + slice * 1000000;
+    at.tv_sec += ns / 1000000000;
+    at.tv_nsec = ns % 1000000000;
+    pthread_cond_timedwait(&df_fq_changed, &df_fq_lock, &at);
+#endif
+  }
+  df_fq_leave(&n);
+  df_fq_broadcast();   /* the next one in line may be first now */
+  df_mutex_unlock(&df_fq_lock);
+  return got;
+}
+#endif
+
+#ifdef DF_TASKS
+static DF_TLS uintptr_t df_mtx_want;   /* the thread that waits in line for a mutex (df_mtx_take) */
+static bool df_mtx_take(void* obj, int64_t unused) {
+  (void)unused;
+  return DF_ATOMIC_CAS(((df_mtx*)obj)->owner, (uintptr_t)0, df_mtx_want);
+}
+#endif
+
 /* waits at most ms (-1: the timeout of the mutex; 0: one try); false when it stays busy */
 static bool df_mtx_lock(df_mtx* m, int64_t ms) {
   uintptr_t me = (uintptr_t)&df_thread_mark;
@@ -1874,13 +2007,11 @@ static bool df_mtx_lock(df_mtx* m, int64_t ms) {
   if (ms < 0) {
     ms = m->timeout;
   }
-  int64_t until = df_mono_ms() + ms;
-  while (!DF_ATOMIC_CAS(m->owner, (uintptr_t)0, me)) {
-    if (df_mono_ms() >= until || DF_CANCEL_ASKED()) {
+  if (DF_ATOMIC_LOAD(df_fq_waiters) != 0 || !DF_ATOMIC_CAS(m->owner, (uintptr_t)0, me)) {
+    df_mtx_want = me;
+    if (!df_fq_acquire(m, df_mtx_take, m, 0, df_mono_ms() + ms, NULL)) {   /* in line (G1) */
       return false;
     }
-    DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
-    df_thread_yield();
   }
 #else
   (void)ms;
@@ -1893,6 +2024,9 @@ static bool df_mtx_lock(df_mtx* m, int64_t ms) {
 static void df_mtx_unlock(df_mtx* m) {
   if (--m->depth == 0) {
     DF_ATOMIC_STORE(m->owner, (uintptr_t)0);
+#ifdef DF_TASKS
+    df_fq_wake();   /* the first one in line takes it (G1) */
+#endif
   }
 }
 
@@ -1903,27 +2037,31 @@ typedef struct {
   int64_t permits;    /* the permits free now */
 } df_sem;
 
+#ifdef DF_TASKS
+static bool df_sem_try(void* obj, int64_t n) {
+  df_sem* s = (df_sem*)obj;
+  for (;;) {
+    int64_t have = DF_ATOMIC_LOAD(s->permits);
+    if (have < n) {
+      return false;
+    }
+    if (DF_ATOMIC_CAS(s->permits, have, have - n)) {
+      return true;
+    }
+  }
+}
+#endif
+
 /* takes n permits, waiting at most ms (-1: the timeout of the semaphore; 0: one try); false when they stay busy */
 static bool df_sem_take(df_sem* s, int64_t n, int64_t ms) {
 #ifdef DF_TASKS
   if (ms < 0) {
     ms = s->timeout;
   }
-  int64_t until = df_mono_ms() + ms;
-  for (;;) {
-    int64_t have = DF_ATOMIC_LOAD(s->permits);
-    if (have >= n) {
-      if (DF_ATOMIC_CAS(s->permits, have, have - n)) {
-        return true;
-      }
-      continue;
-    }
-    if (df_mono_ms() >= until || DF_CANCEL_ASKED()) {
-      return false;
-    }
-    DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
-    df_thread_yield();
+  if (DF_ATOMIC_LOAD(df_fq_waiters) == 0 && df_sem_try(s, n)) {
+    return true;
   }
+  return df_fq_acquire(s, df_sem_try, s, n, df_mono_ms() + ms, NULL);   /* in line (G1): a large take is not passed by smaller ones */
 #else
   (void)ms;
   if (s->permits < n) {
@@ -1936,12 +2074,15 @@ static bool df_sem_take(df_sem* s, int64_t n, int64_t ms) {
 
 static void df_sem_give(df_sem* s, int64_t n) {
   DF_ATOMIC_ADD(s->permits, n);
+#ifdef DF_TASKS
+  df_fq_wake();
+#endif
 }
 
 /* reference counting (spec 12.7, the Rust Rc model): a counted variable holds the counting block of its object; the counting system owns the
    object and each holder is a user. The last release ends the object; the block stays while weak references need it. A null variable holds
    no block (NULL) and no usage */
-typedef struct df_rc { df_uns users; df_uns weaks; void* obj; bool locked; int64_t timeout; uint8_t kind; } df_rc;   /* kind: 0 an object, 1 a value cell, 2 a string cell */
+typedef struct df_rc { df_uns users; df_uns weaks; void* obj; bool locked; int64_t timeout; uint8_t kind; uintptr_t owner; } df_rc;   /* owner: the thread that holds the lock (0: free) */   /* kind: 0 an object, 1 a value cell, 2 a string cell */
 
 static df_rc* df_rc_new(void* obj) {
   if (obj == NULL) {
@@ -1954,6 +2095,7 @@ static df_rc* df_rc_new(void* obj) {
   rc->locked = false;
   rc->timeout = 0;
   rc->kind = 0;
+  rc->owner = 0;
   return rc;
 }
 
@@ -2033,6 +2175,13 @@ static df_rc* df_rc_timeout(df_rc* rc, int64_t ms) {
   return rc;
 }
 
+#ifdef DF_TASKS
+static bool df_rc_try_lock(void* obj, int64_t unused) {
+  (void)unused;
+  return DF_ATOMIC_CAS(((df_rc*)obj)->locked, false, true);
+}
+#endif
+
 /* enforce takes the lock, waiting at most ms (-1: the default of the object), and holds a usage with it so the object stays while it is
    locked. Without threads a busy lock is held by this same thread, which cannot release it while it waits, so the wait would always run
    out; it fails at once. With threads (DF_TASKS) the lock is taken atomically and a busy one is tried again until ms runs out */
@@ -2044,13 +2193,10 @@ static bool df_rc_lock(df_rc* rc, int64_t ms) {
   if (ms < 0) {
     ms = rc->timeout;
   }
-  int64_t until = df_mono_ms() + ms;
-  while (!DF_ATOMIC_CAS(rc->locked, false, true)) {
-    if (df_mono_ms() >= until || DF_CANCEL_ASKED()) {
+  if (DF_ATOMIC_LOAD(df_fq_waiters) != 0 || !DF_ATOMIC_CAS(rc->locked, false, true)) {
+    if (!df_fq_acquire(rc, df_rc_try_lock, rc, 0, df_mono_ms() + ms, NULL)) {   /* in line (G1) */
       return false;
     }
-    DF_SERVE_WHILE_WAITING();   /* in taskRun(): the calls through the handle (spec 20.8) */
-    df_thread_yield();
   }
 #else
   (void)ms;
@@ -2059,6 +2205,7 @@ static bool df_rc_lock(df_rc* rc, int64_t ms) {
   }
   rc->locked = true;
 #endif
+  DF_ATOMIC_STORE(rc->owner, (uintptr_t)&df_thread_mark);
   DF_ATOMIC_ADD(rc->users, 1);
   return true;
 }
@@ -2066,8 +2213,32 @@ static bool df_rc_lock(df_rc* rc, int64_t ms) {
 static void df_rc_release(df_rc* rc);
 
 static void df_rc_unlock(df_rc* rc) {
+  DF_ATOMIC_STORE(rc->owner, (uintptr_t)0);
   DF_ATOMIC_STORE(rc->locked, false);
+#ifdef DF_TASKS
+  df_fq_wake();
+#endif
   df_rc_release(rc);
+}
+
+/* a read of a field held on the heap (a string, an object, an array, a collection) of a counted object, outside enforce (spec 12.7): it is
+   copied under the lock of the object, so a write of another thread cannot free it during the copy. The wait has no limit (a write holds
+   the lock only for its block); the thread that holds the lock already reads at once. Without threads nothing can write meanwhile */
+static bool df_rc_read_lock(df_rc* rc) {
+#ifdef DF_TASKS
+  if (rc == NULL || DF_ATOMIC_LOAD(rc->owner) == (uintptr_t)&df_thread_mark) {
+    return false;
+  }
+  while (!df_rc_lock(rc, 1000)) {
+    if (DF_ATOMIC_LOAD(rc->users) == 0 || DF_CANCEL_ASKED()) {
+      return false;   /* the object is gone (the read raises), or the runnable is asked to stop */
+    }
+  }
+  return true;
+#else
+  (void)rc;
+  return false;
+#endif
 }
 
 /* a write through a &@T needs its lock (spec 12.7) */
@@ -2094,6 +2265,23 @@ static void df_rc_unweak(df_rc* rc) {
 }
 
 #define DF_RC_ALIVE(rc) ((rc) != NULL && (rc)->users > 0)
+
+/* a weak reference made strong (spec 12.7, Rust Weak::upgrade): one more user, only while the object is alive. The check and the count are
+   one atomic step: a last user that lets go meanwhile either ends the object first (the upgrade fails, enforce skips its block) or sees
+   this new user and keeps it alive */
+static bool df_rc_upgrade(df_rc* rc) {
+  if (rc == NULL) {
+    return false;
+  }
+  df_uns users = DF_ATOMIC_LOAD(rc->users);
+  while (users > 0) {
+    if (DF_ATOMIC_CAS(rc->users, users, users + 1)) {
+      return true;
+    }
+    users = DF_ATOMIC_LOAD(rc->users);
+  }
+  return false;
+}
 
 /* removeRefCounting() (spec 12.7, Rust Rc::try_unwrap): the last user takes the object out of the counting as a plain owned object and
    its variable becomes null; the weak references see the object as gone, and the block is freed when none of them needs it. With other
@@ -2536,21 +2724,30 @@ static void df_str_fwrite(df_string text, FILE* out) {
   fwrite(s.p, 1, (size_t)s.len, out);
 }
 
-static void df_console_log(df_string text) {
+/* the console is one for the whole program: with threads (DF_TASKS) one of them at a time writes, moves the cursor, changes the
+   colors or the terminal mode, so lines and escape sequences do not mix (spec 20). The reads that wait for input take no lock */
+#ifdef DF_TASKS
+static df_mutex df_console_lock = DF_MUTEX_INIT;
+#endif
+
+static void df_console_log_unlocked(df_string text) {
   df_str_fwrite(text, stdout);
   fputc('\n', stdout);
 }
+static void df_console_log(df_string text) { DF_LOCK(df_console_lock); df_console_log_unlocked(text); DF_UNLOCK(df_console_lock); }
 
-static void df_console_log_error(df_string text) {
+static void df_console_log_error_unlocked(df_string text) {
   fflush(stdout);
   df_str_fwrite(text, stderr);
   fputc('\n', stderr);
 }
+static void df_console_log_error(df_string text) { DF_LOCK(df_console_lock); df_console_log_error_unlocked(text); DF_UNLOCK(df_console_lock); }
 
 /* no newline */
-static void df_console_print(df_string text) {
+static void df_console_print_unlocked(df_string text) {
   df_str_fwrite(text, stdout);
 }
+static void df_console_print(df_string text) { DF_LOCK(df_console_lock); df_console_print_unlocked(text); DF_UNLOCK(df_console_lock); }
 
 #ifdef _WIN32
 #include <conio.h>
@@ -2579,7 +2776,7 @@ static void df_tty_signal(int sig) {
   raise(sig);
 }
 
-static void df_tty_enter_raw(void) {
+static void df_tty_enter_raw_unlocked(void) {
   if (df_tty_raw || tcgetattr(STDIN_FILENO, &df_tty_saved) != 0) {
     return;
   }
@@ -2601,6 +2798,7 @@ static void df_tty_enter_raw(void) {
     signal(SIGQUIT, df_tty_signal);
   }
 }
+static void df_tty_enter_raw(void) { DF_LOCK(df_console_lock); df_tty_enter_raw_unlocked(); DF_UNLOCK(df_console_lock); }
 #endif
 
 /* waits for Enter; the line keeps its newline when the input has one; "" at end of input */
@@ -2716,7 +2914,7 @@ static int64_t df_console_read(void) {
 #if defined(_WIN32) && !defined(ENABLE_VIRTUAL_TERMINAL_PROCESSING)
 #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
 #endif
-static void df_console_clear(void) {
+static void df_console_clear_unlocked(void) {
   fflush(stdout);
 #ifdef _WIN32
   HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -2752,6 +2950,7 @@ static void df_console_clear(void) {
   fflush(stdout);
 #endif
 }
+static void df_console_clear(void) { DF_LOCK(df_console_lock); df_console_clear_unlocked(); DF_UNLOCK(df_console_lock); }
 
 /* Console.readKey (stdlib 2): as Console.read, and the keys without a character it can name: the arrows give the arrow characters
    (KEY_LEFT U+2190, KEY_UP U+2191, KEY_RIGHT U+2192, KEY_DOWN U+2193), Backspace '\b' (also the DEL that terminals send), Esc 0x1B,
@@ -2845,7 +3044,7 @@ static int64_t df_console_read_key(void) {
 
 /* Console.moveCursor (stdlib 2): x is the column, y the row, (0, 0) the top-left corner of the window (as after clear); negative
    values count as 0; nothing when the output is not a console */
-static void df_console_move_cursor(int32_t x, int32_t y) {
+static void df_console_move_cursor_unlocked(int32_t x, int32_t y) {
   fflush(stdout);
   if (x < 0) {
     x = 0;
@@ -2869,6 +3068,7 @@ static void df_console_move_cursor(int32_t x, int32_t y) {
   fflush(stdout);
 #endif
 }
+static void df_console_move_cursor(int32_t x, int32_t y) { DF_LOCK(df_console_lock); df_console_move_cursor_unlocked(x, y); DF_UNLOCK(df_console_lock); }
 
 /* Console.setColors (stdlib 2): the colours of the text and of the background from now on; 0-15 are Console.Color (the 8 ANSI colours,
    then their bright versions), -1 the default colour of the terminal. Escape sequences (Windows: after switching the console to them, as
@@ -2881,7 +3081,7 @@ static bool df_colors_legacy = false;
 static WORD df_colors_legacy_now = 0;
 #endif
 
-static void df_console_reset_colors(void) {
+static void df_console_reset_colors_unlocked(void) {
   fflush(stdout);
 #ifdef _WIN32
   if (df_colors_legacy) {
@@ -2892,8 +3092,9 @@ static void df_console_reset_colors(void) {
   fputs("\x1b[0m", stdout);
   fflush(stdout);
 }
+static void df_console_reset_colors(void) { DF_LOCK(df_console_lock); df_console_reset_colors_unlocked(); DF_UNLOCK(df_console_lock); }
 
-static void df_console_set_colors(int fg, int bg) {
+static void df_console_set_colors_unlocked(int fg, int bg) {
   fflush(stdout);
 #ifdef _WIN32
   HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -2909,7 +3110,7 @@ static void df_console_set_colors(int fg, int bg) {
     }
     df_colors_legacy = !(mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING) && !SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
     df_colors_changed = true;
-    atexit(df_console_reset_colors);
+    atexit(df_console_reset_colors_unlocked);
   }
   if (df_colors_legacy) {
     /* the console attributes have blue in bit 0 and red in bit 2: the ANSI order has them the other way round */
@@ -2928,7 +3129,7 @@ static void df_console_set_colors(int fg, int bg) {
   }
   if (!df_colors_changed) {
     df_colors_changed = true;
-    atexit(df_console_reset_colors);
+    atexit(df_console_reset_colors_unlocked);
   }
 #endif
   int front = fg < 0 ? 39 : fg < 8 ? 30 + fg : 90 + (fg - 8);
@@ -2936,6 +3137,7 @@ static void df_console_set_colors(int fg, int bg) {
   printf("\x1b[%d;%dm", front, back);
   fflush(stdout);
 }
+static void df_console_set_colors(int fg, int bg) { DF_LOCK(df_console_lock); df_console_set_colors_unlocked(fg, bg); DF_UNLOCK(df_console_lock); }
 
 /* Root.exit (stdlib 1): ends the program at once; the output is flushed, atEnd blocks and destructors do not run */
 static void df_exit(int64_t code) {
@@ -3482,6 +3684,7 @@ DF_MATH_SIGNED(int64_t, i64)
 
 /* ---- end of runtime ---- */
 #define df_ait_free(p) free(p)
+#define df_buf_locked(p) false
 /* ---- program ---- */
 
 

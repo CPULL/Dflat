@@ -1,0 +1,34 @@
+// Functions of the same name that disagree on the mode of a position (spec 13.1): the & is known only when the call is compiled. A borrow
+// of the argument may stay alive across the read-only one; the writable one is checked after the borrow ends
+import Root
+
+public class Dog(string name) {
+  public string name
+}
+
+public class Kennel() {
+  public Dog boss = Dog("Rex")
+}
+
+public class Writer() {
+  unrestricted fun change(&Kennel k) { k.boss = Dog("Max") }
+}
+
+public class Reader() {
+  unrestricted fun change(Kennel k) { Console.log($"  reader sees {k.boss.name}") }
+}
+
+fun run() {
+  Kennel k = Kennel()
+  Dog d = k.boss
+  Reader r = Reader()
+  r.change(k)
+  Console.log($"  borrowed {d.name}")
+  Writer w = Writer()
+  w.change(k)
+  Console.log($"  after the write {k.boss.name}")
+}
+
+Console.log("disagreeing modes")
+run()
+Console.log("end")

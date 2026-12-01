@@ -353,7 +353,7 @@ public sealed partial class CodeGen {
       }
       frame.Hoisted[name] = StringVar(new VarInfo(type, $"v_{name}_{frame.Id}", isConst) {
         Own = declOwner.TryGetValue(decl, out bool owns) && owns,
-        IsWeak = weakResult || decl.Children.Any(child => child.Kind == "WeakInit"),
+        IsWeak = weakResult || decl.Children.Any(child => child.Kind is "WeakInit" or "Weak"),   // Weak: %Dog w, i32 n = f() (spec 13.1)
         IsCounted = IsCountedDecl(decl),
         IsWritable = decl.Children.Any(child => child.Kind == "ReadWrite"),
         ArrFlag = mixedArrayDecls.Contains(decl) ? $"oa_v_{name}_{frame.Id}" : null,

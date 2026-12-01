@@ -259,6 +259,7 @@ public class vec<T> : IndexCollection<T> {
       bigger[i] = ->items[i]
       i += 1
     }
+    items.trackedMoveTo(bigger)
     items = bigger
   }
 
@@ -1287,13 +1288,19 @@ public class set<T> : SetCollection<T> {
       // spec 3.2
       sb.Append($"  for (df_uns i = 0; i < self->{count}; i++) {{ {TupleItemDropHelper(VecElem(cls.Name))}(self->{items}.p[i]); }}\n");
     }
+    if (usesTracked) {
+      sb.Append($"  {TrackedBlockEnd($"self->{items}.p", $"self->{items}.len * sizeof(*self->{items}.p)")}\n");   // tracked pointers into it (spec 12.1)
+    }
     sb.Append($"  free(self->{items}.p);\n  self->{items}.p = NULL;\n  self->{items}.len = 0;\n  self->{count} = 0;\n");
   }
 
   // v.pop(&x): the last item moves into x (the old value of x ends); false and the default value when the vector is empty (spec 6.6)
   Expr VecPop(Expr vec, List<Node> args, Scope scope, Node at) {
+    if (args.Count == 1 && IsBarePlace(args[0])) {
+      args[0] = Synthetic("WritableAddressOf", args[0]).Add(args[0]);   // pop(x): the item is written into x (spec 6.6, 13.1)
+    }
     if (args.Count != 1 || args[0].Kind != "WritableAddressOf") {
-      throw Error("pop takes one writable variable: pop(&x)", at);
+      throw Error("pop takes one writable variable: pop(x)", at);
     }
     var targetNode = args[0].Children[0];
     if (BoxInner(VecElem(vec.Type)) != null) {

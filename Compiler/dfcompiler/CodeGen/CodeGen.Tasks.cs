@@ -965,7 +965,7 @@ public class Task(u64 handle) {
     if (f.Visibility == Vis.Private && !f.IsUnrestricted) {
       throw Error($"'{name}' is private in {DisplayName(cls.Name)}: through the handle the public, unrestricted and internal methods are called (spec 20.1)", call);
     }
-    if (f.Visibility == Vis.Internal) {
+    if (f.Visibility is Vis.Internal or Vis.Atrium) {
       CheckAccess(f.Visibility, f.Class!, name, call);   // internal: the namespace of the class and its sub-namespaces (spec 1.6.1, 20.1)
     }
     bool isAsync = IsAsyncMethod(f);

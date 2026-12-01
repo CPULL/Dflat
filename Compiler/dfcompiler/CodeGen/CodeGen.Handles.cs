@@ -260,7 +260,7 @@ public sealed partial class CodeGen {
     if (param.Ref == 2) {
       // &Db db of a native: C writes the handle; what the place held ends first (spec 22)
       if (inner.Kind != "WritableAddressOf" || HandlePlaceType(inner.Children[0], scope) is not string placeType || placeType != param.Type) {
-        throw Error($"'{param.Name}' is written by C: pass &x, a {DisplayName(param.Type)} variable (spec 22)", arg);
+        throw Error($"'{param.Name}' is written by C: give it a {DisplayName(param.Type)} variable (spec 22)", arg);
       }
       var place = LValue(inner.Children[0], scope);
       return $"({{ {HandleEndCode(param.Type, place.Code)} &({place.Code}); }})";

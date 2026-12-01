@@ -1,0 +1,1 @@
+weak_from_moved.df(4): error: a weak reference does not keep its object: a new or moved object would have no user and end at once; keep it in a counted variable first (spec 12.7)

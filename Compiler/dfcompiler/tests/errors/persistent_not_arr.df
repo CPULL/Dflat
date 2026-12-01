@@ -1,0 +1,6 @@
+// as persistent is only for an arr (spec 12.1)
+namespace persistent_not_arr
+import Root
+fun f() {
+  i32 n as persistent counts = 3
+}

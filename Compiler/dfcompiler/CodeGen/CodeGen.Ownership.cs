@@ -422,6 +422,10 @@ public sealed partial class CodeGen {
       structObjDecls.Add(target);
       drops.Add(StructDropNode(target.Text!, target));
     }
+    foreach (var statement in statements.Where(statement => statement.Kind == "Decl" && EndsTrackedMemory(statement, statements))) {
+      owners.Add(statement);   // a local that holds a tracked struct or whose address a pointer takes (spec 12.1)
+      drops.Add(TrackedEndDropNode(statement.Text!, statement));
+    }
     foreach (var statement in statements.Where(statement => statement.Kind == "Decl" && IsBigStructDecl(statement))) {
       bigStructDecls.Add(statement);   // a struct above 64 KB: on the heap, freed with the scope (spec 11.1.5.5)
       if (owners.Add(statement)) {
@@ -434,8 +438,8 @@ public sealed partial class CodeGen {
       drops.Add(TupleDropNode(statement.Text!, statement));
     }
     foreach (var target in statements.Where(statement => statement.Kind == "MultiAssign")
-               .SelectMany(statement => statement.Children[0].Children).Where(target => target.Kind == "Decl" && IsCountedDecl(target))) {
-      owners.Add(target);   // @Dog a, @Dog b = x, y: each usage is released with the scope (spec 12.7)
+               .SelectMany(statement => statement.Children[0].Children).Where(target => target.Kind == "Decl" && (IsCountedDecl(target) || target.Children.Any(child => child.Kind == "Weak")))) {
+      owners.Add(target);   // @Dog a, @Dog b = x, y: each usage is released with the scope; %Dog w, i32 n = f(): its weak reference (spec 12.7)
       drops.Add(DoneDropNode(target.Text!, target));
     }
     foreach (var target in statements.Where(statement => statement.Kind == "MultiAssign")
@@ -712,6 +716,7 @@ public sealed partial class CodeGen {
     value is { Kind: "List" or "Copy" } || value is { Kind: "Index" } && value.Children[0].Kind == "GenericRef"
     || value is { Kind: "Call" } && CalleesOf(value) is { Count: > 0 } callees && callees.All(ReturnsNewArray)
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "Member", Text: "filter" or "map" }   // a.filter(f), a.map(f): a new array (spec 6.6)
+    || value is { Kind: "Call" } && value.Children[0] is { Kind: "Member", Text: "toCStr" } && CalleesOf(value).Count == 0   // s.toCStr(): a copy owned by the caller (spec 4.3)
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "GenericRef", Children: [{ Kind: "Member", Text: "transformTo" or "map" }, ..] };   // a.transformTo<arr>(), a.map<U>(f): a new array (spec 6.6)
 
   static bool IsArrTypeNode(Node? type) =>
@@ -900,10 +905,13 @@ public sealed partial class CodeGen {
         : ItemOwnsParts(elem) ? $"{TupleItemDropHelper(elem)}(a.p[i]);" : "";   // spec 3.2
       string arrType = ArrCType(elem);
       classCode.Append($"static void {name}({arrType} a) {{\n");
+      if (IsCPtr(elem)) {
+        classCode.Append("  df_own_end((void*)a.p);\n");   // the blocks its items own (pointer.to(->x), spec 12.1)
+      }
       if (item != "") {
         classCode.Append($"  for (df_uns i = 0; i < a.len; i++) {{\n    {item}\n  }}\n");
       }
-      classCode.Append("  df_ait_free(a.p);\n}\n\n");   // spec 6.4, 12.5: a view or an iterator that outlives the array keeps the block until it ends
+      classCode.Append($"  {TrackedBlockEnd("a.p", "a.len * sizeof(*a.p)")}df_ait_free(a.p);\n}}\n\n");   // tracked pointers into it become null (spec 12.1)   // spec 6.4, 12.5: a view or an iterator that outlives the array keeps the block until it ends
     }
     return name;
   }
@@ -1068,6 +1076,10 @@ public sealed partial class CodeGen {
       throw Error($"'{weak.Name}' is a weak reference: release it with '{weak.Name} is done.'; 'is atEnd.' is only for plain owners (spec 12.4)", finalize);
     }
     var target = LValue(subject, scope);
+    if (finalize.Text != "implicit" && EmitPersistentFinalize(target, sb, pad)) {
+      pendingMoves.Add((target.Variable!, $"ended with {subject.Text} is atEnd."));
+      return;   // a persistent array ends now and leaves its group (spec 12.1)
+    }
     if (finalize.Text == "implicit" && (!IsClass(target.Type) || target.Variable is { Own: false })) {
       return;   // the end of a var that turned out not to own an object (var s = t! of a string): nothing to end
     }
@@ -1101,7 +1113,7 @@ public sealed partial class CodeGen {
     var variable = target.Variable;
     bool owns = variable != null ? variable.Own || variable.RefSlot : target.IsField;   // a & parameter replaces the caller's object (spec 13.1)
     if (variable is { IsWeak: true }) {
-      throw Error($"'{targetNode.Text}' is a weak reference: it takes a counted object marked with % ({targetNode.Text} = %x) or another weak reference (spec 12.7)", at);
+      throw Error($"'{targetNode.Text}' is a weak reference: it takes a counted object or another weak reference (spec 12.7)", at);
     }
     if (owns && !value.Fresh && value.Type == "Signal" && (lateValues.Contains(at) || lateValues.Contains(targetNode))) {
       value = SignalCopy(value, at);   // the timeout block of a wait on a signal group gives an existing signal (spec 20.2.8)
@@ -1154,6 +1166,10 @@ public sealed partial class CodeGen {
     if (node.Kind == "Decl") {
       var init = node.Children.FirstOrDefault(child => child.Kind == "Init");
       if (init?.Children[0] is { Kind: "CountedOf" } marked) {
+        if (node.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind)) is { Kind: "Type", Text: "var", Children.Count: 0 }
+            && !node.Children.Any(child => child.Kind == "Counted")) {
+          throw Error($"a counted variable is declared with its type: @T {node.Text} = T() (var takes a counted value only from a function that returns @T, spec 12.7)", node);
+        }
         if (marked.Children.Count == 1) {
           init.Children[0] = marked.Children[0];   // @T() timeout 100 keeps its marker node for the timeout (CountedValue)
         }
@@ -1172,7 +1188,9 @@ public sealed partial class CodeGen {
   // CallMoves does, once the functions are registered and before any body is compiled
   void LowerCountedVars(Node node) {
     if (node.Kind == "Decl" && !IsCountedDecl(node) && node.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind)) is { Kind: "Type", Text: "var", Children.Count: 0 }
-        && node.Children.FirstOrDefault(child => child.Kind == "Init")?.Children[0] is { Kind: "Call" } call && CallReturnsCounted(call)) {
+        && node.Children.FirstOrDefault(child => child.Kind == "Init")?.Children[0] is var value
+        && (value is { Kind: "ZeroLike", Children: [{ Kind: "Call" }] } ? value.Children[0] : value) is { Kind: "Call" } call && CallReturnsCounted(call)) {
+      // also the hidden variable of x = enforce f() (ZeroLike, CodeGen.EnforceExpr.cs): counted when f returns @T
       node.Add(Synthetic("Counted", node));
       if (CalleesOf(call, true) is { Count: > 0 } callees && callees.All(f => f.RetWritable)) {
         node.Add(Synthetic("ReadWrite", node));   // var x = make() with fun &@T make(): x is &@T
@@ -1699,19 +1717,16 @@ public sealed partial class CodeGen {
       CheckWritableSource(other, writable, at);
       return $"df_rc_use({other.Code})";   // another user of the same object; @x on a counted x changes nothing
     }
-    if (marked && value is { Kind: "Name", Text: "this" }) {
-      throw Error("an object cannot make itself counted: @this (whoever holds the object makes it counted, spec 12.7)", at);
+    if (value is { Kind: "Name", Text: "this" } || value is { Kind: "Gift", Children: [{ Kind: "Name", Text: "this" }] }) {
+      throw Error("an object cannot make itself counted (whoever holds the object makes it counted, spec 12.7)", at);
     }
-    if (marked && value.Kind is "Name" or "Member") {
-      // @plain: the owner gives its object to the counting system and is null afterwards, as after ->plain
-      if (value.Kind == "Name" && scope.Find(value.Text!) is VarInfo plain && (plain.IsWeak || !plain.Own)) {
-        throw Error($"'{value.Text}' {(plain.IsWeak ? "is a weak reference" : "only borrows its object")}: only the owner of an object can make it counted (spec 12.7)", at);
-      }
-      var moved = GiftExpr(Synthetic("Gift", value).Add(value), scope);
-      if (!IsClass(moved.Type)) {
-        throw Error($"only objects are counted for now: this is {moved.Type} (spec 12.7)", at);
-      }
-      return $"df_rc_new((void*)({Convert(moved, type, at)}))";
+    if (value.Kind is "Name" or "Member" or "Index" && WeakRef(value, scope) is null && TryExprType(value, scope) is string placeType && IsClass(placeType)) {
+      // @Dog d = plain, @Dog d = @plain, keep(plain): an existing plain object starts counting only when it is moved, ->plain (spec 12.7)
+      throw Error($"'{Shown(value)}' is a plain object: it starts counting only when it is moved, ->{Shown(value)} (spec 12.7)", at);
+    }
+    if (value.Kind == "Gift" && value.Children.Count == 1 && value.Children[0] is { Kind: "Name" } givenPlain && scope.Find(givenPlain.Text!) is VarInfo plain
+        && (plain.IsWeak || !plain.Own)) {
+      throw Error($"'{givenPlain.Text}' {(plain.IsWeak ? "is a weak reference" : "only borrows its object")}: only the owner of an object can make it counted (spec 12.7)", at);
     }
     var given = ExprOf(value, scope, type);
     if (IsCountedType(given.Type)) {
@@ -1725,9 +1740,7 @@ public sealed partial class CodeGen {
       return given.Code;
     }
     if (!given.Fresh) {
-      throw marked
-        ? Error("@ takes a new object or a variable that owns its object (spec 12.7)", at)
-        : Error($"a counted variable or parameter takes a new object, another counted object or null; an existing plain object starts counting with the marker: @{value.Text ?? "x"} (spec 12.7)", at);
+      throw Error($"a counted variable or parameter takes a new object, another counted object or null; an existing plain object starts counting when it is moved: ->{(value.Kind == "Gift" ? "x" : Shown(value))} (spec 12.7)", at);
     }
     return $"df_rc_new((void*)({Convert(given, type, at)}))";
   }
@@ -1776,8 +1789,11 @@ public sealed partial class CodeGen {
 
   // x is done.: releases the usage early; x becomes null and the end of the scope (or of the holder, for a field) releases nothing
   void EmitDone(Node done, StringBuilder sb, Scope scope, string pad) {
-    CheckUnrestrictedWrite(done.Children[0], scope);   // field is done. (spec 1.6.2)
     var subject = done.Children[0];
+    if (done.Text == "ifCounted" && CountedRef(subject, scope) == null) {
+      return;   // the hidden variable of x = enforce f() that is not counted (CodeGen.EnforceExpr.cs)
+    }
+    CheckUnrestrictedWrite(done.Children[0], scope);   // field is done. (spec 1.6.2)
     if (WeakRef(subject, scope) is CountedRefInfo weak) {
       // a weak reference lets its counting block go
       string weakSlot = NewTemp();
@@ -1806,6 +1822,9 @@ public sealed partial class CodeGen {
     }
     if (!frames.Peek().Hoisted.TryGetValue(s.Text!, out var variable) || !variable.IsCounted) {
       throw NotSupported("A counted variable in this place (only in blocks and function bodies for now)", s);
+    }
+    if (init?.Children[0].Kind == "ZeroLike") {
+      init = null;   // the hidden variable of x = enforce f(): it starts null and the enforce gives it the value (CodeGen.EnforceExpr.cs)
     }
     string code = isValue
       ? init == null ? (IsNullable(type) ? "NULL" : NewCell(new Expr(ZeroValue(BaseOf(type)), BaseOf(type)), type, s))
@@ -2023,9 +2042,17 @@ public sealed partial class CodeGen {
       return result.Code;
     }
     if (CountedRef(value, scope) is CountedRefInfo counted) {
-      throw Error($"a weak reference is made with the marker: %{counted.Name} (spec 12.7)", at);
+      // %Dog w = first: a weak reference to the counted first (spec 12.7)
+      if (!IsSubtype(counted.Type, type)) {
+        throw Error($"'{counted.Name}' is a {counted.Type}, not a {type}", at);
+      }
+      CheckWritableSource(counted, writable, at);
+      return $"df_rc_weak({counted.Code})";
     }
-    throw Error("a weak reference takes %x of a counted object, another weak reference, a call that gives one or null (spec 12.7)", at);
+    if (value.Kind is "Gift" or "Call" or "EmptyNew" && TryExprType(value, scope) is string newType && IsClass(newType)) {
+      throw Error("a weak reference does not keep its object: a new or moved object would have no user and end at once; keep it in a counted variable first (spec 12.7)", at);
+    }
+    throw Error("a weak reference takes a counted object, another weak reference, a call that gives one or null (spec 12.7)", at);
   }
 
   // the weak reference a call gives (fun %T), or null when the value is not one
@@ -2246,6 +2273,9 @@ public sealed partial class CodeGen {
     // traits' atEnd blocks (the reverse of construction), then the trait properties end. A block that throws does not stop the others
     // (df_dtor_fail)
     sb.Append($"static void df_dropall_{cls.Name}(void* p) {{\n");
+    if (usesTracked) {
+      sb.Append($"  {TrackedBlockEnd("p", $"sizeof({cls.StructName})")}\n");   // the tracked pointers into the object, its tracked fields (spec 12.1)
+    }
     for (var c = cls; c != null; c = c.Parent) {
       sb.Append($"  df_dropc_{c.Name}(({c.StructName}*)p);\n");
     }

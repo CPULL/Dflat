@@ -1,0 +1,2 @@
+; atrium across sibling namespaces of one program (spec 1.6.1, 16.1)
+source=main.df

@@ -1,0 +1,4 @@
+name=MazeCrawler
+source=main.df
+libdirs=../../Source
+libdirs=../../Libs

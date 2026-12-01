@@ -1,0 +1,1 @@
+var_counted_new.df(3): error: a counted variable is declared with its type: @T dog = T() (var takes a counted value only from a function that returns @T, spec 12.7)

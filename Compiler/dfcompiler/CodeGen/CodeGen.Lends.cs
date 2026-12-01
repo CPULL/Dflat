@@ -96,15 +96,36 @@ public sealed partial class CodeGen {
         last = index;
       }
     }
+    if (last > 0) {
+      liveLends.Add((decl.Text!, after.Take(last).ToList(), lenders, items));   // for the & that a call gets only when it is compiled
+    }
     for (int index = 0; index < last; index++) {
       if (FindRelease(after[index], lenders, items) is (Node at, string path)) {
-        throw Error($"'{path}' is lent to '{decl.Text}' until its last use: until then it and its fields cannot be assigned, ended, moved or passed as & (spec 12)", at);
+        throw LentError(path, decl.Text!, at);
       }
       if (objects && FindChangingCall(after[index], lenders, items, scope) is (Node call, string changed, string member)) {
         throw Error($"'{changed}' is lent to '{decl.Text}' until its last use: until then only its unrestricted methods can be called, not '{member}' (spec 13.1.1)", call);
       }
     }
   }
+
+  CompileException LentError(string path, string borrower, Node at) =>
+    Error($"'{path}' is lent to '{borrower}' until its last use: until then it and its fields cannot be assigned, ended, moved or passed as & (spec 12)", at);
+
+  // the lends checked so far: the borrowing variable, the statements before its last use, its lenders
+  readonly List<(string Borrower, List<Node> Before, List<string> Lenders, bool Items)> liveLends = new();
+
+  // f(x) that becomes f(&x) only when the call is compiled (the functions named f disagree on the mode of x, CodeGen.ImpliedMarkers.cs): the
+  // lends declared before the call did not see that write, so it is checked here against them
+  void CheckLateWrite(Node written, Node arg) {
+    foreach (var lend in liveLends) {
+      if (FindRelease(written, lend.Lenders, lend.Items) is (Node, string path) && lend.Before.Any(statement => ContainsNode(statement, arg))) {
+        throw LentError(path, lend.Borrower, written);
+      }
+    }
+  }
+
+  static bool ContainsNode(Node root, Node target) => ReferenceEquals(root, target) || root.Children.Any(child => ContainsNode(child, target));
 
   // Dog d = k.leader(): a local that borrows an object is read-only, also when the source lends read/write; &Dog d = ... borrows read/write
   // and needs a source that lends read/write (spec 13.1.1)

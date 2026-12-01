@@ -321,7 +321,7 @@ sealed partial class SourceLoader {
   static Token TokenAt(Node node) => new Token(TokenKind.Ident, "", node.Line, 0);
 
   static Node CloneTree(Node node) {
-    var copy = new Node(node.Kind, TokenAt(node), node.Text);
+    var copy = new Node(node.Kind, TokenAt(node), node.Text) { Qualified = node.Qualified };
     foreach (var child in node.Children) {
       copy.Add(CloneTree(child));
     }

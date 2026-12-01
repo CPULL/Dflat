@@ -1,0 +1,6 @@
+// unsafe alone on a line inside a function: a block is unsafe { ... } (spec 16.2, 12.1)
+namespace header_unsafe_nested
+import Root
+fun f() {
+  unsafe
+}

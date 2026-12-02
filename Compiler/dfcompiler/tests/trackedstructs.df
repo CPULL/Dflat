@@ -105,6 +105,50 @@ fun inObject() {
   show("in an object", box.info)
 }
 
+class Holder {
+  public arr<i32> values = [8]
+}
+
+// the parameter is a copy: its target ends while the function runs
+fun takesCopy(Info info, &Holder holder) {
+  show("the parameter", info)
+  holder.values = [0]
+  show("the parameter after its target ended", info)
+}
+
+fun parameterCopy() {
+  Holder holder = Holder()
+  Info info = Info(count: 1)
+  info.items = pointer.to(holder.values)
+  takesCopy(info, holder)
+}
+
+struct Outer {
+  i32 id,
+  Info inner
+}
+
+fun inLiteral() {
+  Holder holder = Holder()
+  Info info = Info(count: 1)
+  info.items = pointer.to(holder.values)
+  Outer outer = Outer(id: 1, inner: info)
+  show("inside a literal", outer.inner)
+  holder.values = [0]
+  show("inside a literal after", outer.inner)
+}
+
+fun inList() {
+  Holder holder = Holder()
+  Info info = Info(count: 1)
+  info.items = pointer.to(holder.values)
+  list<Info> infos = []
+  infos.add(info)
+  show("an item of a list", infos[0])
+  holder.values = [0]
+  show("the list item after", infos[0])
+}
+
 Console.log("an array ends")
 arrayEnds()
 Console.log("a value ends")
@@ -121,4 +165,10 @@ Console.log("an arr of tracked structs")
 inArray()
 Console.log("a field of an object")
 inObject()
+Console.log("a parameter")
+parameterCopy()
+Console.log("a struct literal")
+inLiteral()
+Console.log("a list")
+inList()
 Console.log("end")

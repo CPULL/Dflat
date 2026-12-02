@@ -1,0 +1,6 @@
+// an addr becomes a callback pointer only in unsafe code (spec 22)
+namespace app
+import lib dfcallbacks
+import Root
+pointer<Combine> mul = (pointer<Combine>)dfc_proc("mul")
+Console.log(mul(2, 3))

@@ -1,1 +1,1 @@
-dfvariadic.dflib(22): error: 'args...' of a mapping is only given on to a native, f(..., args) (spec 22)
+dfvariadic.dfbind(20): error: 'args...' of a mapping is only given on to a native, f(..., args) (spec 22)

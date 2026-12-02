@@ -87,20 +87,29 @@ static void df_pt_unreg_range(void* p, size_t size) {
   DF_PT_UNLOCK();
 }
 
-/* the field at slot now holds its value: a pending target with that address is its target */
+/* the field at slot now holds its value: a pending target with that address is its target; without one, a value copied from a tracked
+   field (a parameter, a field of a struct literal, an item put in a list) gets the target of the field it was copied from */
 static void df_pt_adopt(void** slot) {
   void* cur = *slot;
   if (cur == NULL) {
     return;
   }
   DF_PT_LOCK();
+  bool found = false;
   for (size_t k = 0; k < DF_PT_PENDING; k++) {
     df_pt_pending* p = &df_pt_pend_ring[(df_pt_pend_next + DF_PT_PENDING - 1 - k) % DF_PT_PENDING];
     if (p->cur == cur && p->base != NULL) {
       df_pt_add(slot, p->base, p->size);
       p->cur = NULL;
       p->base = NULL;
+      found = true;
       break;
+    }
+  }
+  for (size_t i = 0; !found && i < df_pt_n; i++) {
+    if (df_pt_es[i].slot != slot && *df_pt_es[i].slot == cur) {
+      df_pt_add(slot, df_pt_es[i].base, df_pt_es[i].size);
+      found = true;
     }
   }
   DF_PT_UNLOCK();

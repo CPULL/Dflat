@@ -1,0 +1,18 @@
+// a persistent array moved away (->names) leaves its group: the new owner frees it, persistents.release does not (spec 12.1)
+namespace persistentmoved
+import Root
+
+class Holder {
+  public arr<i32> data
+}
+
+fun Holder fill() {
+  arr<i32> values as persistent moved = [1, 2, 3]
+  Holder h = Holder()
+  h.data = ->values
+  return h
+}
+
+Holder h = fill()
+persistents.release(moved)
+Console.log($"the holder still has {h.data.len} items: {h.data[0]} {h.data[2]}")

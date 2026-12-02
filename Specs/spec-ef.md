@@ -14,8 +14,8 @@ Version 0.0.1 2026/12/01 by CPU
 * Another 2 weeks project, and specifying just for specifying is worthless
 
 ~~~
-Dataset<Record> = m as dataset
-Dataset<Record> = Dataset db.executesomesql()
+Dataset<Record> fromMap = m as dataset
+Dataset<Record> fromDb = db.executesomesql()
 ~~~
 
 ## Datasource and connection
@@ -26,8 +26,8 @@ A DataSource is created with a connection, maybe with authentication. Every comm
 - An Excel file is a datasource: 1 table per sheet, headers in the top row, all types strings for now
 
 ~~~
-ds = DataSource(Type.Excel, "\c:\temp\test.xlsx")
-dataset<something> a = ds.get("Sheet1")
+ds = DataSource(Type.Excel, "/c:/temp/test.xlsx")
+Dataset<something> a = ds.get("Sheet1")
 ~~~
 
 ## Dataset
@@ -44,19 +44,17 @@ A dataset is lazy and relies on the underlying source, probably with pagination 
 A dataset has rows and columns. Columns are defined from the LIQUOR or DQL queries, they define the name of the column and the type.
 Rows are collected by the dataset and respect the format defined in the columns.
 
-- Every dataset defined what are the columns returned
+- Every dataset defines the columns it returns
 - Rows are collected lazy, with an iterator
-- Pages datasets can handle automatically and explicitely the paging
+- Paged datasets handle the paging automatically or explicitly
 
 ## Reading a dataset
 Datasets work as collections, so they get iterators, and both `next` and `for` work automatically.
 
 ~~~
-class DatSet : IndexCollection<record> {
+class DataSet : IndexCollection<record> {
   public fun ->IndexIterator<record> getIterator()
-  
-  
-  
+
   public fun next()
   public fun record item()
   public fun bool hasNext()
@@ -71,9 +69,9 @@ class DatSet : IndexCollection<record> {
   public fun self groupby(columns)          // grouping and conditions on groups
   public fun self sort(columns)             // sorting
   public fun self limit(start, amount)      // first(amount), offset(start) as aliases
-  public fun self union(DataSet)
-  public fun self intersect(DataSet)
-  public fun self except(DataSet)
+  public fun self union(DataSet other, bool keepDuplicates = false)
+  public fun self intersect(DataSet other, bool keepDuplicates = false)
+  public fun self except(DataSet other, bool keepDuplicates = false)
   public fun DataSet run()                  // executes the chain  
   
   public fun DataSet fromDQL(string)        // SQL code in DQL format
@@ -123,8 +121,8 @@ Defines the sources of the data. It uses the same DQL syntax and accepts a strin
 - a dataset can be defined as main and only table or as extra table that join the previous ones
 
 ~~~
-ds.get{name:user.name}).from("user, comments on usr.id == comm.refusr").from(myDataset, "mds on mds.refusr == user.id")
-ds.get{name:userds.name}).from(usersDataset, "userds")
+ds.get({name: user.name}).from("user, comments on user.id == comments.refusr").from(myDataset, "mds on mds.refusr == user.id")
+ds.get({name: userds.name}).from(usersDataset, "userds")
 
 
 Dataset usersDS = dataSource.get({id:u.id, name:u.name, sal:u.salary}).from("employees as u").run()
@@ -156,10 +154,10 @@ Defines the grouping of the rows and, optionally, the filter on the groups. It t
 - The input list is in parentheses with qualified column names
 - A `;` in the input list separates the grouping columns from the columns used only inside aggregates, a second `;` is used to add the standard captures.
 - The body, in braces, is the filter on the groups and can be empty, in which case it is a plain grouping
-- All the column names that do not appear inthe body of the lambda are considered to be not filtered
+- All the column names that do not appear in the body of the lambda are considered to be not filtered
 
 ~~~
-.groupby((user.name, comment.date){ commen.date > 2026/1/1 })
+.groupby((user.name, comment.date){ comment.date > 2026/1/1 })
 .groupby((users.name ; comments.id){ count(comments.id) > 5 })
 ~~~
 
@@ -173,7 +171,7 @@ Defines the sorting of the rows. There is one expression per sorting field, and 
 
 ~~~
 .sort((orders.date){ }) // Sort by date of orders ascending
-.sort((orders.date){ > }) // Sort by date of orders ascending
+.sort((orders.date){ > }) // Sort by date of orders descending
 .sort((users.name){ <users.name.toLower() }) // Sort by name of users, lowercase, ascending
 .sort((users.name){ >users.name.toLower() }) // Sort by name of users, lowercase, descending
 .sort([(users.name){ <users.name.toLower() }, (comments.comment){ >comments.comment.len }]) // Sorts first by name of users, lowercase ascending then by the length of the comments, descending
@@ -181,7 +179,7 @@ Defines the sorting of the rows. There is one expression per sorting field, and 
 .sort({ ?<users.name })   // nulls first, values ascending
 .sort({ <?users.name })   // nulls last, values ascending
 .sort({ >users.name })    // default null placement, values descending
-.sort({ >?users.name })    / null last, values descending
+.sort({ >?users.name })   // nulls last, values descending
 ~~~
 
 ### Boolean operators
@@ -194,7 +192,7 @@ Combine the rows of two datasets, as the SQL set operations: union, intersect an
 
 ~~~
 dataset1.intersect(dataset2) // AND Does not keep duplicates
-dataset1.union(dataset2, false) // OR Does not keep duplciates
+dataset1.union(dataset2, false) // OR Does not keep duplicates
 dataset1.except(dataset2, true) // REMOVES Keeps the duplicates
 ~~~
 
@@ -211,21 +209,21 @@ A uniform and simplified SQL text that is parsed and then transformed to the rea
 ~~~
 Dataset res = datasource.run("get a from b")
 Get id, name, comment, lastupdate from comments
-Get comment from comments where lastipdate > 2026/01/01
+Get comment from comments where lastupdate > 2026/01/01
 ~~~
 
 
 ~~~
-var dset = db.get("i32 id, string name, string comment, data update").from("Comments").where("update > 2006/01/01")
+var dset = db.get("i32 id, string name, string comment, date update").from("Comments").where("update > 2026/01/01")
 ~~~
 
 ## Joins
 `?` means "can be null", so there is no need to remember which side of a left join is nullable. Grouping is an operation of data while a join is an operation of rows; both are needed. Multiple joins can be difficult. Ambiguous cases to work on later.
 
 ~~~
-Get user.name, comments.comment from users.id?=comments refusr
-Get user.name, comments.comment from users.id=?comments refusr
-Get a.ud,b.id.c.id from a,b,c on a.id?=b.ra && b.id?=c.rb
+Get users.name, comments.comment from users.id?=comments.refusr
+Get users.name, comments.comment from users.id=?comments.refusr
+Get a.id, b.id, c.id from a, b, c on a.id?=b.ra && b.id?=c.rb
 ~~~
 
 ## Grouping and named queries

@@ -150,6 +150,9 @@ public sealed partial class CodeGen {
   void RegisterTraitMembers(ClassInfo trait) {
     var body = trait.Node.Children.First(child => child.Kind == "Block");
     foreach (var member in body.Children) {
+      if (member.Kind == "Fun" && member.Children.Any(child => child.Kind == "ImportedCtor")) {
+        continue;   // a constructor of a trait of a compiled library (RegisterImportedTraitInit)
+      }
       switch (member.Kind) {
         case "Decl": {
           var (visibility, _, isStatic, isConst, isOverride) = ReadMods(member);
@@ -452,6 +455,10 @@ public sealed partial class CodeGen {
   // the property initializers and the constructor of a trait run in a function of the trait (__tinit), so they see its private members
   // a constructor with parameters is one more __tinit (overloads); the class names it with : Trait(...) (spec 11.1.1)
   void RegisterTraitInit(ClassInfo trait) {
+    if (trait.IsImported) {
+      RegisterImportedTraitInit(trait);
+      return;
+    }
     var statements = new List<Node>();
     foreach (var field in trait.Fields.Where(field => field.IsCounted && field.Init == null && IsCountedValueType(field.Type) && !IsNullable(field.Type))) {
       // &@i32 total: a counted value property starts with a cell of its own holding the zero value, as a field of a class (spec 12.7)
@@ -509,6 +516,41 @@ public sealed partial class CodeGen {
   }
 
   const string TraitInitSuffix = ".__tinit";
+
+  // a trait of a compiled library: its constructors (public Shape(...) -> symbol) and its atEnd (atEnd -> symbol) are the library's; a class
+  // of the program that implements the trait calls them, as for a trait of the program (spec 15.8)
+  void RegisterImportedTraitInit(ClassInfo trait) {
+    var body = trait.Node.Children.First(child => child.Kind == "Block");
+    var inits = new List<FunSig>();
+    foreach (var member in body.Children.Where(member => member.Kind == "Fun" && member.Children.Any(child => child.Kind == "ImportedCtor"))) {
+      // its parameters: the function dfiCtor that Dfi.cs writes for it, already registered with the methods; it is not a method
+      string name = trait.Name + ".dfiCtor";
+      var sig = funs.TryGetValue(name, out var listed) && listed.FirstOrDefault(f => f.Node == member) is FunSig found ? found : RegisterFun(member, null, trait)!;
+      funs[name].Remove(sig);
+      if (funs[name].Count == 0) {
+        funs.Remove(name);
+      }
+      inits.Add(new FunSig(trait.Name + TraitInitSuffix, "void", sig.Params, member, null) {
+        Class = trait,
+        Visibility = Vis.Public,
+        ImportedSymbol = member.Children.First(child => child.Kind == "Imported").Text
+      });
+    }
+    if (inits.Count > 0) {
+      funs[trait.Name + TraitInitSuffix] = inits;
+      trait.InitFun = inits.FirstOrDefault(init => init.Params.Count == 0) ?? inits[0];
+    }
+    if (trait.Node.Children.FirstOrDefault(child => child.Kind == "ImportedDtor") is Node dtor) {
+      var f = new FunSig(trait.Name + ".__tdtor", "void", new List<ParamSig>(), trait.Node, null) {
+        Class = trait,
+        IsDtor = true,
+        Visibility = Vis.Private,
+        ImportedSymbol = dtor.Text
+      };
+      funs[f.Name] = new List<FunSig> { f };
+      trait.Dtor = f;
+    }
+  }
 
   static bool DerivesFrom(ClassInfo sub, ClassInfo trait) {
     for (var up = sub.Super; up != null; up = up.Super) {

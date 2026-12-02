@@ -8,4 +8,21 @@ visit beta 11
 notified 1.5
 notified 3
 12
+42
+true
+7
+15
+15
+3
+21
+4
+true
+18
+9
+lambda 2.5
+lambda 5
+5
+7
+7
+7
 ---- exit code 0 ----

@@ -183,10 +183,14 @@ sealed partial class SourceLoader {
       var symbols = new Dictionary<int, (string Symbol, bool Error)>();   // by the line of the declaration
       var taskUnsafe = new HashSet<int>();   // the functions that use what the code of a task cannot see (taskunsafe, spec 20.12)
       var cvars = new Dictionary<int, (string Symbol, bool Writable)>();   // the C variables of a binding (cvar lines)
-      var getters = new HashSet<int>();                                    // the functions that read a C variable (getter)
+      var getters = new HashSet<int>();
+      var readParams = new Dictionary<int, string>();
+      var traitDtors = new Dictionary<int, string>();   // the atEnd of a trait: by the line of its header   // the array parameters a function only reads: "0,2" (reads)                                    // the functions that read a C variable (getter)
       var sourceLines = new string[lines.Length];                          // source begin ... source end: the C variadic part of a binding, as source
       Array.Fill(sourceLines, "");
       bool inSource = false;
+      string? sourceFile = null;   // the .dfbind of the source part, next to the .dflib
+      int sourceLine = 0;
       var records = new Dictionary<int, (string Record, string? Layout)>();   // the classes: by the line of their header
       var ctorLines = new HashSet<int>();                                       // the constructors, written as static functions
       var propertyLines = new Dictionary<int, string>();                        // the properties: "r", "w" or "rw"
@@ -198,13 +202,21 @@ sealed partial class SourceLoader {
         string text = lines[line].Trim();
         if (inSource) {
           inSource = text != "source end";
-          if (inSource) {
+          if (inSource && text.StartsWith("source line ") && int.TryParse(text["source line ".Length..], out int startLine)) {
+            sourceLine = startLine;   // the line of the .dfbind the next lines come from
+          } else if (inSource) {
             sourceLines[line] = lines[line];
+            if (sourceFile != null && sourceLine > 0) {
+              SourceMap.Remap(nsBase + line + 1, sourceFile, sourceLine++);   // an error here names the .dfbind (spec 22)
+            }
           }
           continue;
         }
-        if (text == "source begin") {
+        if (text == "source begin" || text.StartsWith("source begin ")) {
           inSource = true;
+          string named = text["source begin".Length..].Trim();
+          sourceFile = named == "" ? null : Path.Combine(Path.GetDirectoryName(full) ?? "", named);
+          sourceLine = 0;
           continue;
         }
         if (inStruct) {
@@ -243,6 +255,10 @@ sealed partial class SourceLoader {
             kept[line] = "}";
             continue;
           }
+          if (text.StartsWith("atEnd ->")) {
+            traitDtors[classLine] = text["atEnd ->".Length..].Trim();   // the atEnd of a trait: a class of the program runs it (spec 15.8)
+            continue;
+          }
           if (text.StartsWith("layout-")) {
             int colon = text.IndexOf(':');
             if (colon > 0 && text["layout-".Length..colon] == Target) {
@@ -254,7 +270,9 @@ sealed partial class SourceLoader {
           // public Point(i32 x, i32 y) -> symbol [error]: a constructor, read as a static function that the compiler turns into it
           var ctor = DfiCtorLine.Match(text);
           if (ctor.Success && ctor.Groups["name"].Value == className) {
-            kept[line] = $"public static fun {className} dfiCtor({ctor.Groups["params"].Value})";
+            // in a trait (no static functions there): a plain function, only its parameters are read (RegisterImportedTraitInit)
+            kept[line] = traitRecords.ContainsKey(classLine) ? $"public fun dfiCtor({ctor.Groups["params"].Value})"
+              : $"public static fun {className} dfiCtor({ctor.Groups["params"].Value})";
             symbols[nsBase + line + 1] = (ctor.Groups["sym"].Value, ctor.Groups["err"].Success);
             ctorLines.Add(nsBase + line + 1);
             continue;
@@ -312,6 +330,9 @@ sealed partial class SourceLoader {
           }
           if (fun.Groups["getter"].Success) {
             getters.Add(nsBase + line + 1);
+          }
+          if (fun.Groups["reads"].Success) {
+            readParams[nsBase + line + 1] = fun.Groups["reads"].Value.Trim()["reads".Length..].Trim();
           }
         }
         // public global Sequence Numbers -> gl_counters_Numbers lock 0: a global of the library (its lock is the library's)
@@ -381,6 +402,9 @@ sealed partial class SourceLoader {
           if (taskUnsafe.Contains(fun.Line)) {
             fun.Add(new Node("ImportedTaskUnsafe", new Token(TokenKind.Ident, "taskunsafe", fun.Line, 0)));
           }
+          if (readParams.TryGetValue(fun.Line, out var reads)) {
+            fun.Add(new Node("ImportedReads", new Token(TokenKind.Ident, reads, fun.Line, 0), reads));
+          }
           if (ctorLines.Contains(fun.Line)) {
             fun.Add(new Node("ImportedCtor", new Token(TokenKind.Ident, "", fun.Line, 0)));
           }
@@ -395,6 +419,9 @@ sealed partial class SourceLoader {
           }
         } else if (statement.Kind == "Trait" && traitRecords.TryGetValue(statement.Line, out var traitRecord)) {
           statement.Add(new Node("ImportedRecord", new Token(TokenKind.Ident, "", statement.Line, 0), traitRecord));
+          if (traitDtors.TryGetValue(statement.Line, out var traitDtor)) {
+            statement.Add(new Node("ImportedDtor", new Token(TokenKind.Ident, traitDtor, statement.Line, 0), traitDtor));
+          }
           foreach (var member in GroupsOpened(statement.Children.SelectMany(child => child.Kind == "Block" ? child.Children : new List<Node> { child })).Where(member => member.Kind is "Fun" or "Decl")) {
             Mark(member);   // a method with a body: the symbol of its default implementation; a property, a field of a group with accessors
           }
@@ -447,7 +474,7 @@ sealed partial class SourceLoader {
 
   // public [static] fun <results> <name>(<params>) -> <symbol> [error]   |   unrestricted fun ...
   static readonly System.Text.RegularExpressions.Regex DfiFunLine =
-    new(@"^(?<decl>(public|unrestricted)\s.*\bfun\b.*\))\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?(?<unsafe>\s+taskunsafe)?(?<getter>\s+getter)?\s*$");
+    new(@"^(?<decl>(public|unrestricted)\s.*\bfun\b.*\))\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?(?<unsafe>\s+taskunsafe)?(?<getter>\s+getter)?(?<reads>\s+reads\s+[0-9,]+)?\s*$");
 
   // cvar <type> <name> -> <symbol> [rw]: a C variable of a built binding (spec 22)
   static readonly System.Text.RegularExpressions.Regex DfiCVarLine =

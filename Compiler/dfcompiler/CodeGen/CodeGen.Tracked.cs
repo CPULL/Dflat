@@ -15,9 +15,13 @@ public sealed partial class CodeGen {
   bool usesTracked;
   readonly HashSet<string> trackedAdoptHelpers = new();
 
+  // the hooks of the memory that ends or moves: in a program with tracked structs, and always in a compiled library, whose arrays, vecs
+  // and objects can be pointed to by the tracked structs of the program that links it (spec 12.1)
+  bool TrackHooks => usesTracked || LibraryBuild != null;
+
   void PrepareTracked() {
     usesTracked = structs.Values.Any(info => info.Tracked);
-    if (usesTracked) {
+    if (TrackHooks) {
       NeedChunk("ptrack");
     }
   }
@@ -123,7 +127,7 @@ public sealed partial class CodeGen {
           if (IsTrackedHolder(ArrElem(field.Type))) {
             body.Append($"  for (size_t i = 0; i < sizeof(v->f_{field.Name}) / sizeof(v->f_{field.Name}[0]); i++) {{ {TrackedAdoptHelper(ArrElem(field.Type))}(&v->f_{field.Name}[i]); }}\n");
           }
-        } else if (info.Tracked && IsCPtr(field.Type)) {
+        } else if (info.Tracked && IsCPtr(field.Type) && !IsCallbackPointer(PointerOfCPtr(field.Type))) {
           body.Append($"  df_pt_adopt((void**)&v->f_{field.Name});\n");
         } else if (IsTrackedHolder(field.Type)) {
           body.Append($"  {TrackedAdoptHelper(field.Type)}(&v->f_{field.Name});\n");
@@ -163,6 +167,9 @@ public sealed partial class CodeGen {
     } catch (CompileException) {
       return false;
     }
+    if (IsCPtr(target.Type) && IsCallbackPointer(PointerOfCPtr(target.Type))) {
+      return false;   // a function pointer field: not tracked
+    }
     if (IsCPtr(target.Type) && s.Children[0] is { Kind: "Member" } member) {
       string? owner;
       try {
@@ -201,7 +208,7 @@ public sealed partial class CodeGen {
 
   // the locals whose memory must leave the table when they end: they hold tracked structs, or a pointer takes their address
   bool EndsTrackedMemory(Node decl, List<Node> statements) {
-    if (!usesTracked || decl.Text == null) {
+    if (!TrackHooks || decl.Text == null) {
       return false;
     }
     var typeNode = decl.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind));
@@ -244,6 +251,6 @@ public sealed partial class CodeGen {
   }
 
   // the hooks of the memory that ends or moves (empty without tracked structs)
-  string TrackedBlockEnd(string block, string bytes) => usesTracked ? $"df_pt_end((void*)({block}), {bytes}); " : "";
-  string TrackedBlockMove(string from, string bytes, string to) => usesTracked ? $"df_pt_move((void*)({from}), {bytes}, (void*)({to})); " : "";
+  string TrackedBlockEnd(string block, string bytes) => TrackHooks ? $"df_pt_end((void*)({block}), {bytes}); " : "";
+  string TrackedBlockMove(string from, string bytes, string to) => TrackHooks ? $"df_pt_move((void*)({from}), {bytes}, (void*)({to})); " : "";
 }

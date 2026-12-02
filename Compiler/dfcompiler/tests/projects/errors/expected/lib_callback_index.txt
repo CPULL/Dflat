@@ -1,1 +1,1 @@
-main.df(7): error: pointer<Combine> points to a function: a callback pointer is only given to C (spec 22)
+main.df(7): error: pointer<Combine> points to a function: a callback pointer has no items, it is called, compared and given to C (spec 22)

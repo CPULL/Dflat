@@ -1,0 +1,6 @@
+// a lambda with captures is not a callback (spec 22)
+namespace app
+import lib dfcallbacks
+import Root
+i32 k = 3
+Console.log(dfc_apply(pointer.to((i32 a, i32 b) { a * k }), 2, 3))

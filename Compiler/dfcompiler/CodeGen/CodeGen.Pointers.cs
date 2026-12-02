@@ -65,7 +65,7 @@ public sealed partial class CodeGen {
     if (IsArr(pointed) || IsVec(pointed) || IsList(pointed)) {
       throw NotSupported("pointers to collections (pointer.to(buff), *a[i], next steps of spec 12.1)", at);
     }
-    if (IsNumeric(pointed) || pointed is "bool" or "char" || IsEnum(pointed) || IsPointer(pointed) || IsCPtr(pointed)) {
+    if (IsNumeric(pointed) || pointed is "bool" or "char" || IsEnum(pointed) || IsPointer(pointed) || IsCPtr(pointed) || IsHandle(pointed) && !IsOwnedHandle(pointed)) {   // a handle without a destructor is a value (spec 22)
       return;
     }
     if (IsStruct(pointed)) {
@@ -99,6 +99,9 @@ public sealed partial class CodeGen {
     var args = n.Children[1].Children;
     if (args.Count == 1 && args[0].Kind == "FunRef") {
       return FunRefPointer(args[0], scope, null);   // pointer.to(onKey(i32)): a callback (spec 22)
+    }
+    if (args.Count == 1 && args[0].Kind == "Lambda") {
+      return LambdaPointer(args[0], scope, null);   // pointer.to((i32 a) { ... }): a lambda without captures as a callback (spec 22)
     }
     if (args.Count != 1 || args[0].Kind == "Named") {
       throw Error("pointer.to takes one value: pointer.to(x), or pointer.to(&x) for a writable pointer (spec 12.1)", n);
@@ -265,7 +268,7 @@ public sealed partial class CodeGen {
   // the address of item i (p[] is item 0), checked: NullPointerException, IndexOutOfRangeException (spec 12.1)
   string PointerItemAddress(Expr pointer, Node indexNode, Scope scope, Node at) {
     if (IsCallbackPointer(pointer.Type)) {
-      throw Error($"{DisplayName(pointer.Type)} points to a function: a callback pointer is only given to C (spec 22)", at);
+      throw Error($"{DisplayName(pointer.Type)} points to a function: a callback pointer has no items, it is called, compared and given to C (spec 22)", at);
     }
     string pointed = PointedType(pointer.Type);
     string elemC = CType(pointed);
@@ -397,7 +400,7 @@ public sealed partial class CodeGen {
       var arg = init.Children[1].Children[0];
       place = arg.Kind == "WritableAddressOf" ? arg.Children[0] : arg;
     }
-    if (place == null || place.Kind == "FunRef") {
+    if (place == null || place.Kind is "FunRef" or "Lambda") {
       return;
     }
     var collNode = place.Kind == "Index" ? place.Children[0] : place;
@@ -493,7 +496,7 @@ public sealed partial class CodeGen {
     string name = member.Text!;
     var pointer = ExprOf(member.Children[0], scope);
     if (IsCallbackPointer(pointer.Type)) {
-      throw Error($"{DisplayName(pointer.Type)} points to a function: it has no {name}, a callback pointer is only given to C (spec 22)", n);
+      throw Error($"{DisplayName(pointer.Type)} points to a function: it has no {name}, a callback pointer is called, compared and given to C (spec 22)", n);
     }
     string elemC = CType(PointedType(pointer.Type));
     bool raw = name.EndsWith("Raw");
@@ -674,12 +677,15 @@ public sealed partial class CodeGen {
 
   // (*i16)p, (&*u8)w, (pointer<u64>)p: the same memory read as another type; the count is the bytes divided by the new size (spec 12.1)
   Expr PointerCast(Expr e, string to, Node n) {
+    if (IsCallbackPointer(to) && e.Type == "addr") {
+      return CallbackFromAddr(e, to, n);   // (pointer<Proc>)vkGetInstanceProcAddr(...) (spec 22)
+    }
     if (!IsPointer(to) || !IsPointer(e.Type)) {
       throw Error(IsPointer(e.Type) ? $"a pointer becomes {DisplayName(to)} only with a transmute: [{DisplayName(to)}]p (spec 12.1, 3.5)"
         : $"{DisplayName(e.Type)} becomes a pointer only with a transmute, in unsafe code: [{DisplayName(to)}]x (spec 12.1)", n);
     }
     if (IsCallbackPointer(to) || IsCallbackPointer(e.Type)) {
-      throw Error("a callback pointer is not cast: it points to a function (spec 22)", n);
+      throw Error("a callback pointer is cast only from the addr of a C function, in unsafe code: (pointer<F>)a (spec 22)", n);
     }
     if (IsWritablePointer(to) && !IsWritablePointer(e.Type)) {
       throw Error($"a read-only pointer ({DisplayName(e.Type)}) cannot be cast to a writable one ({DisplayName(to)}) (spec 12.1)", n);
@@ -706,7 +712,7 @@ public sealed partial class CodeGen {
       return null;
     }
     if (IsCallbackPointer(to)) {
-      throw Error("a callback pointer is made only by pointer.to(f(...)) (spec 22)", n);
+      throw Error("a callback pointer is made by pointer.to(f(...)), or by a cast of the addr of a C function in unsafe code: (pointer<F>)a, not a transmute (spec 22)", n);
     }
     if (e.Type != "addr" && !IsInt(e.Type)) {
       throw Error($"a pointer is made by a transmute only from an addr or an integer, not from {DisplayName(e.Type)} (spec 12.1)", n);
@@ -755,7 +761,7 @@ public sealed partial class CodeGen {
       throw NotSupported("pointer fields outside a struct<fixed> or struct<compact> (spec 12.1)", at);
     }
     if (IsCallbackPointer(type)) {
-      throw NotSupported("a callback pointer in a struct field (spec 22)", at);
+      return CPtrOf(type);   // a C function pointer field (spec 22)
     }
     if (PointedType(type) == "string") {
       throw NotSupported($"a field {DisplayName(type)} (a pointer field points to a plain value or a struct)", at);
@@ -763,16 +769,16 @@ public sealed partial class CodeGen {
     return CPtrOf(CPointersOf(type, at));
   }
 
-  // **T where C sees T**: the pointer points to bare C pointers (the items of an arr<*T>, spec 12.1); deeper nesting is not built
+  // **T where C sees T**, ***T where C sees T***: the pointer points to bare C pointers (the items of an arr<*T>, spec 12.1)
   string CPointersOf(string type, Node at) {
     if (!IsPointer(type) || !IsPointer(PointedType(type))) {
       return type;
     }
     string inner = PointedType(type);
-    if (IsPointer(PointedType(inner)) || IsCallbackPointer(inner)) {
-      throw NotSupported($"{DisplayName(type)} given to C (a pointer to pointers to pointers, or to callbacks)", at);
+    if (IsCallbackPointer(inner)) {
+      throw NotSupported($"{DisplayName(type)} given to C (a pointer to callbacks)", at);
     }
-    return PointerType(CPtrOf(inner), IsWritablePointer(type));
+    return PointerType(CPtrOf(CPointersOf(inner, at)), IsWritablePointer(type));   // ***T: char*** at any depth
   }
 
   // names[i] of an arr<*T>, p[i] of a **T: the C pointer read back, unbounded (spec 12.1)
@@ -809,7 +815,7 @@ public sealed partial class CodeGen {
         : $"cannot convert {DisplayName(e.Type)} to {DisplayName(type)} (spec 12.1)", at);
     }
     CheckUnsafeCPointer("storing a pointer in a struct field or an arr item", at);
-    if (usesTracked) {
+    if (usesTracked && !IsCallbackPointer(type)) {   // a function is never moved nor freed: not tracked
       return TrackedPointerValue(e, cptr);   // pending until the field of a tracked struct adopts it (spec 12.1)
     }
     return $"(({CPtrCType(cptr)})({e.Code}).cur)";

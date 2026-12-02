@@ -312,6 +312,7 @@ public sealed partial class CodeGen {
       }
     }
     DeclareHandles(program);   // spec 22
+    LiftLibraryDefaults(program);   // a default that is not a constant: a function of the library (spec 15.8)
     RewriteSizedArrays(program);
     DeclareStructs(program);
     RegisterGenerics(program);
@@ -580,6 +581,9 @@ public sealed partial class CodeGen {
           throw NotSupported("a bound in the type of a result (*T{count} is for declarations)", rets);
         }
         ret = isMainInt ? "i32" : ResolveType(rets.Children[0]);
+        if (funNode.Children.FirstOrDefault(child => child.Kind == "Mods")?.Text?.Split(' ').Contains("extern") == true) {
+          ret = CPointersOf(ret, rets);   // extern fun **byte names(): C returns a char**, read item by item as C pointers (spec 12.1)
+        }
         if (rets.Text is "counted" or "counted-rw") {
           ret = CountedTypeOf(ret, rets, true);   // fun @Dog make(): the caller receives the usage (spec 12.7)
         }
@@ -886,6 +890,11 @@ public sealed partial class CodeGen {
     }
     foreach (var p in f.Params.Where(p => p.Type == "string" && !IsByPointer(p) && (p.IsGift || AssignedAgain(p.Name)))) {
       statements.Insert(0, StrDropNode(p.Name, f.Node));
+    }
+    foreach (var p in f.Params.Where(p => usesTracked && !IsByPointer(p) && p.Pointer == 0 && IsTrackedHolder(p.Type))) {
+      // a tracked struct received by value is a copy: it registers its fields, and leaves the table when the function ends (spec 12.1)
+      statements.Insert(0, Synthetic("AtEnd", f.Node, "drop").Add(Synthetic("Block", f.Node).Add(Synthetic("RawC", f.Node, $"df_pt_end((void*)&v_{p.Name}, sizeof(v_{p.Name}));"))));
+      statements.Insert(0, Synthetic("RawC", f.Node, $"{TrackedAdoptHelper(p.Type)}(&v_{p.Name});"));
     }
     var root = PrepareFrame(statements, scope, FrameKind.Function);
     root.OuterHandler = fn.FailLabel;
@@ -1350,7 +1359,7 @@ public sealed partial class CodeGen {
       CheckNotShadowing(s.Text!, scope, s);   // the temporary usage of enforce w { } has the name of w (spec 12.7)
     }
     var init = s.Children.FirstOrDefault(c => c.Kind is "Init" or "WeakInit");
-    if (IsHandle(type)) {
+    if (IsOwnedHandle(type)) {
       EmitHandleDecl(s, type, init, sb, scope, pad, isConst);   // spec 22
       return;
     }
@@ -2093,6 +2102,9 @@ public sealed partial class CodeGen {
     if (n.Kind == "Call" && n.Children.Count > 1 && n.Children[1].Children is [{ Kind: "FunRef" } funRef] && PointerToCallNode(n, scope)) {
       return FunRefPointer(funRef, scope, expected);   // pointer.to(onKey(i32)): the expected callback type gives the convention (spec 22)
     }
+    if (n.Kind == "Call" && n.Children.Count > 1 && n.Children[1].Children is [{ Kind: "Lambda" } lambdaArg] && PointerToCallNode(n, scope)) {
+      return LambdaPointer(lambdaArg, scope, expected);   // pointer.to((i32 a) { ... }): the expected callback type gives its result and convention
+    }
     if (n.Kind is "Member" or "Index" or "Call" && !readingUnderObjectLock && CountedHeapChainRead(n, scope, expected) is Expr heapRead) {
       return heapRead;   // a heap field of a counted object read outside enforce: under its lock, a copy (spec 12.7, CodeGen.CountedReads.cs)
     }
@@ -2223,7 +2235,13 @@ public sealed partial class CodeGen {
         if (usesTracked && n.Children.Count > 0 && IsPlaceNode(n.Children[0])) {
           CheckTrackedGift(TypingExpr(n.Children[0], scope).Type, n);   // ->s of a tracked struct (spec 12.1)
         }
-        return HandleGift(n, scope) ?? (setOwnedTypes > 0 ? SetGift(n, scope) : null) ?? GiftExpr(n, scope);   // ->h of a handle: it leaves h (spec 22)
+        var given = HandleGift(n, scope) ?? (setOwnedTypes > 0 ? SetGift(n, scope) : null) ?? GiftExpr(n, scope);   // ->h of a handle: it leaves h (spec 22)
+        if (n.Children[0] is { Kind: "Name" } movedName && scope.Find(movedName.Text!) is { PersistentGroup: not null } && IsArr(given.Type)) {
+          // ->names of a persistent array: its block leaves its group, the new owner frees it (spec 12.1)
+          string moved = NewTemp();
+          return given with { Code = $"({{ {CType(given.Type)} {moved} = {given.Code}; df_persist_forget((void*){moved}.p); {moved}; }})" };
+        }
+        return given;
       case "Lambda":
         return LambdaExpr(n, scope, expected);   // spec 13.3
       case "CountedOf":
@@ -2343,8 +2361,8 @@ public sealed partial class CodeGen {
         return PointerOf(n.Children[0], true, scope, n);   // &*x (spec 12.1)
       case "Copy": {
         CheckTaskCopy(n, scope);   // t!: a handle has one owner (spec 20.1)
-        if (HandlePlaceType(n.Children[0], scope) != null) {
-          throw Error("a handle cannot be copied, only moved with -> (spec 22)", n);
+        if (IsOwnedHandle(HandlePlaceType(n.Children[0], scope))) {
+          throw Error("a handle with a destructor cannot be copied, only moved with -> (spec 22)", n);
         }
         if (setOwnedTypes > 0 && SetCopy(n, scope) is Expr setCopy) {
           return setCopy;   // k!: its own copy of the string (spec 11.3.6.1)
@@ -2989,6 +3007,9 @@ public sealed partial class CodeGen {
   }
 
   Expr CastExpr(Expr e, string to, Node n) {
+    if (UserDataCast(e, to, n) is Expr userData) {
+      return userData;   // (addr)obj, (T)a: an object given to C as user data (spec 22)
+    }
     if (IsPointer(to) || IsPointer(e.Type)) {
       return e.Type == "null" ? new Expr(Convert(e, to, n), to) : PointerCast(e, to, n);   // (*i16)p (spec 12.1)
     }

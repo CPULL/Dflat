@@ -1,0 +1,12 @@
+// an enforce takes a variable that holds a usage: not an item of an arr<&@T> (spec 12.7, 7.2)
+namespace app
+import Root
+
+class Sprite {
+  public i32 x = 0
+}
+
+arr<&@Sprite> walls = arr<&@Sprite>[2]
+walls[0] = Sprite()
+enforce walls[0]
+Console.log(walls[0].x)

@@ -11,7 +11,7 @@ public sealed partial class CodeGen {
 
   void CheckExtern(Node funNode, ClassInfo? cls, string? enumName, string ret, List<ParamSig> ps, bool noBody) {
     if (IsCallbackPointer(ret)) {
-      throw NotSupported("a callback pointer returned by a C function (spec 22: callbacks go from the program to C)", funNode);
+      throw Error("a C function gives a function pointer as an addr: cast it in unsafe code, (pointer<F>)a (spec 22)", funNode);
     }
     if (cls != null || enumName != null) {
       throw Error("an extern function is declared at the top level, not in a class or an enum", funNode);

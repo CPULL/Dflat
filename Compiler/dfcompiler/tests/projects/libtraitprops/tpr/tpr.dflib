@@ -1,8 +1,8 @@
 DFLIB {
- compiler: 0.0.294alpha
+ compiler: 0.0.306alpha
  library: tpr
  namespace: tpr
- runtime: map
+ runtime: map,ptrack
  stdlib: map<u64, i32>,mapIterator<u64, i32>,mapKeys<u64, i32>,mapValues<u64, i32>
 }
 namespace tpr
@@ -33,6 +33,7 @@ trait Shape -> df_trait_Shape {
   public fun set_pos__y(i32 value) -> f_tpr_Shape_set_pos__y
   public fun i32 get_level() -> f_tpr_Shape_get_level
   public fun set_level(i32 value) -> f_tpr_Shape_set_level
+  public Shape(u64 key) -> f_tpr_Shape___tinit
 }
 public fun i32 spread((i32 x,i32 y) at = (1, 2), (i32 w,i32 h) size = (10, 20)) -> f_tpr_spread error
 ids -> df_libids_tpr

@@ -85,3 +85,25 @@ Fd good = dfh_file(1)
 Console.log(good != null)
 shut(good)
 Console.log(dfh_files_closed())
+
+// handles without a destructor (spec 22)
+arr<Dev> gpus = devices()
+Console.log(gpus.len)
+for Dev g in gpus { Console.log(dfh_dev_id(g)) }
+Dev first = gpus[0]                             // a copy
+Dev again = first
+Console.log($"{first == again} {first == gpus[1]} {first != null}")
+vec<Dev> picked = []
+picked.add(gpus[2])
+picked.add(first)
+Console.log($"{dfh_dev_id(picked[0])} {dfh_dev_id(picked[1])}")
+(Dev, i32) pair = (first, 5)
+Console.log(dfh_dev_id(pair.0))
+arr<Cmd> list = cmds(first, 3)
+u64 middle = list[1]
+Console.log(middle)
+Console.log(freeCmds(first, list))
+dfh_destroy(first, list[0])
+Console.log($"{dfh_cmds_freed()} {dfh_last()}")
+Cmd noCmd = null
+Console.log(noCmd == null)

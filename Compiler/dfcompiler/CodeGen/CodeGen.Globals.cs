@@ -11,7 +11,16 @@ public sealed partial class CodeGen {
     public string? Library => SourceMap.LibraryOf(Decl.Line);   // a global of a library: visible only inside it unless public (spec 18.1)
     public bool IsPublic => ModsOf(Decl).Contains("public");
     public bool WithRefs => ModsOf(Decl).Contains("@");   // global@: gives out its counted and weak parts (spec 18.9)
+    public bool Imported { get; init; }   // a public global of a compiled library: its lock is the library's, taken through its exports
   }
+
+  // the lock of a global taken and released: a global of the program through its table, one of a compiled library through the functions
+  // its library exports (df_gle_ / df_glx_), so the program and the library take the same lock (spec 15.8, 18.3)
+  string GlobalEnter(GlobalInfo global, bool write) => global.Imported
+    ? $"df_gle_{global.CName}({(write ? "true" : "false")}, {fn!.NameConst})"
+    : $"df_gl_enter_raising({LockOf(global)}, {(write ? "true" : "false")}, {fn!.NameConst})";
+
+  static string GlobalExit(GlobalInfo global) => global.Imported ? $"df_glx_{global.CName}();" : "df_gl_exit();";
 
   readonly Dictionary<string, GlobalInfo> globals = new();
   readonly List<GlobalInfo> globalOrder = new();
@@ -178,7 +187,8 @@ public sealed partial class CodeGen {
     if (node.Kind == "Lambda") {
       return true;   // a lambda can do anything
     }
-    if (globalWrites.TryGetValue(node, out var written) && own.Contains(written.Name)) {
+    if (globalWrites.TryGetValue(node, out var written) && (own.Contains(written.Name)
+        || globalWritesMore.TryGetValue(node, out var more) && more.Any(other => own.Contains(other.Name)))) {
       return true;   // g.f = v on a global of the class
     }
     if (globalReads.TryGetValue(node, out var incremented) && incremented.Write && own.Contains(incremented.Global.Name)) {
@@ -505,7 +515,8 @@ static void df_gl_exit(void) {
   // ---------------------------------------------------------------- accesses from outside (spec 18.3)
 
   readonly Dictionary<Node, (GlobalInfo Global, bool Write)> globalReads = new();   // an expression under the lock: g.f, g.f.h, g.f.m(), a copy of them
-  readonly Dictionary<Node, GlobalInfo> globalWrites = new();   // a statement run under the write lock: g.f = v, g.f += v, g.f++
+  readonly Dictionary<Node, GlobalInfo> globalWrites = new();
+  readonly Dictionary<Node, List<GlobalInfo>> globalWritesMore = new();   // g.a, h.b = 4, 5: the other globals the statement writes   // a statement run under the write lock: g.f = v, g.f += v, g.f++
   readonly HashSet<Node> wrappingGlobal = new();
 
   // after ClassifyReturns: a lent result of a method called on a global becomes a copy (g.m() is g.m()!); the field reads and writes of
@@ -515,7 +526,8 @@ static void df_gl_exit(void) {
       return;
     }
     LowerAccesses(program, new List<Node>(), new HashSet<string>());
-    foreach (var assign in globalsInit!.Node.Children.First(child => child.Kind == "Block").Children.Where(statement => statement.Kind == "Assign")) {   // not the atLibStart calls
+    // (no __globals when the only globals are the ones of compiled libraries)
+    foreach (var assign in globalsInit?.Node.Children.First(child => child.Kind == "Block").Children.Where(statement => statement.Kind == "Assign") ?? Enumerable.Empty<Node>()) {   // not the atLibStart calls
       LowerAccesses(assign.Children[1], new List<Node> { assign }, new HashSet<string>());
     }
   }
@@ -634,7 +646,12 @@ static void df_gl_exit(void) {
     if (holder.Kind == "Targets" && at >= 1 && ancestors[at - 1] is { Kind: "MultiAssign" } multi) {
       // g.a, g.b = 4, 5: the whole statement under the write lock (spec 18.3); the targets of two globals take the locks in rank order
       if (globalWrites.TryGetValue(multi, out var first) && first != global) {
-        throw NotSupported($"several targets on fields of two globals ('{first.Name}' and '{global.Name}'): write them as two statements", holder);
+        // g.a, h.b = 4, 5: both write locks for the whole statement, taken in rank order (spec 18.3, 18.5)
+        var others = globalWritesMore.TryGetValue(multi, out var known) ? known : globalWritesMore[multi] = new List<GlobalInfo>();
+        if (!others.Contains(global)) {
+          others.Add(global);
+        }
+        return;
       }
       globalWrites[multi] = global;
       return;
@@ -818,7 +835,7 @@ static void df_gl_exit(void) {
       string before = PrebuildChain(n, scope, built);   // the arguments, before the lock (an exception there has nothing to release)
       string release = "gl_rel_" + NewTemp();
       string outer = Handler;
-      string enter = $"{GlobalServe()}if (!df_gl_enter_raising({LockOf(global)}, {(write ? "true" : "false")}, {fn!.NameConst})) {RaiseJump}";
+      string enter = $"{GlobalServe()}if (!{GlobalEnter(global, write)}) {RaiseJump}";
       string? saved = handlerOverride;
       handlerOverride = release;
       Expr e;
@@ -827,12 +844,13 @@ static void df_gl_exit(void) {
       } finally {
         handlerOverride = saved;
       }
-      string escape = $"if (0) {{ {release}: df_gl_exit(); goto {outer}; }}";
+      string exit = GlobalExit(global);
+      string escape = $"if (0) {{ {release}: {exit} goto {outer}; }}";
       if (e.Type == "void") {
-        return e with { Code = $"({{ {before}{enter} {escape} {e.Code}; df_gl_exit(); }})" };
+        return e with { Code = $"({{ {before}{enter} {escape} {e.Code}; {exit} }})" };
       }
       string temp = NewTemp();
-      return e with { Code = $"({{ {before}{enter} {escape} {CType(e.Type)} {temp} = {e.Code}; df_gl_exit(); {temp}; }})" };
+      return e with { Code = $"({{ {before}{enter} {escape} {CType(e.Type)} {temp} = {e.Code}; {exit} {temp}; }})" };
     } finally {
       ForgetPrebuilt(built);
     }
@@ -854,7 +872,17 @@ static void df_gl_exit(void) {
     }
     string release = "gl_rel_" + NewTemp();
     string outer = Handler;
-    sb.Append(pad).Append($"  {GlobalServe()}if (!df_gl_enter_raising({LockOf(global)}, true, {fn!.NameConst})) {RaiseJump}\n");
+    // the write locks of every global the statement writes, the highest rank first: a lower one can be taken while holding it (spec 18.5)
+    var locked = new List<GlobalInfo> { global };
+    if (globalWritesMore.TryGetValue(s, out var more)) {
+      locked.AddRange(more.Where(other => !locked.Contains(other)));
+    }
+    locked = locked.OrderByDescending(other => other.Rank).ToList();
+    for (int index = 0; index < locked.Count; index++) {
+      string undo = string.Concat(locked.Take(index).Reverse().Select(taken => GlobalExit(taken) + " "));   // the locks taken before this one
+      sb.Append(pad).Append($"  {GlobalServe()}if (!{GlobalEnter(locked[index], true)}) {{ {undo}{RaiseJump} }}\n");
+    }
+    string exits = string.Concat(Enumerable.Reverse(locked).Select(taken => GlobalExit(taken) + " "));
     string? saved = handlerOverride;
     handlerOverride = release;
     try {
@@ -865,8 +893,8 @@ static void df_gl_exit(void) {
       handlerOverride = saved;
       ForgetPrebuilt(built);
     }
-    sb.Append(pad).Append("  df_gl_exit();\n");
-    sb.Append(pad).Append($"  if (0) {{\n{pad}    {release}:\n{pad}    df_gl_exit();\n{pad}    goto {outer};\n{pad}  }}\n");
+    sb.Append(pad).Append($"  {exits}\n");
+    sb.Append(pad).Append($"  if (0) {{\n{pad}    {release}:\n{pad}    {exits}\n{pad}    goto {outer};\n{pad}  }}\n");
     sb.Append(pad).Append("}\n");
   }
 
@@ -881,7 +909,8 @@ static void df_gl_exit(void) {
       return;
     }
     CheckUses(program, null, -1, new HashSet<string>());
-    foreach (var assign in globalsInit!.Node.Children.First(child => child.Kind == "Block").Children.Where(statement => statement.Kind == "Assign")) {   // not the atLibStart calls
+    // (no __globals when the only globals are the ones of compiled libraries)
+    foreach (var assign in globalsInit?.Node.Children.First(child => child.Kind == "Block").Children.Where(statement => statement.Kind == "Assign") ?? Enumerable.Empty<Node>()) {   // not the atLibStart calls
       CheckUses(assign.Children[1], assign, 1, new HashSet<string>());   // global B b = B(a): the initializers follow the same rules
     }
   }

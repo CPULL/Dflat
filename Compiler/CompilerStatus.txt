@@ -1,6 +1,17 @@
-Compiler version 0.0.295 alpha for version 0.0.42 of the specs 2026/12/01
+Compiler version 0.0.306 alpha for version 0.0.42 of the specs 2026/12/02
 
 Changes from the previous version -----------------------
+0.0.296: a persistent array moved away (->names) leaves its group: persistents.release no longer frees the block its new owner holds (spec 12.1)
+0.0.297: function pointers from C (spec 22): a callback pointer is called like a function, fp(1, 2); (pointer<F>)a turns the addr of a C function into one, in unsafe code; callback types as fields of struct<fixed> / <compact>; the interface of a library writes pointer fields as pointer<T> (was cptr<T>, unreadable)
+0.0.298: handles without a destructor (spec 22): only a handle with a one-parameter [~T] function is moved only and freed automatically; the others are copied, compared, kept in arr, collections, tuples and fields, and pointed to; [~T] on a function with more parameters is a compile error
+0.0.299: callbacks and user data (spec 22): a lambda without captures is a callback, pointer.to((i32 a) { ... }), its result from the callback type expected; (addr)obj gives the address of an object (safe), (T)a reads it back (unsafe code only); a non-silent exception out of a lambda callback is unhandled (panic)
+0.0.300: tracked structs (spec 12.1): a tracked struct received by value registers its copy and leaves the table when the function ends; a construction registers the fields copied from a tracked struct (struct literals); the items of a list register in their nodes; a compiled library always has the hooks of the memory that ends or moves
+0.0.301: pointers to C pointers (spec 12.1): an extern function returns a **T (char**, its items read as unbounded C pointers); ***T and arr<**T> are given to C as T*** (any depth)
+0.0.302: an error in the C variadic part of a binding names the line of its .dfbind (the source part of the .dflib carries the file and its lines)
+0.0.303: an array given by a function of a compiled library (->arr<T> in its interface) is owned by the program and ends with its variable (was never freed)
+0.0.304: enforce written on an item of an arr<&@T> says to take the usage in a variable first (the message named a hidden variable); arr<&@T> x = arr<&@T>[n] checked: it compiles and works
+0.0.305: several targets on fields of two globals in one statement (g.a, h.b = 4, 5): both write locks, the highest rank first (spec 18.3, 18.5); the interface of a library lists the array parameters a function only reads (reads 0,2): the program lends its own arrays to them
+0.0.306: compiled libraries (spec 15.8): a class of the program that implements a trait of a library runs its constructors and atEnd (exported); the program reads and writes the fields of a public global of a library under the lock of the library (df_gle_ / df_glx_ exports); a default that is not a constant becomes a public function of the library (dflt1_f_p) that the interface calls
 
 Done -----------------------
 

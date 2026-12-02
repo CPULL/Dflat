@@ -35,3 +35,25 @@ public fun Res r, i32 code openWith(i32 id) -> {
   r = dfh_open(id)
   code = id * 10
 }
+
+// handles without a destructor (spec 22): copied, compared, kept in arrays and collections; freed by explicit calls
+handle Dev addr
+handle Cmd u64
+
+native i32 dfh_devices(&*i32 count, &*Dev out)
+public fun arr<Dev> devs devices() -> {
+  i32 count = 0
+  dfh_devices(pointer.to(&count), null)
+  devs = arr<Dev>[count]
+  dfh_devices(pointer.to(&count), pointer.to(&devs))
+}
+native i32 dfh_dev_id(Dev d)
+native dfh_cmds(Dev d, i32 n, &*Cmd out)
+public fun arr<Cmd> list cmds(Dev d, i32 n) -> {
+  list = arr<Cmd>[n]
+  dfh_cmds(d, n, pointer.to(&list))
+}
+native i32 dfh_free_cmds(Dev d, i32 n, *Cmd cmds)
+public fun i32 r freeCmds(Dev d, arr<Cmd> list) -> r = dfh_free_cmds(d, (i32)list.len, pointer.to(list))
+native dfh_destroy(Dev d, Cmd c)
+native i32 dfh_cmds_freed()

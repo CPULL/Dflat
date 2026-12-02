@@ -1,0 +1,29 @@
+// a library with a trait (fields, a property, a default method, an atEnd), a public global and defaults that are not constants (spec 15.8)
+namespace libs.shapes
+import Root
+
+public trait Shape {
+  public string name = "shape"
+  public i32 sides {
+    R: { return 0 }
+  }
+  unrestricted fun r64 area()
+  unrestricted fun string describe() { return $"{name} of {area()}" }
+} atEnd { Console.log($"{name} ends") }
+
+public class Circle : Shape {
+  public r64 r = 1.0
+  public Circle(r64 radius) { r = radius }
+  replace fun r64 area() { return 3.0 * r * r }
+}
+
+public class Counter {
+  public i32 count = 0
+  public fun bump() { count++ }
+  public fun add(i32 by = twice()) { count += by }
+}
+
+public global Counter tally = Counter()
+
+fun i32 twice() { return 2 }                      // not public: the defaults reach it through functions of the library
+public fun i32 scaled(i32 x, i32 k = twice()) { return x * k }

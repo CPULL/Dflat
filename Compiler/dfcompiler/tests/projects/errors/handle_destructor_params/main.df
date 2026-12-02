@@ -1,0 +1,5 @@
+// a destructor [~T name] has one parameter (spec 22)
+namespace app
+import lib dfhandles
+import Root
+Console.log(dfh_closed())

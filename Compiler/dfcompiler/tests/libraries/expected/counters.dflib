@@ -2,7 +2,7 @@ DFLIB {
  compiler: <version>
  library: counters
  namespace: libs.fun.counters
- runtime: io
+ runtime: io,ptrack
  stdlib: DeleteOptions,File,FileSystemObjectsType,FileWriteMode,OverwriteOptions,StringEncoding
 }
 namespace libs.fun.counters

@@ -465,7 +465,7 @@ public sealed partial class CodeGen {
         // the block of a vec that grows: the tracked pointers into it follow it (spec 12.1); nothing without tracked structs
         Arity(1);
         var bigger = ExprOf(args[0], scope);
-        if (!usesTracked) {
+        if (!TrackHooks) {
           return new Expr("((void)0)", "void");
         }
         return new Expr(WithTemp(array, a => WithTemp(bigger, b => $"({{ {TrackedBlockMove($"{a}.p", $"{a}.len * sizeof(*{a}.p)", $"{b}.p")}}})")), "void");

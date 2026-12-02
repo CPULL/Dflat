@@ -1,8 +1,8 @@
 DFLIB {
- compiler: 0.0.294alpha
+ compiler: 0.0.306alpha
  library: dfvariadic
  namespace: tests.dfvariadic
- runtime: 
+ runtime: ptrack
  stdlib: 
  source: dfbind
  convention: cdecl
@@ -12,11 +12,15 @@ DFLIB {
  hidden-native: dfv_format
 }
 namespace tests.dfvariadic
-source begin
+source begin dfvariadic.dfbind
+source line 9
 Generic CArg { i8, i16, i32, i64, u8, u16, u32, u64, r32, r64, addr, string }
+source line 12
 native *char dfv_format(*char kinds, CArg args...)
 public unsafe fun string s format(string kinds, CArg args...) -> s = string(dfv_format(kinds, args)!)
+source line 16
 native i32 dfv_sum(i32 count, i32 values...)
+source line 18
 public unsafe fun string s count(string kinds, CArg args...) -> {
   s = string(dfv_format(kinds, args)!)
   Root.Console.log(args.len)

@@ -41,3 +41,14 @@ Console.log(st.other)
 i32 local = 0
 local, st.count = 7, 8
 Console.log(local + st.count)
+// targets on fields of two globals: both write locks for the statement, in rank order (spec 18.3, 18.5)
+global State second = State()
+st.count, second.count = 21, 22
+Console.log($"{st.count} {second.count}")
+second.other, st.other = st.count, second.count
+Console.log($"{st.other} {second.other}")
+fun swapBoth() {
+  st.count, second.count = second.count, st.count
+}
+swapBoth()
+Console.log($"{st.count} {second.count}")

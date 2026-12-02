@@ -1,2 +1,2 @@
-dfhandles.dfbind(40): error: the handle Res already has its freeing function, close: one per handle type (spec 22)
+dfhandles.dfbind(40): error: the handle Res already has its destructor, close: one per handle type (spec 22)
 dfhandles.dfbind: error: the binding dfhandles does not build (spec 22)

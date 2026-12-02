@@ -1,0 +1,24 @@
+// the program uses a trait, a global and defaults of a compiled library (spec 15.8)
+namespace app
+import Root
+import lib shapes
+
+class Square : Shape {                            // a class of the program with a trait of the library: its fields start, its atEnd runs
+  public r64 side = 2.0
+  replace fun r64 area() { return side * side }
+}
+
+fun show(Shape s) { Console.log($"{s.describe()} {s.name} {s.sides}") }
+
+Circle c = Circle(2.0)
+show(c)
+show(Square())
+tally.bump()
+Console.log(tally.count)                          // a field of the global of the library, under its lock
+tally.count = 40
+tally.count++
+Console.log(tally.count)
+tally.add()
+Console.log(tally.count)
+Console.log(scaled(5))
+Console.log(scaled(5, 3))

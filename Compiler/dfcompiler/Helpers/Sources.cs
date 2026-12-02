@@ -24,6 +24,7 @@ static class SourceMap {
     hiddenNames.Clear();
     hiddenPattern = null;
     declNamespaces.Clear();
+    remapped.Clear();
   }
 
   // the library each file belongs to (its folder name), for the files of the libraries only; the program and the stdlib have none
@@ -80,8 +81,16 @@ static class SourceMap {
 
   public static int RealLine(int line) => line % Stride;
 
+  // the lines of an interface that come from another file (the C variadic part of a binding comes from its .dfbind, spec 22): the
+  // messages name that file and line
+  static readonly Dictionary<int, (string Path, int Line)> remapped = new();
+
+  public static void Remap(int line, string path, int real) => remapped[line] = (path, real);
+
+  static (string Path, int Line) Shown(int line) => remapped.TryGetValue(line, out var place) ? place : (FileOf(line), RealLine(line));
+
   // the name of the file of a line, without its folder (the stack trace of a debug build, spec 15.2)
-  public static string FileName(int line) => Path.GetFileName(FileOf(line));
+  public static string FileName(int line) => Path.GetFileName(Shown(line).Path);
 
   public static string FullPathOf(int line) => FileOf(line);
 
@@ -91,12 +100,12 @@ static class SourceMap {
   }
 
   // "file(line)" and "file(line,col)"
-  public static string Where(int line) => $"{FileOf(line)}({RealLine(line)})";
+  public static string Where(int line) => $"{Shown(line).Path}({Shown(line).Line})";
 
   // "name.df(line)", without the folder: a place named inside a message
-  public static string Short(int line) => $"{Path.GetFileName(FileOf(line))}({RealLine(line)})";
+  public static string Short(int line) => $"{Path.GetFileName(Shown(line).Path)}({Shown(line).Line})";
 
-  public static string Where(int line, int col) => $"{FileOf(line)}({RealLine(line)},{col})";
+  public static string Where(int line, int col) => $"{Shown(line).Path}({Shown(line).Line},{col})";
 
   // a warning "(line): warning ..." of the lexer, the parser or the code generator, with its file
   public static string Fix(string warning) {

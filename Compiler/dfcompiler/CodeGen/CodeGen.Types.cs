@@ -395,13 +395,13 @@ public sealed partial class CodeGen {
   string ResolveTypeWritten(Node n) {
     bool nests = n.Kind == "TupleType" || n.Kind == "Type" && n.Children.Count > 0;
     if (nests && handles.Count > 0 && n.Children.Any(child => child.Kind switch {
-          "Type" => child.Text != null && IsHandle(child.Text),
-          "Field" or "TupleField" => child.Children.Count > 0 && child.Children[0] is { Kind: "Type", Text: string field } && IsHandle(field),
+          "Type" => child.Text != null && IsOwnedHandle(child.Text),
+          "Field" or "TupleField" => child.Children.Count > 0 && child.Children[0] is { Kind: "Type", Text: string field } && IsOwnedHandle(field),
           _ => false
         })) {
       // checked as written, before the collection is made
-      bool handle = n.Children.Any(child => child.Text != null && IsHandle(child.Text) || child.Children.Count > 0 && child.Children[0].Text is string inner && IsHandle(inner));
-      throw NotSupported(handle ? "a handle inside a tuple or a collection (spec 22)" : "a set value with a string or object member inside a tuple or a collection (spec 11.3.6.1)", n);
+      bool handle = n.Children.Any(child => child.Text != null && IsOwnedHandle(child.Text) || child.Children.Count > 0 && child.Children[0].Text is string inner && IsOwnedHandle(inner));
+      throw NotSupported(handle ? "a handle with a destructor inside a tuple or a collection (spec 22)" : "a set value with a string or object member inside a tuple or a collection (spec 11.3.6.1)", n);
     }
     if (nests) {
       nestedTypeDepth++;

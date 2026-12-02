@@ -602,6 +602,10 @@ public sealed partial class CodeGen {
       if (info.Fields.FirstOrDefault(field => field.Name == callee.Text && IsFunType(field.Type)) is StructField held) {
         return FnValueCall(new Expr($"{receiver.Code}.f_{held.Name}", held.Type), args, scope, at);   // b.onClick(3): a field of a function type (spec 13.3.2)
       }
+      if (info.Fields.FirstOrDefault(field => field.Name == callee.Text && IsCPtr(field.Type) && IsCallbackPointer(PointerOfCPtr(field.Type))) is StructField cb) {
+        // s.onMessage(3): a C function pointer field, read as any pointer field (spec 12.1, 22)
+        return CallbackPointerCall(CPtrRead(StructFieldRead($"({receiver.Code})", cb), cb.Type, callee), args, scope, at);
+      }
       throw Error($"the struct '{info.Name}' has no method '{callee.Text}'", at);
     }
     var overloads = all.Where(fun => !fun.IsStatic).ToList();

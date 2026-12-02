@@ -152,11 +152,22 @@ public sealed partial class CodeGen {
     InterfaceTraits(LibraryBuild!).ForEach(trait => exportedSymbols.Add(trait.TraitSymbol));   // the program uses the descriptor of the library
     classes.Where(cls => cls.IsException).ToList().ForEach(cls => exportedSymbols.Add(cls.ExcDescriptor));   // a program catches them (spec 15.8)
     publicGlobals.ForEach(global => exportedSymbols.Add(global.CName));
+    // the lock of each public global, for a program that reads or writes its fields (spec 15.8, 18.3)
+    var globalLocks = new StringBuilder();
+    foreach (var global in publicGlobals) {
+      exportedSymbols.Add($"df_gle_{global.CName}");
+      exportedSymbols.Add($"df_glx_{global.CName}");
+      globalLocks.Append($"bool df_gle_{global.CName}(bool write, const char* function) {{ return df_gl_enter_raising({LockOf(global)}, write, function); }}\n");
+      globalLocks.Append($"void df_glx_{global.CName}(void) {{ df_gl_exit(); }}\n");
+    }
     publicVars.ForEach(variable => exportedSymbols.Add(globalConsts[variable.Name].CName));
     // the public static fields of its classes: the program reads and writes the variable of the library (spec 15.8)
     classes.ForEach(cls => cls.Fields.Where(field => field.IsStatic && field.Visibility == Vis.Public && !field.Hidden).ToList().ForEach(field => exportedSymbols.Add(field.CName)));
     var sb = new StringBuilder("/* the public functions of the library, exported with its name (spec 15.8) */\n");
-    var traitMethods = InterfaceTraits(LibraryBuild!).SelectMany(InterfaceTraitMethods).Where(f => !f.IsAbstract);   // their default bodies
+    sb.Append(globalLocks);
+    var traitMethods = InterfaceTraits(LibraryBuild!).SelectMany(InterfaceTraitMethods).Where(f => !f.IsAbstract)   // their default bodies
+      .Concat(InterfaceTraits(LibraryBuild!).SelectMany(TraitInitFuns))   // their constructors and atEnd, for the classes of the program
+      .Concat(InterfaceTraits(LibraryBuild!).Where(trait => trait.Dtor is { IsImported: false }).Select(trait => trait.Dtor!));
     foreach (var f in topFuns.Concat(methods).Concat(traitMethods)) {
       string head = Signature(f)["static ".Length..].Replace($" {f.CName}(", $" {ExportName(f)}(");
       var args = f.Params.Select(ParamName).ToList();
@@ -265,6 +276,13 @@ public sealed partial class CodeGen {
       foreach (var method in InterfaceTraitMethods(trait)) {
         tb.Append("  ").Append(TraitMethodLine(method)).Append('\n');
       }
+      // the constructors and the atEnd of the trait: a class of the program that implements it runs them, as a class of the library does
+      foreach (var init in TraitInitFuns(trait)) {
+        tb.Append($"  public {DisplayName(trait.Name)}({string.Join(", ", init.Params.Select(ParamText))}) -> {ExportName(init)}{(PairReturn(init) ? " error" : "")}\n");
+      }
+      if (trait.Dtor != null && !trait.Dtor.IsImported) {
+        tb.Append($"  atEnd -> {ExportName(trait.Dtor)}\n");
+      }
       tb.Append("}\n");
       entries.Add((NsOf(trait.Node.Line), tb.ToString()));
     }
@@ -272,7 +290,7 @@ public sealed partial class CodeGen {
     var structMethods = PublicStructMethods(library);
     foreach (var info in PublicStructs(library)) {
       string layoutTag = info.Layout != null ? $"<{info.Layout}>" : "";
-      var fields = string.Join(",\n", info.Fields.Select(field => $"  {DisplayName(field.Type)}{(field.Buffer is long size ? $"[{size}]" : "")} {field.Name}{(field.Init != null && ConstantText(field.Init) is string text ? " = " + text : "")}"));
+      var fields = string.Join(",\n", info.Fields.Select(field => $"  {DisplayName(IsCPtr(field.Type) ? PointerOfCPtr(field.Type) : field.Type)}{(field.Buffer is long size ? $"[{size}]" : "")} {field.Name}{(field.Init != null && ConstantText(field.Init) is string text ? " = " + text : "")}"));
       var methodLines = string.Concat(structMethods.Where(f => f.Struct == info).Select(f => "\n  " + FunLine(f)));
       entries.Add((NsOf(info.Node.Line), $"public struct{layoutTag} {SourceMap.PrintName(info.Name)} {{\n{fields}{methodLines}\n}}\n"));
     }
@@ -366,7 +384,17 @@ public sealed partial class CodeGen {
         }
       }
     }
-    return "source begin\n" + string.Concat(lines.Values.Select(row => row + "\n")) + "source end\n";   // the braces of a mapping stay inside
+    // the file of the binding and, before each run of lines, the line it starts at: an error in this part names the .dfbind (spec 22)
+    var sb = new StringBuilder($"source begin {System.IO.Path.GetFileName(SourceMap.FullPathOf(variadic[0].Node.Line))}\n");
+    int previous = int.MinValue;
+    foreach (var (key, row) in lines) {
+      if (key != previous + 1) {
+        sb.Append($"source line {SourceMap.RealLine(key)}\n");
+      }
+      sb.Append(row).Append('\n');
+      previous = key;
+    }
+    return sb.Append("source end\n").ToString();   // the braces of a mapping stay inside
   }
 
   // the bit position of a flag of a bitfield (its value is 1 << position)
@@ -425,6 +453,10 @@ public sealed partial class CodeGen {
     if (TasksMode && !f.IsCtor && (taskUnsafeCache ??= TaskUnsafeFuns()).Contains(f)) {
       sb.Append(" taskunsafe");   // it uses what the code of a task cannot see (spec 20.12)
     }
+    var reads = Enumerable.Range(0, f.Params.Count).Where(position => IsArr(f.Params[position].Type) && ParamStaysLocal(f, position)).ToList();
+    if (reads.Count > 0) {
+      sb.Append(" reads ").Append(string.Join(",", reads));   // the array parameters it only reads: the program can lend an owned array (spec 15.8)
+    }
     return sb.ToString();
   }
 
@@ -433,6 +465,10 @@ public sealed partial class CodeGen {
   IEnumerable<FunSig> InterfaceTraitMethods(ClassInfo trait) =>
     funs.Values.SelectMany(list => list).Where(f => f.Class == trait && f.Visibility == Vis.Public && !f.IsInit && !f.IsStaticInit
       && f.LambdaCtx == null && !f.Name.Split('.')[^1].StartsWith("__"));
+
+  // the __tinit functions of a trait of the library: its property initializers and constructors (RegisterTraitInit)
+  List<FunSig> TraitInitFuns(ClassInfo trait) =>
+    funs.TryGetValue(trait.Name + TraitInitSuffix, out var inits) ? inits.Where(init => !init.IsImported).ToList() : new List<FunSig>();
 
   // a method of a trait in the interface: an abstract one, the declaration only (a call goes through the class of the object); one with
   // a body, with its symbol (the default implementation the classes of the trait use)
@@ -457,7 +493,7 @@ public sealed partial class CodeGen {
   }
 
   // a default value written in the interface: literals and enum entries
-  static string? ConstantText(Node n) => n.Kind switch {
+  static string? ConstantText(Node n) => LiftedDefaultText(n) ?? n.Kind switch {
     "Int" or "Real" or "String" or "Char" or "Bool" => n.Text,
     "Null" => "null",
     "Neg" when ConstantText(n.Children[0]) is string inner => "-" + inner,

@@ -1,0 +1,35 @@
+// callbacks (spec 22): csrc/dfcallbacks.c
+Name: dfcallbacks
+binpath: ../../dflibcallbacks/libs
+Namespace: tests.dfcallbacks
+Convention: cdecl
+LibName, win-*, static: dfcallbacks.lib
+LibName, linux-*, static: libdfcallbacks.a
+
+public struct<fixed> Point { r32 x, r32 y }
+
+// the types of the callbacks: the library convention, or the one in brackets
+alias fun i32(i32, i32) as Combine
+alias [stdcall] fun i64(*char, i64) as Visit
+alias fun(r64) as Notify
+alias fun r32(Point) as Measure
+
+native i32 dfc_apply(pointer<Combine> fn, i32 a, i32 b)
+native i32 dfc_each(pointer<Visit> fn, i64 data)
+native dfc_notify(pointer<Notify> fn, r64 value)
+native r32 dfc_measure(pointer<Measure> fn, r32 x, r32 y)
+
+// function pointers from C (spec 22): an addr, cast to a callback pointer in unsafe code; a callback in a struct field
+public struct<fixed> Holder { pointer<Combine> fn, i32 k }
+
+native addr dfc_proc(string name)
+native i32 dfc_run(*Holder h, i32 a)
+public fun i32 r run(Holder h, i32 a) -> r = dfc_run(*h, a)
+native dfc_fill(&*Holder h)
+public fun fill(&Holder h) -> dfc_fill(&*h)
+
+// user data (spec 22): the address of an object, given back to the callback
+alias fun i32(addr, i32) as WithData
+native dfc_set_user(addr p)
+native addr dfc_get_user()
+native i32 dfc_call_with(pointer<WithData> fn, addr data, i32 x)

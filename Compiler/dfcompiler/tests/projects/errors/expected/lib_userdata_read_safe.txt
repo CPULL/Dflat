@@ -1,0 +1,1 @@
+main.df(8): error: (Counter)a reads an address as an object the compiler cannot check: only in unsafe code (unsafe { }, an unsafe function or class) (spec 22)

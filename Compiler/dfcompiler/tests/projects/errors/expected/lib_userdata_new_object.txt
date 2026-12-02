@@ -1,0 +1,1 @@
+main.df(8): error: (addr) of a new object: nothing would keep it alive; keep it in a variable first (spec 22)

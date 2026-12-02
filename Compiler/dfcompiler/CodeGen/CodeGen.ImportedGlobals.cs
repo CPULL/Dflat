@@ -21,6 +21,9 @@ public sealed partial class CodeGen {
       }
       if (IsGlobalDecl(decl)) {
         importedGlobals[name] = (symbol, type);
+        // its fields are used as the fields of a global of the program, under its lock, which its library exports (spec 18.3, 15.8)
+        globals[name] = new GlobalInfo(name, symbol, type, -1, decl) { Imported = true };
+        classGlobals.Append($"extern bool df_gle_{symbol}(bool write, const char* function);\nextern void df_glx_{symbol}(void);\n");
       } else {
         globalConsts[name] = (symbol, type);
         libraryVars.Add(name);   // written as a field: a new value ends the old one (spec 16)
@@ -41,10 +44,6 @@ public sealed partial class CodeGen {
     }
     if (node.Kind == "Name" && importedGlobals.ContainsKey(node.Text!) && !hidden.Contains(node.Text!) && ancestors.Count > 0) {
       var parent = ancestors[^1];
-      if (parent.Kind is "Member" or "SafeMember" && parent.Children[0] == node
-          && !(ancestors.Count >= 2 && ancestors[^2] is { Kind: "Call" } call && call.Children[0] == parent)) {
-        throw NotSupported($"a field of '{node.Text}', a global of a compiled library: call a method of its class (it takes the lock of the global)", parent);
-      }
       if (parent.Kind is "Gift" or "WritableAddressOf" or "Counted" or "WeakOf" or "Finalize" or "Done" or "WritablePointerOf") {
         throw Error($"'{node.Text}' is a global of a library: it is never moved, replaced or ended by the program (spec 18.1)", parent);
       }

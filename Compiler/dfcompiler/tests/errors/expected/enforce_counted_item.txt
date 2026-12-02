@@ -1,0 +1,1 @@
+enforce_counted_item.df(11): error: 'walls[...]' is counted: an enforce takes a variable that holds a usage, &@Sprite x = walls[...], then enforce x { } (spec 12.7, 7.2)

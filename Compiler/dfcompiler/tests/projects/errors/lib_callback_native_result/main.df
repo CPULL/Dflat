@@ -1,0 +1,5 @@
+// a C function gives a function pointer as an addr (spec 22)
+namespace app
+import lib dfcallbacks
+import Root
+Console.log(dfc_get() == null)

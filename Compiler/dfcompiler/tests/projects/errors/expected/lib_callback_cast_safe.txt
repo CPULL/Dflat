@@ -1,0 +1,1 @@
+main.df(5): error: (pointer<Combine>)a makes a function pointer the compiler cannot check: only in unsafe code (unsafe { }, an unsafe function or class) (spec 22)

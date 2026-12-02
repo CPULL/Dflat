@@ -26,3 +26,61 @@ Console.log(dfc_apply(plain, 1, 1))
 Console.log(dfc_each(pointer.to(visit(*char, i64)), 10))
 dfc_notify(pointer.to(notify(r64)), 1.5)
 Console.log(dfc_measure(pointer.to(area(Point)), 3, 4))
+
+// function pointers from C (spec 22)
+pointer<Combine> mul = null
+pointer<Combine> missing = null
+unsafe {
+  mul = (pointer<Combine>)dfc_proc("mul")
+  missing = (pointer<Combine>)dfc_proc("none")
+}
+Console.log(mul(6, 7))
+Console.log(missing == null)
+Console.log(kept(2, 5))                         // a Dflat function through its own callback pointer
+alias fun i32(pointer<Combine>, i32, i32) as Applier
+pointer<Applier> apply = null
+unsafe {
+  apply = (pointer<Applier>)dfc_proc("apply")
+}
+Console.log(apply(mul, 3, 5))                   // a C function that takes a callback, called through a pointer
+unsafe {
+  Holder h = Holder(fn: kept, k: 10)
+  Console.log(run(h, 5))
+  Console.log(h.fn(1, 2))
+  fill(h)
+  Console.log(run(h, 3))
+  Console.log(h.fn(2, 2))
+  Console.log(h.fn == mul)
+}
+
+// lambdas without captures as callbacks, objects as user data (spec 22)
+const i32 FACTOR = 3
+Console.log(dfc_apply(pointer.to((i32 a, i32 b) { a * b * FACTOR }), 2, 3))
+pointer<Combine> sum = pointer.to((i32 a, i32 b) { a + b })
+Console.log(sum(4, 5))
+dfc_notify(pointer.to((r64 v) { Console.log($"lambda {v}") }), 2.5)
+
+class Counter {
+  public i32 total = 0
+  public fun keep(i32 x) { total = x }
+}
+
+fun i32 bump(addr data, i32 x) {
+  unsafe {
+    Counter c = (Counter)data
+    c.keep(x)
+    return c.total
+  }
+  catch Exception { }                           // C cannot receive an exception
+  return 0
+}
+
+Counter counter = Counter()
+Console.log(dfc_call_with(pointer.to(bump(addr, i32)), (addr)counter, 5))
+Console.log(dfc_call_with(pointer.to(bump(addr, i32)), (addr)counter, 7))
+dfc_set_user((addr)counter)
+unsafe {
+  Counter back = (Counter)dfc_get_user()
+  Console.log(back.total)
+}
+Console.log(counter.total)

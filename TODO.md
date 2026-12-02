@@ -13,12 +13,9 @@ Things we should do
 - [not started] Global input system
 
 ### Problems
-- initilalizing a class is way too complicated
-- arrays are a pain to create
 
 
 ### Next build
-
 
 ## Details
 
@@ -29,21 +26,7 @@ The open items of the compiler, moved from Compiler/CompilerStatus.txt (2026-11-
 - All required for the gfx library, in particular the special pointers required by Vulkan. Today we use a temp C lib but we should connect directly to Vulkan lib as soon as possible.
 - Dha Flatty Bird (Code examples): to redo on the new gfx library once it is finished (still old gfx: include=, import gfx)
 
-Left of pointers in arr and persistent arrays (0.0.295, spec 12.1):
-- A persistent local moved away (->names) keeps its entry in persistents: a later release frees a block someone else owns
-- Pointers to pointers to pointers (***T) given to C, and **T as the result of an extern function
-
-Left of tracked structs (0.0.294, spec 12.1):
-- A plain parameter that receives a tracked struct is a copy that is not registered (the spec says copies register)
-- A tracked struct put in a list (add takes ->T) or in the struct literal of another struct that is never placed by = is not registered: its fields are not tracked
-- A compiled library has the hooks only if it declares a tracked struct itself: its arrays, vecs and objects that end do not null the fields of a program
-
 Found while building gfx (2026-11-29):
-- Some ownership checks skip the functions of a compiled library (they look only at functions with a body): fixed for `&@T`, `&%T`, `&T` and `->T` results (0.0.285); the other declaration checks of a library function still to go through
-- Open (spec 22): whether a `.dfpack` also carries the libraries it requires (gfx.dfpack with glfw and gfxcore inside); today they are found by the scan (Sprite2D: libdirs=../../Source and ../../Libs)
-- An error in the C variadic part of a binding (its source block) points to the line of the built `.dflib`, not to the line of the `.dfbind`
-- Libraries/Gfx/Old/Demo/demo.dsprj still writes include= (the old gfx, ignored)
-- (gfx no longer uses counted objects since 2026-11-30) `arr<&@Sprite> walls = arr<&@Sprite>[maze.len]` gives many errors (user, 2026-11-29): to look at with the messages
 
 ### Open items
 
@@ -75,12 +58,10 @@ Nice to have (when there is time)
    [ ] H8 Value parameters of r16, r128 and dec (the types do not exist yet)
    [ ]!! H8 where on "another type expression" (spec 11.3.1 names it, with no example)
  Globals and compiled libraries
-   [ ] H9 Several targets on fields of two globals in one statement
-   [ ] H10 Compiled libraries: the traits of a library class (the accessors of trait properties and groups done 0.0.285), the fields of a library global, non-constant defaults in the interface (tuples of constants done 0.0.288)
    [ ]! H15 global@ (18.9): the lock of a part ranks after the lock of its global (calling the global while holding the lock of one of its parts: raise at once, a compile error when visible); not written in the spec yet
  Pointers and handles
    [ ]!! H11 Pointers to collections, strings, string variables, fields of objects, list items, structs that hold strings or objects; pointers inside collections and tuples; a pointer stored outside a variable; pointer fields; a pointer to a const that is not a literal; bounds in parameter and result types
-   [ ]! H12 Handles inside tuples or collections; the other handle parameter forms
+   [ ]! H12 Handles with a destructor inside tuples or collections; the other handle parameter forms
 
 Not now
    [ ] i128, i256, u128, u256, r16, r128; literals wider than 64 bits

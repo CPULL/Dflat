@@ -1,0 +1,15 @@
+// the arrays a compiled library gives are owned by the program: they end with their variable (spec 15.8, 6.8.1)
+namespace app
+import Root
+import lib maker
+
+fun use() {
+  arr<i32> s = squares(4)
+  arr<string> w = words()
+  Console.log($"{s} {w} {total(s)}")
+}
+
+for i in 0..3 {
+  use()
+}
+Console.log("end")

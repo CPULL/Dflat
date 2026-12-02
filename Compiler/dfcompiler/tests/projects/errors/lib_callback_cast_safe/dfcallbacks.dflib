@@ -1,0 +1,37 @@
+DFLIB {
+ compiler: 0.0.306alpha
+ library: dfcallbacks
+ namespace: tests.dfcallbacks
+ runtime: ptrack
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ binpath: ../../dflibcallbacks/libs
+ LibName, win-*, static: dfcallbacks.lib
+ LibName, linux-*, static: libdfcallbacks.a
+ hidden-native: dfc_fill
+ hidden-native: dfc_run
+}
+namespace tests.dfcallbacks
+alias [cdecl] fun i32(i32, i32) as Combine
+alias [stdcall] fun i64(pointer<char>, i64) as Visit
+alias [cdecl] fun(r64) as Notify
+alias [cdecl] fun r32(Point) as Measure
+public struct<fixed> Point {
+  r32 x,
+  r32 y
+}
+public struct<fixed> Holder {
+  pointer<Combine> fn,
+  i32 k
+}
+public fun i32 dfc_apply(pointer<Combine> fn, i32 a, i32 b) -> f_dfcallbacks_dfx_dfc_apply
+public fun i32 dfc_each(pointer<Visit> fn, i64 data) -> f_dfcallbacks_dfx_dfc_each
+public fun dfc_notify(pointer<Notify> fn, r64 value) -> f_dfcallbacks_dfx_dfc_notify
+public fun r32 dfc_measure(pointer<Measure> fn, r32 x, r32 y) -> f_dfcallbacks_dfx_dfc_measure
+public fun addr dfc_proc(string name) -> f_dfcallbacks_dfx_dfc_proc
+public fun i32 run(Holder h, i32 a) -> f_dfcallbacks_run
+public fun fill(&Holder h) -> f_dfcallbacks_fill
+ids -> df_libids_dfcallbacks
+atLibStart -> df_libstart_dfcallbacks
+atEnd -> df_libend_dfcallbacks

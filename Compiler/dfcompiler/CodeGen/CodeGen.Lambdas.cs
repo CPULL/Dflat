@@ -484,6 +484,7 @@ public sealed partial class CodeGen {
       writingLambdas.Add(n);
     }
     string fnType = MakeFunType(ret, ps.Select(ParamTypeText));
+    lastLambda = (lambda, captures.Count + counted.Count + members.Count == 0);   // a callback takes only one without captures (spec 22)
     NoteLambda(lambda, fnType);   // the function that writes it reaches its body; a call of a function value may reach it (spec 20.12)
     if (!hasContext) {
       return new Expr($"((df_fn){{ (void*){lambda.CName}, NULL }})", fnType);
@@ -846,6 +847,9 @@ public sealed partial class CodeGen {
 
   // a call whose callee is a function value: a variable or parameter of a function type, a lambda, a call that returns one. Null otherwise.
   Expr? TryFnValueCall(Node callee, List<Node> args, Scope scope, Node at) {
+    if (callee.Kind == "Name" && scope.Find(callee.Text!) is VarInfo cbVar && IsCallbackPointer(cbVar.Type)) {
+      return CallbackPointerCall(ExprOf(callee, scope), args, scope, at);   // fp(1, 2): a callback pointer (spec 22)
+    }
     if (callee.Kind == "Name" && scope.Find(callee.Text!) is VarInfo variable && IsFunType(variable.Type)) {
       if (movedVars.TryGetValue(variable, out var movedTo)) {
         throw Error($"'{callee.Text}' was {movedTo}: it cannot be used until it gets a new value (spec 12.4)", callee);
@@ -881,6 +885,9 @@ public sealed partial class CodeGen {
     }
     if (callee.Kind is "Lambda" or "Paren" or "Call" or "Index") {
       var value = ExprOf(callee, scope);
+      if (IsCallbackPointer(value.Type)) {
+        return CallbackPointerCall(value, args, scope, at);   // (cast)(1, 2), f()(1, 2): a callback pointer (spec 22)
+      }
       if (!IsFunType(value.Type)) {
         throw Error($"this {value.Type} is not a function: it cannot be called", at);
       }

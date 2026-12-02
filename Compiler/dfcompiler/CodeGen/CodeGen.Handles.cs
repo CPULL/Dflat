@@ -4,21 +4,26 @@ using dfparser;
 namespace dfcompiler;
 
 // A C handle (spec 22): handle Db addr, handle Buffer u64, handle File i32 invalid -1. In C it is the value of the type it is made of;
-// null is its invalid value. It cannot be copied, only moved (->x), so one owner frees it: when an owned handle ends and it is not null,
-// its freeing function (the fun marked [~T name]) runs and its result is ignored. A plain parameter lends it; ->T name takes it;
-// [~T name] takes it from the caller's variable, which is null after the call.
+// null is its invalid value. A handle with a destructor (the one-parameter fun marked [~T name]) cannot be copied, only moved (->x), so
+// one owner frees it: when an owned handle ends and it is not null, its destructor runs and its result is ignored. A plain parameter
+// lends it; ->T name takes it; [~T name] takes it from the caller's variable, which is null after the call. A handle without a
+// destructor is a plain identifier: copied, compared, kept in collections like a number, never freed by the compiler.
 sealed class HandleInfo {
   public required string Name { get; init; }
   public required string Base { get; init; }      // addr, or an integer type
   public required string Invalid { get; init; }   // the C value of null
   public required Node Node { get; init; }
   public FunSig? Free { get; set; }               // the function with [~T name] (one per handle type)
+  public bool HasDestructor { get; set; }         // a [~T name] function exists: known from the declarations, before the types are used
 }
 
 public sealed partial class CodeGen {
   readonly Dictionary<string, HandleInfo> handles = new();
 
   bool IsHandle(string? type) => type != null && handles.ContainsKey(type);
+
+  // a handle with a destructor: moved only, freed when its owner ends (spec 22)
+  bool IsOwnedHandle(string? type) => type != null && handles.TryGetValue(type, out var handle) && handle.HasDestructor;
 
   // ---------------------------------------------------------------- the declarations
 
@@ -47,6 +52,22 @@ public sealed partial class CodeGen {
       }
       handles[node.Text!] = new HandleInfo { Name = node.Text!, Base = made, Invalid = invalid, Node = node };
     }
+    // the handles with a destructor: fun close([~Db db]) anywhere in the program or the interfaces it imports; [~T] on a function with
+    // more parameters is an error (LinkFreeingFunctions), not a destructor
+    foreach (var fun in program.Children.Where(statement => statement.Kind == "Fun")) {
+      var ps = fun.Children.FirstOrDefault(child => child.Kind == "Params")?.Children ?? new List<Node>();
+      if (ps.Count != 1) {
+        continue;
+      }
+      foreach (var p in ps) {
+        if (p.Children.Any(child => child.Kind == "Frees") && p.Children[0] is { Kind: "Type", Text: string name }) {
+          string shortName = name.Contains('.') ? name[(name.LastIndexOf('.') + 1)..] : name;
+          if (handles.TryGetValue(name, out var marked) || handles.TryGetValue(shortName, out marked)) {
+            marked.HasDestructor = true;
+          }
+        }
+      }
+    }
   }
 
   // [~Db db]: the function that frees a handle, one per handle type (spec 22)
@@ -59,11 +80,14 @@ public sealed partial class CodeGen {
       if (frees.Count > 1) {
         throw Error("a function frees one handle: one parameter [~T name] (spec 22)", f.Node);
       }
+      if (f.Params.Count != 1) {
+        throw Error("a destructor [~T name] has one parameter, the handle: a function that frees it with more parameters is an ordinary function, without [~T] (spec 22)", f.Node);
+      }
       if (!handles.TryGetValue(frees[0].Type, out var handle)) {
         throw Error($"[~T name] marks the handle the function frees: {frees[0].Type} is not a handle (spec 22)", f.Node);
       }
       if (handle.Free != null) {
-        throw Error($"the handle {DisplayName(handle.Name)} already has its freeing function, {handle.Free.Name}: one per handle type (spec 22)", f.Node);
+        throw Error($"the handle {DisplayName(handle.Name)} already has its destructor, {handle.Free.Name}: one per handle type (spec 22)", f.Node);
       }
       handle.Free = f;
     }
@@ -71,11 +95,10 @@ public sealed partial class CodeGen {
 
   // ---------------------------------------------------------------- the end of a handle
 
-  // an owned handle ends: when it is not null its freeing function runs (its result ignored); a freeing function that takes more than the
-  // handle is never called by itself (spec 22)
+  // an owned handle ends: when it is not null its destructor runs (its result ignored) (spec 22)
   string HandleEndCode(string type, string place) {
     var handle = handles[type];
-    if (handle.Free is not FunSig free || free.Params.Count != 1) {
+    if (handle.Free is not FunSig free) {
       return $"{place} = {handle.Invalid};";
     }
     string held = NewTemp();
@@ -87,7 +110,7 @@ public sealed partial class CodeGen {
 
   void EmitHandleDrop(Node s, StringBuilder sb, Scope scope, string pad) {
     // a local always owns its handle (it cannot borrow one: that would be a copy); only a plain parameter is lent
-    if (scope.Find(s.Text!) is VarInfo held && IsHandle(held.Type) && !(held.IsParam && !held.Own)) {
+    if (scope.Find(s.Text!) is VarInfo held && IsOwnedHandle(held.Type) && !(held.IsParam && !held.Own)) {
       sb.Append(pad).Append(HandleEndCode(held.Type, held.CName)).Append('\n');
     }
   }
@@ -100,9 +123,9 @@ public sealed partial class CodeGen {
     var typeNode = decl.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind));
     if (typeNode is { Kind: "Type", Text: "var" }) {
       return decl.Children.FirstOrDefault(child => child.Kind == "Init")?.Children[0] is { Kind: "Call" } call
-        && CalleesOf(call) is { Count: > 0 } callees && callees.All(f => IsHandle(f.Ret));
+        && CalleesOf(call) is { Count: > 0 } callees && callees.All(f => IsOwnedHandle(f.Ret));
     }
-    return typeNode != null && TryResolveType(typeNode) is string type && IsHandle(type);
+    return typeNode != null && TryResolveType(typeNode) is string type && IsOwnedHandle(type);
   }
 
   // ---------------------------------------------------------------- giving and moving
@@ -121,10 +144,10 @@ public sealed partial class CodeGen {
       return HandleMoveOut(inner.Children[0], type, scope, inner);
     }
     if (inner.Kind == "Copy") {
-      throw Error("a handle cannot be copied, only moved with -> (spec 22)", at);
+      throw Error("a handle with a destructor cannot be copied, only moved with -> (spec 22)", at);
     }
     if (inner.Kind is "Name" or "Member" or "Index") {
-      throw Error($"a handle cannot be copied, only moved: write ->{SourceText(inner)} (spec 22)", at);
+      throw Error($"a handle with a destructor cannot be copied, only moved: write ->{SourceText(inner)} (spec 22)", at);
     }
     var value = ExprOf(inner, scope, type);
     if (value.Type == "null") {
@@ -184,7 +207,7 @@ public sealed partial class CodeGen {
 
   // ->x of a handle inside a larger expression (return ->r, ->res)
   Expr? HandleGift(Node gift, Scope scope) {
-    if (HandlePlaceType(gift.Children[0], scope) is string type) {
+    if (HandlePlaceType(gift.Children[0], scope) is string type && IsOwnedHandle(type)) {
       return new Expr(HandleMoveOut(gift.Children[0], type, scope, gift), type, true);
     }
     return null;
@@ -212,7 +235,7 @@ public sealed partial class CodeGen {
 
   // x = open(...), x = ->y, x = null, this.db = ...: the old handle ends, then x owns the new one
   string? HandleAssignCode(Node s, Scope scope) {
-    if (s.Text != "=" || HandlePlaceType(s.Children[0], scope) is not string type) {
+    if (s.Text != "=" || HandlePlaceType(s.Children[0], scope) is not string type || !IsOwnedHandle(type)) {
       return null;
     }
     var targetNode = s.Children[0];
@@ -233,16 +256,16 @@ public sealed partial class CodeGen {
     if (s.Children.Count != 1 || currentRet == null) {
       return null;
     }
-    if (IsHandle(currentRet)) {
+    if (IsOwnedHandle(currentRet)) {
       return HandleGiven(s.Children[0], currentRet, scope, s);
     }
-    if (IsMulti(currentRet) && TupleElems(currentRet).Any(elem => IsHandle(elem.Type)) && s.Children[0].Kind == "Tuple") {
+    if (IsMulti(currentRet) && TupleElems(currentRet).Any(elem => IsOwnedHandle(elem.Type)) && s.Children[0].Kind == "Tuple") {
       var elems = TupleElems(currentRet);
       var values = s.Children[0].Children;
       for (int index = 0; index < Math.Min(elems.Count, values.Count); index++) {
         var value = values[index].Kind == "Named" ? values[index].Children[0] : values[index];
-        if (IsHandle(elems[index].Type) && value.Kind is "Name" or "Member" or "Index" or "Copy") {
-          throw Error($"a handle cannot be copied, only moved: write ->{SourceText(value)} (spec 22)", value);
+        if (IsOwnedHandle(elems[index].Type) && value.Kind is "Name" or "Member" or "Index" or "Copy") {
+          throw Error($"a handle with a destructor cannot be copied, only moved: write ->{SourceText(value)} (spec 22)", value);
         }
       }
     }
@@ -264,6 +287,17 @@ public sealed partial class CodeGen {
       }
       var place = LValue(inner.Children[0], scope);
       return $"({{ {HandleEndCode(param.Type, place.Code)} &({place.Code}); }})";
+    }
+    if (!IsOwnedHandle(param.Type) && !param.Frees) {
+      // a handle without a destructor: a value like a number (spec 22)
+      if (inner.Kind == "Gift") {
+        inner = inner.Children[0];
+      }
+      var plain = ExprOf(inner, scope, param.Type);
+      if (plain.Type != param.Type && plain.Type != "null") {
+        throw Error($"'{param.Name}' takes a {DisplayName(param.Type)}, not {DisplayName(plain.Type)}", arg);
+      }
+      return Convert(plain, param.Type, arg);
     }
     if (param.Frees) {
       if (inner.Kind is "Name" or "Member" && HandlePlaceType(inner, scope) is string) {
@@ -295,7 +329,7 @@ public sealed partial class CodeGen {
 
   // a new handle nobody keeps ends at once (spec 22)
   string? DroppedHandleCode(Expr e) {
-    if (!IsHandle(e.Type)) {
+    if (!IsOwnedHandle(e.Type)) {
       return null;
     }
     string held = NewTemp();
@@ -337,15 +371,15 @@ public sealed partial class CodeGen {
     return new Expr($"({Side(left, leftType)} {n.Text} {Side(right, rightType)})", "bool");
   }
 
-  // the types that cannot hold a handle yet
+  // the types that cannot hold a handle with a destructor yet
   void CheckHandleHolder(string type, Node at) {
     if (handles.Count == 0) {
       return;
     }
-    bool holds = IsTuple(type) && TupleElems(type).Any(elem => IsHandle(elem.Type))
-      || type.Contains('<') && handles.Keys.Any(handle => System.Text.RegularExpressions.Regex.IsMatch(type, $@"[<,]\s*{System.Text.RegularExpressions.Regex.Escape(handle)}\s*[,>]"));
+    bool holds = IsTuple(type) && TupleElems(type).Any(elem => IsOwnedHandle(elem.Type))
+      || type.Contains('<') && handles.Values.Where(handle => handle.HasDestructor).Select(handle => handle.Name).Any(handle => System.Text.RegularExpressions.Regex.IsMatch(type, $@"[<,]\s*{System.Text.RegularExpressions.Regex.Escape(handle)}\s*[,>]"));
     if (holds) {
-      throw NotSupported("a handle inside a tuple or a collection (spec 22)", at);
+      throw NotSupported("a handle with a destructor inside a tuple or a collection (spec 22)", at);
     }
   }
 

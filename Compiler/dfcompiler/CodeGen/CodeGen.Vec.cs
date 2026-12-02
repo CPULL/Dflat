@@ -1288,7 +1288,7 @@ public class set<T> : SetCollection<T> {
       // spec 3.2
       sb.Append($"  for (df_uns i = 0; i < self->{count}; i++) {{ {TupleItemDropHelper(VecElem(cls.Name))}(self->{items}.p[i]); }}\n");
     }
-    if (usesTracked) {
+    if (TrackHooks) {
       sb.Append($"  {TrackedBlockEnd($"self->{items}.p", $"self->{items}.len * sizeof(*self->{items}.p)")}\n");   // tracked pointers into it (spec 12.1)
     }
     sb.Append($"  free(self->{items}.p);\n  self->{items}.p = NULL;\n  self->{items}.len = 0;\n  self->{count} = 0;\n");

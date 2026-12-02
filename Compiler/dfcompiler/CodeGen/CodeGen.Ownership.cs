@@ -393,7 +393,7 @@ public sealed partial class CodeGen {
     }
     foreach (var target in statements.Where(statement => statement.Kind == "MultiAssign" && handles.Count > 0).SelectMany(statement => statement.Children[0].Children)
                .Where(target => target.Kind == "Decl" && target.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind)) is Node typeNode
-                 && TryResolveType(typeNode) is string type && IsHandle(type))) {
+                 && TryResolveType(typeNode) is string type && IsOwnedHandle(type))) {
       owners.Add(target);   // Db db, i32 res = open(...): the handle is the variable's (spec 22)
       drops.Add(HandleDropNode(target.Text!, target));
     }
@@ -714,7 +714,7 @@ public sealed partial class CodeGen {
   // a value that is a new array nobody else holds: a literal, a clone, arr<T>[n], or a call of a function that returns a new array
   bool IsNewArray(Node? value) =>
     value is { Kind: "List" or "Copy" } || value is { Kind: "Index" } && value.Children[0].Kind == "GenericRef"
-    || value is { Kind: "Call" } && CalleesOf(value) is { Count: > 0 } callees && callees.All(ReturnsNewArray)
+    || value is { Kind: "Call" } && CalleesOf(value, true) is { Count: > 0 } callees && callees.All(ReturnsNewArray)   // a library function too: its ->arr<T>
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "Member", Text: "filter" or "map" }   // a.filter(f), a.map(f): a new array (spec 6.6)
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "Member", Text: "toCStr" } && CalleesOf(value).Count == 0   // s.toCStr(): a copy owned by the caller (spec 4.3)
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "GenericRef", Children: [{ Kind: "Member", Text: "transformTo" or "map" }, ..] };   // a.transformTo<arr>(), a.map<U>(f): a new array (spec 6.6)
@@ -815,7 +815,7 @@ public sealed partial class CodeGen {
     if (IsRuntimeCall(call)) {
       return true;   // r.Console.log(a) and the other functions of Root read their arguments (a borrowed read)
     }
-    var callees = CalleesOf(call);
+    var callees = CalleesOf(call, true);   // a function of a compiled library too: its interface says which arrays it only reads
     if (callees.Count == 0 && call.Children[0] is { Kind: "Member", Text: "copyFrom" or "has" or "indexOf" }) {
       return true;   // members of the collections of the compiler that only read the array they are given (spec 6.6)
     }
@@ -838,6 +838,11 @@ public sealed partial class CodeGen {
       return known;
     }
     var param = f.Params[position];
+    if (f.IsImported) {
+      // a function of a compiled library: its interface lists the array parameters it only reads (reads 0,2)
+      return paramStaysLocal[(f, position)] = IsArr(param.Type) && f.Node.Children.FirstOrDefault(child => child.Kind == "ImportedReads") is Node reads
+        && reads.Text!.Split(',').Contains(position.ToString());
+    }
     if (!IsArr(param.Type) || param.IsGift || param.Ref != 0 || param.IsVariadic || f.Node.Children.FirstOrDefault(child => child.Kind == "Block") is not Node body) {
       return paramStaysLocal[(f, position)] = false;
     }
@@ -854,6 +859,9 @@ public sealed partial class CodeGen {
       return known;
     }
     returnsNewArray[f] = false;   // a recursive call is assumed not to
+    if (f.IsImported) {
+      return returnsNewArray[f] = IsArr(f.Ret) && f.Gives.Contains(0);   // a function of a compiled library: its .dflib writes ->arr<T> (spec 15.8)
+    }
     if (f.Node.Line >= LibraryLine && IsArr(f.Ret) && f.Name.Split('.')[^1] is "takeAt" or "replace" or "node_take" or "node_replace") {
       return returnsNewArray[f] = true;   // an item handed out by a collection: the caller owns it (spec 6.8.1)
     }
@@ -1838,6 +1846,10 @@ public sealed partial class CodeGen {
   // a counted object cannot be borrowed (&, plain T) or held by a plain variable or field: it is used through a new usage (spec 12.7)
   void CheckNotBorrowOfCounted(Node value, Scope scope, string target, Node at) {
     if (CountedRef(value, scope) is CountedRefInfo counted && !IsCountedValueRef(counted)) {
+      if (System.Text.RegularExpressions.Regex.IsMatch(target, @"^enforced\d+$")) {
+        // the hidden variable of an enforce expression (CodeGen.EnforceExpr.cs): the message names what the code wrote
+        throw Error($"'{counted.Name}' is counted: an enforce takes a variable that holds a usage, &@{counted.Type} x = {counted.Name}, then enforce x {{ }} (spec 12.7, 7.2)", at);
+      }
       throw Error($"'{counted.Name}' is counted and cannot be borrowed: take another usage with @{counted.Type} {target} = ... (spec 12.7)", at);
     }
   }
@@ -2248,7 +2260,7 @@ public sealed partial class CodeGen {
     foreach (var field in cls.Fields.Where(field => !field.IsStatic && SetOwns(field.Type))) {
       sb.Append($"  {SetDropCode(field.Type, "self->" + field.CName, cls.Node)}\n");   // a set value that owns a string (spec 11.3.6.1)
     }
-    foreach (var field in cls.Fields.Where(field => !field.IsStatic && IsHandle(field.Type))) {
+    foreach (var field in cls.Fields.Where(field => !field.IsStatic && IsOwnedHandle(field.Type))) {
       sb.Append($"  {HandleEndCode(field.Type, "self->" + field.CName)}\n");   // an owned handle (spec 22)
     }
     EmitArrayFieldDrops(cls, sb);   // spec 6.8.1 (CodeGen.ArrOwnership.cs)
@@ -2273,7 +2285,7 @@ public sealed partial class CodeGen {
     // traits' atEnd blocks (the reverse of construction), then the trait properties end. A block that throws does not stop the others
     // (df_dtor_fail)
     sb.Append($"static void df_dropall_{cls.Name}(void* p) {{\n");
-    if (usesTracked) {
+    if (TrackHooks) {
       sb.Append($"  {TrackedBlockEnd("p", $"sizeof({cls.StructName})")}\n");   // the tracked pointers into the object, its tracked fields (spec 12.1)
     }
     for (var c = cls; c != null; c = c.Parent) {

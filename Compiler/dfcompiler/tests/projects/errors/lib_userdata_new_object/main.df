@@ -1,0 +1,8 @@
+// the address of a new object: nothing keeps it alive (spec 22)
+namespace app
+import lib dfcallbacks
+import Root
+class Counter {
+  public i32 total = 0
+}
+dfc_set_user((addr)Counter())

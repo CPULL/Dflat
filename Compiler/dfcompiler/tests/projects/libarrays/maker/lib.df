@@ -1,0 +1,23 @@
+// a library whose functions give new arrays (spec 15.8)
+namespace libs.maker
+
+public fun ->arr<i32> squares(i32 n) {
+  arr<i32> result = arr<i32>[n]
+  for i in 0..n {
+    result[i] = i * i
+  }
+  return result
+}
+
+public fun ->arr<string> words() {
+  return ["one", "two"]
+}
+
+// it only reads the array: its interface says so (reads 0), and the program lends its own array to it
+public fun i32 total(arr<i32> values) {
+  i32 sum = 0
+  for v in values {
+    sum += v
+  }
+  return sum
+}

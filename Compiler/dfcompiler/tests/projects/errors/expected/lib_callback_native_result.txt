@@ -1,0 +1,2 @@
+dfcallbacks.dfbind(30): error: a C function gives a function pointer as an addr: cast it in unsafe code, (pointer<F>)a (spec 22)
+dfcallbacks.dfbind: error: the binding dfcallbacks does not build (spec 22)

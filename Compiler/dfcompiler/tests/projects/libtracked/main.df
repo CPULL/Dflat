@@ -1,0 +1,17 @@
+// a tracked struct points into an array of a compiled library; the array ends in the code of the library (spec 12.1)
+namespace app
+unsafe
+import Root
+import lib store
+
+struct<fixed, tracked> Info {
+  u32 count,
+  pointer<i32> items
+}
+
+Store s = Store()
+Info info = Info(count: 2)
+info.items = pointer.to(s.values)
+Console.log(info.items[0])
+s.reset()
+Console.log(info.items == null)

@@ -29,8 +29,14 @@ public sealed partial class CodeGen {
   // a new node that holds value, not linked yet
   string NewListNode(string type, string node, string value) {
     string nodeType = ListNode(type);
-    return $"{nodeType}* {node} = ({nodeType}*)df_alloc(sizeof({nodeType})); {node}->next = NULL; {node}->value = {value}; ";
+    return $"{nodeType}* {node} = ({nodeType}*)df_alloc(sizeof({nodeType})); {node}->next = NULL; {node}->value = {value}; "
+      + (ListTracks(type) ? $"{TrackedAdoptHelper(ListElem(type))}(&{node}->value); " : "");   // a tracked item registers its fields (spec 12.1)
   }
+
+  // a list of tracked structs: an item registers its fields in its node, and leaves the table when the node is freed (spec 12.1)
+  bool ListTracks(string type) => usesTracked && IsTrackedHolder(ListElem(type));
+
+  string ListNodeEnd(string type, string node) => ListTracks(type) ? $"df_pt_end((void*)&{node}->value, sizeof({node}->value)); " : "";
 
   // the node goes at the end of the list
   string AppendListNode(string list, string type, string node) {
@@ -188,7 +194,7 @@ public sealed partial class CodeGen {
     if (ItemOwnsParts(ListElem(cls.Name))) {
       sb.Append($"    {TupleItemDropHelper(ListElem(cls.Name))}(node->value);\n");   // spec 3.2
     }
-    sb.Append("    free(node);\n    node = after;\n  }\n");
+    sb.Append($"    {ListNodeEnd(cls.Name, "node")}free(node);\n    node = after;\n  }}\n");
     sb.Append($"  self->{first} = NULL;\n  self->{VecField(cls.Name, "last")} = NULL;\n  self->{VecField(cls.Name, "count")} = 0;\n");
   }
 
@@ -297,7 +303,7 @@ public sealed partial class CodeGen {
         string code = head + $"df_uns {position} = {Arg(0, NativeUns)}; {nodeType}* {node} = {l}->{first}; "
           + $"if ({position} == 0) {{ {l}->{first} = {node}->next; if ({l}->{first} == NULL) {{ {l}->{last} = NULL; }} }} "
           + $"else {{ {WalkToNode(l, type, before, $"{position} - 1")}{node} = {before}->next; {before}->next = {node}->next; if ({node} == {l}->{last}) {{ {l}->{last} = {before}; }} }} "
-          + $"{elemType} {taken} = {node}->value; free({node}); {l}->{count} -= 1; {taken}; }})";
+          + $"{elemType} {taken} = {node}->value; {ListNodeEnd(type, node)}free({node}); {l}->{count} -= 1; {taken}; }})";
         return new Expr(code, elem, IsClass(elem) || IsStrItem(elem));
       }
       case "node_indexOf": {
@@ -320,7 +326,7 @@ public sealed partial class CodeGen {
         string code = head + $"{elemType} {value} = {ItemRead(0)}; df_uns {removed} = 0; {nodeType}* {before} = NULL; {nodeType}* {node} = {l}->{first}; "
           + $"while ({node} != NULL) {{ {nodeType}* {after} = {node}->next; "
           + $"if ({same}) {{ if ({before} == NULL) {{ {l}->{first} = {after}; }} else {{ {before}->next = {after}; }} if ({node} == {l}->{last}) {{ {l}->{last} = {before}; }} "
-          + $"{DropListItem(elem, $"{node}->value")}free({node}); {removed}++; }} else {{ {before} = {node}; }} {node} = {after}; }} "
+          + $"{DropListItem(elem, $"{node}->value")}{ListNodeEnd(type, node)}free({node}); {removed}++; }} else {{ {before} = {node}; }} {node} = {after}; }} "
           + $"{l}->{count} -= {removed}; {removed}; }})";
         return new Expr(code, NativeUns);
       }
@@ -669,7 +675,7 @@ public sealed partial class CodeGen {
     sb.Append(LockCheck(held, list.Type));
     sb.Append($"{nodeType}* {before} = NULL; {nodeType}* {node} = {held}->{VecField(list.Type, "first")}; ");
     sb.Append($"for (df_uns {step} = 0; {step} < {start}; {step}++) {{ {before} = {node}; {node} = {node}->next; }} ");
-    sb.Append($"for (df_uns {step} = {start}; {step} < {end}; {step}++) {{ {nodeType}* {after} = {node}->next; {DropListItem(elem, $"{node}->value")}free({node}); {node} = {after}; }} ");
+    sb.Append($"for (df_uns {step} = {start}; {step} < {end}; {step}++) {{ {nodeType}* {after} = {node}->next; {DropListItem(elem, $"{node}->value")}{ListNodeEnd(list.Type, node)}free({node}); {node} = {after}; }} ");
     sb.Append($"if ({before} == NULL) {{ {held}->{VecField(list.Type, "first")} = {node}; }} else {{ {before}->next = {node}; }} ");
     sb.Append($"if ({node} == NULL) {{ {held}->{VecField(list.Type, "last")} = {before}; }} {count} -= {end} - {start}; }})");
     return new Expr(sb.ToString(), "void");
@@ -822,8 +828,8 @@ public sealed partial class CodeGen {
       string index = NewTemp();
       string block = NewTemp();
       sb.Append($"{elemType}* {block} = ({elemType}*)df_calloc({length}, sizeof({elemType})); df_uns {index} = 0; ");
-      sb.Append($"for ({ListNode(original.Type)}* {node} = {s}->{VecField(original.Type, "first")}; {node} != NULL; ) {{ {block}[{index}++] = {node}->value; "
-        + $"{ListNode(original.Type)}* {after} = {node}->next; free({node}); {node} = {after}; }} ");
+      sb.Append($"for ({ListNode(original.Type)}* {node} = {s}->{VecField(original.Type, "first")}; {node} != NULL; ) {{ {block}[{index}] = {node}->value; {(ListTracks(original.Type) ? $"{TrackedAdoptHelper(ListElem(original.Type))}(&{block}[{index}]); " : "")}{index}++; "
+        + $"{ListNode(original.Type)}* {after} = {node}->next; {ListNodeEnd(original.Type, node)}free({node}); {node} = {after}; }} ");
       sb.Append($"{s}->{VecField(original.Type, "first")} = NULL; {s}->{VecField(original.Type, "last")} = NULL; ");
       if (kind == "arr") {
         sb.Append($"{ArrCType(elem)} {result} = {{ {block}, {length} }}; ");

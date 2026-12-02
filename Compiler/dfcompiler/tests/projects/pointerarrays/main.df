@@ -13,6 +13,8 @@ extern fun i32 total_len(**byte names, i32 n)
 extern fun i32 info_total(*InstanceInfo info)
 extern fun keep_names(**byte names, i32 n)
 extern fun i32 kept_total()
+extern fun **byte builtin_names()
+extern fun i32 deep_len(***byte groups, i32 group, i32 item)
 
 fun i32 direct() {
   arr<byte> a = "VK_KHR_surface".toCStr()
@@ -69,4 +71,13 @@ persistents.release(keptNames)
 Console.log("released")
 endedEarly()
 persistents.release(shortLived)
+var builtins = builtin_names()                  // a char** of C: its items are C pointers, unbounded
+addr second = [addr]builtins[1]
+Console.log($"returned by C: {string(second!)}")
+arr<byte> g1 = "one".toCStr()
+arr<byte> g2 = "three".toCStr()
+arr<*byte> groupA = [pointer.to(g1)]
+arr<*byte> groupB = [pointer.to(g1), pointer.to(g2)]
+arr<**byte> groups = [pointer.to(groupA), pointer.to(groupB)]
+Console.log($"a char*** to C: {deep_len(pointer.to(groups), 1, 1)}")
 Console.log("end")

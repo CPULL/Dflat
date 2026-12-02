@@ -6,5 +6,7 @@ replaced item: 5
 kept by C after the function ended: 9
 released
   before is atEnd: 5
+returned by C: beta
+a char*** to C: 5
 end
 ---- exit code 0 ----

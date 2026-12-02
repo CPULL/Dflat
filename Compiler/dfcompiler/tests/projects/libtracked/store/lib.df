@@ -1,0 +1,9 @@
+// a library with no tracked struct: its arrays and objects still end through the hooks (spec 12.1)
+namespace libs.store
+
+public class Store {
+  public arr<i32> values = [4, 5]
+  public fun reset() {
+    values = [0]                                  // the old array ends here, in the code of the library
+  }
+}

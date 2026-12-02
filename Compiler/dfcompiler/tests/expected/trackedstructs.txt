@@ -23,5 +23,14 @@ an arr of tracked structs
   the item after: null
 a field of an object
   in an object: 5
+a parameter
+  the parameter: 8
+  the parameter after its target ended: null
+a struct literal
+  inside a literal: 8
+  inside a literal after: null
+a list
+  an item of a list: 8
+  the list item after: null
 end
 ---- exit code 0 ----

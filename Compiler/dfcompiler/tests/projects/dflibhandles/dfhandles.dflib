@@ -1,19 +1,24 @@
 DFLIB {
- compiler: 0.0.294alpha
+ compiler: 0.0.306alpha
  library: dfhandles
  namespace: tests.dfhandles
- runtime: 
+ runtime: ptrack
  stdlib: 
  source: dfbind
  convention: cdecl
  binpath: libs
  LibName, win-*, static: dfhandles.lib
  LibName, linux-*, static: libdfhandles.a
+ hidden-native: dfh_cmds
+ hidden-native: dfh_devices
+ hidden-native: dfh_free_cmds
 }
 namespace tests.dfhandles
 handle Res addr
 handle Buf u64
 handle Fd i32 invalid -1
+handle Dev addr
+handle Cmd u64
 public fun Res dfh_open(i32 id) -> f_dfhandles_dfx_dfh_open
 public fun i32 dfh_id(Res r) -> f_dfhandles_dfx_dfh_id
 public fun i32 dfh_close(Res r) -> f_dfhandles_dfx_dfh_close
@@ -29,6 +34,12 @@ public fun dfh_file_close(Fd f) -> f_dfhandles_dfx_dfh_file_close
 public fun shut([~Fd f]) -> f_dfhandles_shut
 public fun i32 dfh_files_closed() -> f_dfhandles_dfx_dfh_files_closed
 public fun Res, i32 openWith(i32 id) -> f_dfhandles_openWith
+public fun ->arr<Dev> devices() -> f_dfhandles_devices
+public fun i32 dfh_dev_id(Dev d) -> f_dfhandles_dfx_dfh_dev_id
+public fun ->arr<Cmd> cmds(Dev d, i32 n) -> f_dfhandles_cmds
+public fun i32 freeCmds(Dev d, arr<Cmd> list) -> f_dfhandles_freeCmds
+public fun dfh_destroy(Dev d, Cmd c) -> f_dfhandles_dfx_dfh_destroy
+public fun i32 dfh_cmds_freed() -> f_dfhandles_dfx_dfh_cmds_freed
 ids -> df_libids_dfhandles
 atLibStart -> df_libstart_dfhandles
 atEnd -> df_libend_dfhandles

@@ -1,0 +1,60 @@
+// handles (spec 22): csrc/dfhandles.c counts what is opened and freed
+Name: dfhandles
+binpath: ../../dflibhandles/libs
+Namespace: tests.dfhandles
+Convention: cdecl
+LibName, win-*, static: dfhandles.lib
+LibName, linux-*, static: libdfhandles.a
+
+handle Res addr
+handle Buf u64
+handle Fd i32 invalid -1
+
+native Res dfh_open(i32 id)
+native i32 dfh_id(Res r)
+
+// the freeing function of Res
+native i32 dfh_close(Res r)
+public fun i32 res close([~Res r]) -> res = dfh_close(r)
+
+native i32 dfh_closed()
+native i32 dfh_last()
+
+native Buf dfh_buf(u64 n)
+native dfh_buf_free(Buf b)
+public fun release([~Buf b]) -> dfh_buf_free(b)
+native i32 dfh_bufs_freed()
+
+native Fd dfh_file(i32 ok)
+native dfh_file_close(Fd f)
+public fun shut([~Fd f]) -> dfh_file_close(f)
+native i32 dfh_files_closed()
+
+// a handle and a number as named results
+public fun Res r, i32 code openWith(i32 id) -> {
+  r = dfh_open(id)
+  code = id * 10
+}
+
+// handles without a destructor (spec 22): copied, compared, kept in arrays and collections; freed by explicit calls
+handle Dev addr
+handle Cmd u64
+
+native i32 dfh_devices(&*i32 count, &*Dev out)
+public fun arr<Dev> devs devices() -> {
+  arr<i32> n = arr<i32>[1]
+  dfh_devices(pointer.to(&n), null)
+  devs = arr<Dev>[n[0]]
+  dfh_devices(pointer.to(&n), pointer.to(&devs))
+}
+native i32 dfh_dev_id(Dev d)
+native dfh_cmds(Dev d, i32 n, &*Cmd out)
+public fun arr<Cmd> list cmds(Dev d, i32 n) -> {
+  list = arr<Cmd>[n]
+  dfh_cmds(d, n, pointer.to(&list))
+}
+native i32 dfh_free_cmds(Dev d, i32 n, *Cmd cmds)
+public fun i32 r freeCmds(Dev d, arr<Cmd> list) -> r = dfh_free_cmds(d, (i32)list.len, pointer.to(list))
+native dfh_destroy(Dev d, Cmd c)
+native i32 dfh_cmds_freed()
+public fun destroy(Dev d, [~Cmd c]) -> dfh_destroy(d, c)

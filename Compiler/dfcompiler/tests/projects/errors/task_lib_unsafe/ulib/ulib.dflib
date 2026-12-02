@@ -1,8 +1,8 @@
 DFLIB {
- compiler: 0.0.294alpha
+ compiler: 0.0.306alpha
  library: ulib
  namespace: tests.ulib
- runtime: tasks
+ runtime: ptrack,tasks
  stdlib: 
 }
 namespace tests.ulib

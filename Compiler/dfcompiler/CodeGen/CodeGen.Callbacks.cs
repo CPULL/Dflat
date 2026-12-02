@@ -156,8 +156,8 @@ public sealed partial class CodeGen {
       if (p.StartsWith("->") || p.StartsWith('&') || IsCountedType(p) || IsWeakType(p)) {
         throw Error($"the parameters of a callback are plain C values, not {DisplayName(p)} (spec 22)", at);
       }
-      if (IsPointer(p) && !IsCallbackPointer(p)) {
-        continue;
+      if (IsPointer(p)) {
+        continue;   // a pointer, a callback pointer too: C gives its address
       }
       if (!IsCallbackValue(p)) {
         throw Error(p == "char"
@@ -263,6 +263,96 @@ public sealed partial class CodeGen {
     return new Expr($"(({cType}){{ (df_cbfn*)(void*){wrapper}, (df_cbfn*)(void*){wrapper}, 1, NULL }})", type);
   }
 
+  (FunSig Sig, bool CaptureFree)? lastLambda;   // the last lambda LambdaExpr made
+
+  // pointer.to((i32 a, i32 b) { a * b }): a lambda without captures (constants and enums are not captures) as a callback; its result
+  // type comes from the callback type expected (a parameter, a typed variable), void without one (spec 22)
+  Expr LambdaPointer(Node lambdaNode, Scope scope, string? expected) {
+    string? wantedFun = expected != null && IsCallbackPointer(expected) ? CallbackParts(PointedType(expected)).Fun : null;
+    callbackSignatureDepth++;
+    try {
+      lastLambda = null;
+      LambdaExpr(lambdaNode, scope, wantedFun);
+    } finally {
+      callbackSignatureDepth--;
+    }
+    var (f, captureFree) = lastLambda!.Value;
+    if (!captureFree) {
+      throw Error("a lambda with captures cannot be a callback: its body uses only its parameters, constants and enums; C reaches the data of the program through the user data, (addr)obj (spec 22)", lambdaNode);
+    }
+    foreach (var p in f.Params) {
+      if (p.Ref == 2 || p.IsWritable || p.IsWeak || p.IsVariadic || p.IsGift && Giftable(p.Type)) {
+        throw Error($"'{p.Name}' is not a plain parameter: C gives a callback plain values (spec 22)", lambdaNode);
+      }
+    }
+    string fun = MakeFunType(f.Ret, f.Params.Select(p => p.Type));
+    CheckCallbackSignature(fun, lambdaNode);
+    string convention = "cdecl";
+    if (expected != null && IsCallbackPointer(expected) && CallbackParts(PointedType(expected)) is var wanted && wanted.Fun == fun) {
+      convention = wanted.Convention;
+    }
+    string pointee = $"[{convention}]{fun}";
+    NoteCallbackDisplay(pointee, FunDisplay(fun));
+    string type = PointerType(pointee, false);
+    string wrapper = CallbackWrapper(f, pointee);
+    return new Expr($"(({CType(type)}){{ (df_cbfn*)(void*){wrapper}, (df_cbfn*)(void*){wrapper}, 1, NULL }})", type);
+  }
+
+  // (addr)obj: the address of an object, for C to give back as user data (safe); (T)a: an addr read as the object T, only in unsafe code.
+  // The object is not owned by what the cast gives: keeping it alive while C holds the address is the job of the program (spec 22)
+  Expr? UserDataCast(Expr e, string to, Node n) {
+    if (to == "addr" && IsClass(e.Type)) {
+      if (IsCountedType(e.Type) || IsWeakType(e.Type)) {
+        throw Error($"(addr) takes a plain object, not {DisplayName(e.Type)} (spec 22)", n);
+      }
+      if (e.Fresh) {
+        throw Error("(addr) of a new object: nothing would keep it alive; keep it in a variable first (spec 22)", n);
+      }
+      return new Expr($"((void*)({e.Code}))", "addr");
+    }
+    if (e.Type == "addr" && IsClass(to)) {
+      if (IsCountedType(to) || IsWeakType(to)) {
+        throw Error($"an addr is read as a plain object, not {DisplayName(to)} (spec 22)", n);
+      }
+      if (!InUnsafe && !LibraryCode) {
+        throw Error($"({DisplayName(to)})a reads an address as an object the compiler cannot check: only in unsafe code (unsafe {{ }}, an unsafe function or class) (spec 22)", n);
+      }
+      return new Expr($"(({CType(to)})({e.Code}))", to);
+    }
+    return null;
+  }
+
+  // (pointer<Proc>)a: the addr of a C function becomes a callback pointer, only in unsafe code: the signature cannot be checked (spec 22)
+  Expr CallbackFromAddr(Expr e, string to, Node n) {
+    if (!InUnsafe && !LibraryCode) {
+      throw Error($"({DisplayName(to)})a makes a function pointer the compiler cannot check: only in unsafe code (unsafe {{ }}, an unsafe function or class) (spec 22)", n);
+    }
+    string temp = NewTemp();
+    return new Expr($"({{ df_cbfn* {temp} = (df_cbfn*)(void*)({e.Code}); ({CType(to)}){{ {temp}, {temp}, {temp} ? 1 : 0, NULL }}; }})", to);
+  }
+
+  // fp(1, 2): a call through a callback pointer, with the convention and the C types of its type; a null one raises NullPointerException
+  Expr CallbackPointerCall(Expr callee, List<Node> args, Scope scope, Node at) {
+    string pointee = PointedType(callee.Type);
+    var (ret, types) = FunParts(CallbackParts(pointee).Fun);
+    if (args.Any(arg => arg.Kind == "Named")) {
+      throw Error("a callback pointer takes its arguments by position", at);
+    }
+    if (args.Count != types.Count) {
+      throw Error($"this callback takes {types.Count} argument{(types.Count == 1 ? "" : "s")}, not {args.Count} ({DisplayName(callee.Type)})", at);
+    }
+    var codes = new List<string>();
+    for (int i = 0; i < args.Count; i++) {
+      var value = ExprOf(args[i], scope, types[i]);
+      string code = Convert(value, types[i], args[i]);
+      codes.Add(IsPointer(types[i]) ? $"({CallbackCParam(types[i])})({code}).cur" : code);
+    }
+    codes = ArgsInOrder(args.Cast<Node?>().ToList(), codes, out string prefix);
+    string temp = NewTemp();
+    string call = $"(({CallbackFnType(pointee)})(void*){temp}.cur)({string.Join(", ", codes)})";
+    return new Expr($"({{ {prefix}{CType(callee.Type)} {temp} = {callee.Code}; if (!{temp}.cur) {{ df_raise(&df_desc_NullPointerException, {fn!.NameConst}); {RaiseJump} }} {call}; }})", ret);
+  }
+
   // the C function C calls: the convention and the C types of the callback, a call of the Dflat function inside
   string CallbackWrapper(FunSig f, string pointee) {
     if (callbackWrapperNames.TryGetValue((f.CName, pointee), out var known)) {
@@ -288,10 +378,18 @@ public sealed partial class CodeGen {
       }
     }
     string cRet = ret == "void" ? "void" : CType(ret);
-    string call = $"{f.CName}({string.Join(", ", args)})";
+    bool lambda = f.LambdaCtx != null;
+    string call = lambda ? $"{f.CName}({string.Join(", ", args.Prepend("NULL"))})" : $"{f.CName}({string.Join(", ", args)})";   // a lambda: no context
     var sb = new StringBuilder();
     sb.Append($"static {cRet} {keyword}{name}({(cParams.Count == 0 ? "void" : string.Join(", ", cParams))}) {{\n");
-    if (PairReturn(f)) {
+    if (lambda) {
+      // a lambda always returns its exception; C cannot receive one: a silent one stops here (spec 15.4), any other is unhandled
+      if (ret == "void") {
+        sb.Append($"  df_exception* e = {call};\n  if (e) {{ if (e->descriptor->silent) {{ df_exc_release(e); }} else {{ df_panic_unhandled(e); }} }}\n");
+      } else {
+        sb.Append($"  {ResultPair(cRet)} r = {call};\n  if (r.err) {{ if (r.err->descriptor->silent) {{ df_exc_release(r.err); }} else {{ df_panic_unhandled(r.err); }} }}\n  return r.value;\n");
+      }
+    } else if (PairReturn(f)) {
       // only a silent exception can come out (the others are a compile error): it stops here, as at any caller (spec 15.4)
       if (ret == "void") {
         sb.Append($"  df_exception* e = {call};\n  if (e) {{ df_exc_release(e); }}\n");

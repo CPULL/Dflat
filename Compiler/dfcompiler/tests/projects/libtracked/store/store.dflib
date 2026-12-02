@@ -1,0 +1,17 @@
+DFLIB {
+ compiler: 0.0.306alpha
+ library: store
+ namespace: libs.store
+ runtime: arriter,ptrack
+ stdlib: 
+}
+namespace libs.store
+class Store -> df_cls_libs__store__Store {
+  layout-win-x64: { const df_class* cls; df_arr_i32 m_values; }
+  public arr<i32> values
+  public fun reset() -> f_store_Store_reset
+  public Store() -> f_store_Store
+}
+ids -> df_libids_store
+atLibStart -> df_libstart_store
+atEnd -> df_libend_store

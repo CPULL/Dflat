@@ -1,0 +1,9 @@
+// an addr is read as an object only in unsafe code (spec 22)
+namespace app
+import lib dfcallbacks
+import Root
+class Counter {
+  public i32 total = 0
+}
+Counter back = (Counter)dfc_get_user()
+Console.log(back.total)

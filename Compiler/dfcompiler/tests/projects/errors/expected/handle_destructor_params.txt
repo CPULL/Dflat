@@ -1,0 +1,2 @@
+dfhandles.dfbind(60): error: a destructor [~T name] has one parameter, the handle: a function that frees it with more parameters is an ordinary function, without [~T] (spec 22)
+dfhandles.dfbind: error: the binding dfhandles does not build (spec 22)

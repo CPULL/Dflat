@@ -1,0 +1,37 @@
+DFLIB {
+ compiler: 0.0.306alpha
+ library: shapes
+ namespace: libs.shapes
+ runtime: ptrack
+ stdlib: 
+}
+namespace libs.shapes
+class Circle : Shape -> df_cls_libs__shapes__Circle {
+  layout-win-x64: { const df_class* cls; df_string t_Shape_name; int32_t t_Shape_sides; double m_r; }
+  public r64 r
+  public fun r64 area() -> f_shapes_Circle_area
+  public Circle(r64 radius) -> f_shapes_Circle error
+}
+class Counter -> df_cls_libs__shapes__Counter {
+  layout-win-x64: { const df_class* cls; int32_t m_count; }
+  public i32 count
+  public fun bump() -> f_shapes_Counter_bump error
+  public fun add(i32 by = libs.shapes.dflt1_Counter_add_by()) -> f_shapes_Counter_add error
+  public Counter() -> f_shapes_Counter
+}
+trait Shape -> df_trait_Shape {
+  public string name
+  public i32 sides property R
+  public fun i32 get_sides() -> f_shapes_Shape_get_sides
+  unrestricted fun r64 area()
+  unrestricted fun ->string describe() -> f_shapes_Shape_describe
+  public Shape() -> f_shapes_Shape___tinit
+  atEnd -> f_shapes_Shape___tdtor
+}
+public global Counter tally -> gl_shapes_tally lock 0
+public fun i32 scaled(i32 x, i32 k = libs.shapes.dflt2_scaled_k()) -> f_shapes_scaled
+public fun i32 dflt1_Counter_add_by() -> f_shapes_dflt1_Counter_add_by
+public fun i32 dflt2_scaled_k() -> f_shapes_dflt2_scaled_k
+ids -> df_libids_shapes
+atLibStart -> df_libstart_shapes
+atEnd -> df_libend_shapes

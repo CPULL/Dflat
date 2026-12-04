@@ -16,6 +16,7 @@ Things we should do
 
 
 ### Next build
+i32 amount; bool b = i32.tryParse("123", amount) does not work
 
 ## Details
 

@@ -1,0 +1,376 @@
+namespace maze.generator
+
+import root
+alias Console.log as log
+
+struct Pt {
+	i32 x,
+	i32 y
+}
+
+class MazeGenerator(i32 w, i32 h) {
+	public arr<char>[w*h] maze
+	arr<i32>[w*h] stackX
+	arr<i32>[w*h] stackY
+	i32 stackTop = -1
+
+	// --- Character / A* walker state ---
+	public i32 charX = 1
+	public i32 charY = 1
+	char lastGlyph = 'ᗧ'
+
+	// A* scratch: dense per-cell grids stay fixed-size arrays (one slot per
+	// maze cell is the natural fit). The open set and the path are variable
+	// length, so they are vec<Pt> instead.
+	arr<i32>[w*h] cameFrom
+	arr<i32>[w*h] gScore
+	arr<bool>[w*h] closed
+	arr<bool>[w*h] openSet
+
+	vec<Pt> openList = []
+	vec<Pt> path = []
+
+	i32 destX = 1
+	i32 destY = 1
+
+	public fun init() {
+		for i=0..w*h {
+			maze[i] = '#'
+		}
+
+    stackTop = 0
+    stackX[0] = 1
+    stackY[0] = 1
+    maze[index(1,1)] = ' '
+		print()
+	}
+	
+	public fun i32 index(i32 x, i32 y) {
+    return y * w + x
+	}
+	
+	public fun bool isInside(i32 x, i32 y) {
+    return x > 0 && x < w-1 && y > 0 && y < h-1
+	}
+
+	public fun bool isWalkable(i32 x, i32 y) {
+		return isInside(x, y) && maze[index(x, y)] != '#'
+	}
+	
+	public fun print() {
+		Console.clear()
+		for y=0..h {
+			string line = ""
+			for x=0..w {
+				line += maze[x+w*y]
+			}
+			Console.log(line)
+		}
+	}
+	
+	fun update(i32 x, i32 y, char c) {
+		Console.moveCursor(x, y)
+		Console.print(c)
+		Root.Time.sleep(2)
+	}
+	
+	fun walk(i32 x, i32 y, char c) {
+		Console.moveCursor(x, y)
+		Console.print(c)
+		Root.Time.sleep(25)
+	}
+	
+	public fun generate() {
+    stackTop = 0
+    stackX[0] = 1
+    stackY[0] = 1
+    maze[index(1, 1)] = ' '
+
+    while stackTop >= 0 {
+        i32 x = stackX[stackTop]
+        i32 y = stackY[stackTop]
+
+        i32 count = 0
+
+        // Count available neighbours
+        if x + 2 < w-1 && maze[index(x+2, y)] == '#' {
+            count += 1
+        }
+        if x - 2 > 0 && maze[index(x-2, y)] == '#' {
+            count += 1
+        }
+        if y + 2 < h-1 && maze[index(x, y+2)] == '#' {
+            count += 1
+        }
+        if y - 2 > 0 && maze[index(x, y-2)] == '#' {
+            count += 1
+        }
+
+        if count == 0 {
+            stackTop -= 1
+        } else {
+            i32 pick = (i32)Root.Random.int(1, count)
+            i32 direction = 0
+
+            // Select a random available neighbour
+            if x + 2 < w-1 && maze[index(x+2, y)] == '#' {
+                direction += 1
+                if direction == pick {
+                    maze[index(x+1, y)] = ' '
+                    maze[index(x+2, y)] = ' '
+                    stackTop += 1
+                    stackX[stackTop] = x+2
+                    stackY[stackTop] = y
+										update(x+1, y, ' ')
+										update(x+2, y, ' ')
+                }
+            }
+
+            if x - 2 > 0 && maze[index(x-2, y)] == '#' {
+                direction += 1
+                if direction == pick {
+                    maze[index(x-1, y)] = ' '
+                    maze[index(x-2, y)] = ' '
+                    stackTop += 1
+                    stackX[stackTop] = x-2
+                    stackY[stackTop] = y
+										update(x-1, y, ' ')
+										update(x-2, y, ' ')
+                }
+            }
+
+            if y + 2 < h-1 && maze[index(x, y+2)] == '#' {
+                direction += 1
+                if direction == pick {
+                    maze[index(x, y+1)] = ' '
+                    maze[index(x, y+2)] = ' '
+                    stackTop += 1
+                    stackX[stackTop] = x
+                    stackY[stackTop] = y+2
+										update(x, y+1, ' ')
+										update(x, y+2, ' ')
+                }
+            }
+
+            if y - 2 > 0 && maze[index(x, y-2)] == '#' {
+                direction += 1
+                if direction == pick {
+                    maze[index(x, y-1)] = ' '
+                    maze[index(x, y-2)] = ' '
+                    stackTop += 1
+                    stackX[stackTop] = x
+                    stackY[stackTop] = y-2
+										update(x, y-1, ' ')
+										update(x, y-2, ' ')
+								}
+            }
+        }
+    }
+	}
+	
+	public fun makeHoles() {
+		i32 tries = 2000
+		for i=0..32 {
+			bool miss = true
+			while miss && tries > 0 {
+				i32 x = (i32)Root.Random.int(1, w-1)
+				i32 y = (i32)Root.Random.int(1, h-2)
+				if maze[x + w*y] == '#' {
+					if maze[(x+1) + w*y] == '#' && maze[(x-1) + w*y] == '#' && maze[x + w*(y+1)] == ' ' && maze[x + w*(y-1)] == ' ' {
+						miss = false
+						maze[x + w*y] = ' '
+						update(x, y, ' ')
+					}
+					else if maze[(x+1) + w*y] == ' ' && maze[(x-1) + w*y] == ' ' && maze[x + w*(y+1)] == '#' && maze[x + w*(y-1)] == '#' {
+						miss = false
+						maze[x + w*y] = ' '
+						update(x, y, ' ')
+					}
+				}
+				tries--
+			}
+		}
+	}
+
+	// --- Heuristic: Manhattan distance ---
+	fun i32 heuristic(i32 ax, i32 ay, i32 bx, i32 by) {
+		i32 dx = ax - bx
+		i32 dy = ay - by
+		if dx < 0 { dx = -dx }
+		if dy < 0 { dy = -dy }
+		return dx + dy
+	}
+
+	// Pop the open-node with the lowest fScore (gScore + heuristic to goal).
+	// Removes it from openList and returns it.
+	fun Pt popBest(i32 goalX, i32 goalY) {
+		u64 bestI = 0
+		Pt best = openList[0]
+		i32 bestF = gScore[index(best.x, best.y)] + heuristic(best.x, best.y, goalX, goalY)
+
+		for i=1..openList.len {
+			Pt candidate = openList[i]
+			i32 f = gScore[index(candidate.x, candidate.y)] + heuristic(candidate.x, candidate.y, goalX, goalY)
+			if f < bestF {
+				bestF = f
+				bestI = i
+				best = candidate
+			}
+		}
+
+		openList.removeAt(bestI)
+		return best
+	}
+
+	// A* search from (sx, sy) to (gx, gy). Returns true if a path was found,
+	// filling `path` (start cell EXCLUDED, goal cell included, in order).
+	public fun bool findPath(i32 sx, i32 sy, i32 gx, i32 gy) {
+		for i=0..w*h {
+			closed[i] = false
+			openSet[i] = false
+			gScore[i] = 2147483647
+			cameFrom[i] = -1
+		}
+
+		i32 startNode = index(sx, sy)
+		i32 goalNode = index(gx, gy)
+
+		gScore[startNode] = 0
+		openList.clear()
+		openList.add(Pt(sx, sy))
+		openSet[startNode] = true
+
+		while openList.len > 0 {
+			Pt current = popBest(gx, gy)
+			i32 currentNode = index(current.x, current.y)
+			openSet[currentNode] = false
+
+			if currentNode == goalNode {
+				// reconstruct path (excluding start), then reverse it
+				path.clear()
+				i32 node = currentNode
+				while node != startNode {
+					path.add(Pt(node % w, node / w))
+					node = cameFrom[node]
+				}
+				path.reverse()
+				return true
+			}
+
+			closed[currentNode] = true
+
+			// 4-directional neighbours
+			for d=0..4 {
+				i32 nx = current.x
+				i32 ny = current.y
+				if d == 0 { nx = current.x + 1 }
+				if d == 1 { nx = current.x - 1 }
+				if d == 2 { ny = current.y + 1 }
+				if d == 3 { ny = current.y - 1 }
+
+				if !isWalkable(nx, ny) {
+					continue
+				}
+
+				i32 neighbour = index(nx, ny)
+				if closed[neighbour] {
+					continue
+				}
+
+				i32 tentativeG = gScore[currentNode] + 1
+				if tentativeG < gScore[neighbour] {
+					cameFrom[neighbour] = currentNode
+					gScore[neighbour] = tentativeG
+					if !openSet[neighbour] {
+						openSet[neighbour] = true
+						openList.add(Pt(nx, ny))
+					}
+				}
+			}
+		}
+
+		path.clear()
+		return false
+	}
+
+	// Find a random walkable cell, different from (avoidX, avoidY). Result in destX/destY.
+	fun findRandomWalkable(i32 avoidX, i32 avoidY) {
+		i32 x = avoidX
+		i32 y = avoidY
+		while x == avoidX && y == avoidY {
+			x = (i32)Root.Random.int(1, w-2)
+			y = (i32)Root.Random.int(1, h-2)
+			if !isWalkable(x, y) {
+				x = avoidX
+				y = avoidY
+			}
+		}
+		destX = x
+		destY = y
+	}
+
+	// Draw the whole current path as dots (not including the character's own cell).
+	fun drawPath() {
+		for Pt p in path {
+			update(p.x, p.y, '.')
+		}
+	}
+
+	// Walk the character along the already-computed path, one cell at a time,
+	// erasing the '.' as it passes and switching the left/right glyph.
+	fun walkPath() {
+		for Pt p in path {
+			if p.x > charX {
+				lastGlyph = 'ᗧ'
+			} else if p.x < charX {
+				lastGlyph = 'ᗤ'
+			}
+			// up/down movement: keep lastGlyph as-is
+
+			// clear old position back to open floor
+			maze[index(charX, charY)] = ' '
+			update(charX, charY, ' ')
+
+			charX = p.x
+			charY = p.y
+
+			// moving onto the new cell clears any '.' there and draws the character
+			maze[index(charX, charY)] = lastGlyph
+			walk(charX, charY, lastGlyph)
+		}
+	}
+
+	// Walk forever: pick a random destination, pathfind to it, draw the path,
+	// then walk it. Repeat.
+	public fun walkForever() {
+		while true {
+			findRandomWalkable(charX, charY)
+			if findPath(charX, charY, destX, destY) {
+				drawPath()
+				walkPath()
+			}
+		}
+	}
+}
+
+
+
+// ᗤ ᗧ
+
+fun main(arr<string> args) {
+	i32 w = 100
+	i32 h = 25
+
+	if args.len > 2 {
+		w = i32.parse(args[1], 100)
+		h = i32.parse(args[2], 25)
+	}
+	MazeGenerator g = MazeGenerator(w, h)
+	g.init()
+	g.generate()
+	g.makeHoles()
+	g.charX = 1
+	g.charY = 1
+	g.walkForever()
+}
+

@@ -1,11 +1,6 @@
 Compiler version 0.0.310 alpha for version 0.0.42 of the specs 2026/12/04
 
 Changes from the previous version -----------------------
-- An array of the program given with & to a function of a compiled library stays owned by its variable (it was refused)
-- gfx: fonts from TTF data (GfxCtx.loadFont, Font, FontCoords) and labels (Label, addLabel), on gfxcore with stb_truetype
-- T.tryParse with a third argument that is not a string: the error says it is the format and that a default goes with parse(text, default)
-- struct<simd> (spec 11.1.5.6): 2 to 4 r32 or r64 fields, aligned to its size; + - * / with vectors and with one value, unary -, sum(), as clang vectors (SSE / NEON); gfx Vec2 is a struct<simd>
-- null in the pointer fields of a struct<fixed> / struct<compact> (it was refused); pointer<pointer<T>> fields checked (the char** lists of C)
 
 Done -----------------------
 

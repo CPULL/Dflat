@@ -199,7 +199,9 @@ public sealed partial class CodeGen {
         ? $"  {cType} f_{field.Name}[{length}];\n"
         : $"  {cType} f_{field.Name};\n");
     }
-    string typedef = $"typedef struct {info.CName} {{\n{fields}}} {info.CName};\n";
+    // <simd>: aligned to its size, the next power of two (spec 11.1.5.6): a Vec3 of r32 takes 16 bytes
+    string aligned = info.Layout == "simd" ? $"__attribute__((aligned({SimdBytes(info)}))) " : "";
+    string typedef = $"typedef struct {aligned}{info.CName} {{\n{fields}}} {info.CName};\n";
     // <compact>: no alignment, every field at its own size (spec 11.1.5.6)
     typeDefs.Append(info.Layout == "compact" ? $"#pragma pack(push, 1)\n{typedef}#pragma pack(pop)\n\n" : typedef + "\n");
     info.Emitting = false;
@@ -597,6 +599,9 @@ public sealed partial class CodeGen {
     }
     if (callee.Text == "offset" && !funs.ContainsKey(info.Name + ".offset")) {
       return StructOffset(info, args, at);   // s.offset(x) (spec 11.1.5.6)
+    }
+    if (callee.Text == "sum" && info.Layout == "simd" && !funs.ContainsKey(info.Name + ".sum")) {
+      return SimdSum(info, receiver, args, at);   // v.sum(): the fields added together (spec 11.1.5.6)
     }
     if (!funs.TryGetValue(info.Name + "." + callee.Text, out var all)) {
       if (info.Fields.FirstOrDefault(field => field.Name == callee.Text && IsFunType(field.Type)) is StructField held) {

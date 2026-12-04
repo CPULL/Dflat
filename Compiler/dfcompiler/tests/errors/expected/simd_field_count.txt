@@ -1,0 +1,1 @@
+simd_field_count.df(1): error: a struct<simd> has 2, 3 or 4 fields, not 5 (spec 11.1.5.6)

@@ -21,3 +21,10 @@ public fun i32 total(arr<i32> values) {
   }
   return sum
 }
+
+// it writes into the array of its caller: a local array of the program stays its owner (spec 13.1, 6.8.1)
+public fun fill(&arr<i32> values, i32 v) {
+  for i in 0..values.len {
+    values[i] = v + (i32)i
+  }
+}

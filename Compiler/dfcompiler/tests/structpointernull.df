@@ -1,0 +1,32 @@
+namespace structpointernull
+import Root
+
+// null in the pointer fields of a struct<fixed> (spec 12.1: pointers are nullable), pointer<pointer<u8>> fields (char** lists of C)
+struct<fixed> AppInfo {
+  u32 sType,
+  pointer<u8> name,
+  u32 version
+}
+struct<fixed> CreateInfo {
+  u32 sType,
+  pointer<AppInfo> app,
+  u32 count,
+  pointer<pointer<u8>> names
+}
+fun main() {
+  unsafe {
+    AppInfo a = AppInfo(1, null, 7)
+    Console.log($"{a.name == null} {a.name != null}")
+    arr<AppInfo> infos = [AppInfo(1, null, 7)]
+    CreateInfo c = CreateInfo(2, pointer.to(infos), 0, null)
+    Console.log($"{c.count} {c.app[0].version} {c.names == null} {c.app == null}")
+    c.app = null
+    Console.log($"{c.app == null}")
+    CreateInfo z = CreateInfo()
+    Console.log($"{z.app == null} {z.names == null}")
+    arr<u8> text = [65, 66, 0]
+    arr<pointer<u8>> list = [pointer.to(text)]
+    c.names = pointer.to(list)
+    Console.log($"{c.names == null} {c.names[0][1]}")
+  }
+}

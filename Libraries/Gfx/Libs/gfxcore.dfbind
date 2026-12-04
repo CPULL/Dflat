@@ -23,6 +23,14 @@ native i32 gfxc_texture_create(*u8 pixels, u32 width, u32 height, i32 nearest)
 public fun i32 id textureCreate(arr<byte> pixels, u32 width, u32 height, bool nearest) -> id = gfxc_texture_create(pointer.to(pixels), width, height, (i32)nearest)
 native gfxc_texture_destroy(i32 texture)
 
+// a font atlas from a TTF in memory (gfxcore.h tells the layout of metrics and line)
+native i32 gfxc_font_create(*u8 ttf, u32 ttfSize, r32 pixelHeight, *u32 codepoints, u32 count, i32 nearest, &*r32 metrics, &*r32 line, &*u32 width, &*u32 height)
+public fun i32 id, u32 width, u32 height fontCreate(arr<byte> ttf, r32 pixelHeight, arr<u32> codepoints, bool nearest, &arr<r32> metrics, &arr<r32> line) -> {
+  id = gfxc_font_create(pointer.to(ttf), (u32)ttf.len, pixelHeight, pointer.to(codepoints), (u32)codepoints.len, (i32)nearest, pointer.to(&metrics), pointer.to(&line), =width, =height)
+}
+native *char gfxc_font_name(*u8 ttf, u32 ttfSize)
+public unsafe fun string n fontName(arr<byte> ttf) -> n = string(gfxc_font_name(pointer.to(ttf), (u32)ttf.len)!)
+
 native i32 gfxc_frame_begin(i32 window, r32 r, r32 g, r32 b, r32 a)
 native i32 gfxc_frame_size(i32 window, &*u32 width, &*u32 height)
 public fun u32 width, u32 height frameSize(i32 window) -> gfxc_frame_size(window, =width, =height)

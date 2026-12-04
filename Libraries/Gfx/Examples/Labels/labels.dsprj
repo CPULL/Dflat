@@ -1,0 +1,4 @@
+name=Labels
+source=main.df
+libdirs=../../Source
+libdirs=../../Libs

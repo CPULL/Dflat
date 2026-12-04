@@ -1,0 +1,3 @@
+struct<simd> Vec2 { r32 x, r32 y }
+Vec2 v = Vec2(1, 2)
+Vec2 w = v % 2

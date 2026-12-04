@@ -1,0 +1,1 @@
+simd_field_type.df(1): error: a struct<simd> holds only r32 or only r64 fields, not i32 (spec 11.1.5.6)

@@ -7,6 +7,9 @@ fun use() {
   arr<i32> s = squares(4)
   arr<string> w = words()
   Console.log($"{s} {w} {total(s)}")
+  arr<i32> buf = arr<i32>[3]
+  fill(buf, 7)
+  Console.log($"{buf}")
 }
 
 for i in 0..3 {

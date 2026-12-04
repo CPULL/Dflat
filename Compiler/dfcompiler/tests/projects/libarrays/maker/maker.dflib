@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.306alpha
+ compiler: 0.0.308alpha
  library: maker
  namespace: libs.maker
  runtime: arriter,ptrack
@@ -9,6 +9,7 @@ namespace libs.maker
 public fun ->arr<i32> squares(i32 n) -> f_maker_squares error
 public fun ->arr<string> words() -> f_maker_words
 public fun i32 total(arr<i32> values) -> f_maker_total reads 0
+public fun fill(&arr<i32> values, i32 v) -> f_maker_fill error
 ids -> df_libids_maker
 atLibStart -> df_libstart_maker
 atEnd -> df_libend_maker

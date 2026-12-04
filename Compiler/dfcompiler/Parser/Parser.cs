@@ -2364,14 +2364,17 @@ public sealed class Parser {
     if (IsOp("<")) {
       Next();
       var tag = ExpectIdent();
-      if (tag.Text is not ("fixed" or "compact")) {
-        throw ErrorAt("the layout of a struct is <fixed> or <compact> (spec 11.1.5.6)", tag);
+      if (tag.Text is not ("fixed" or "compact" or "simd")) {
+        throw ErrorAt("the layout of a struct is <fixed>, <compact> or <simd> (spec 11.1.5.6)", tag);
       }
       layout = new Node("Layout", tag, tag.Text);
       if (IsOp(",")) {
         Next();
         var extra = ExpectIdent();
-        if (extra.Text != "tracked") {
+        if (extra.Text != "tracked" || tag.Text == "simd") {
+          if (tag.Text == "simd") {
+            throw ErrorAt("<simd> is not combined with another tag (spec 11.1.5.6)", extra);
+          }
           throw ErrorAt("after the layout of a struct only tracked can be written: struct<fixed, tracked> (spec 11.1.5.6)", extra);
         }
         layout.Add(new Node("Tracked", extra));   // its pointer fields are tracked and it cannot move (spec 12.1)
@@ -2386,7 +2389,7 @@ public sealed class Parser {
     if (IsOp("<")) {
       // struct Pair<T> { T a, T b }, struct Ring<T, uns N> { arr<T>[N] items } (spec 11.1.5): not with a layout tag, whose layout is fixed for C
       if (layout != null) {
-        throw Error("a struct with a layout tag (<fixed>, <compact>) cannot be generic: its layout must be known without type arguments (spec 11.1.5)");
+        throw Error("a struct with a layout tag (<fixed>, <compact>, <simd>) cannot be generic: its layout must be known without type arguments (spec 11.1.5)");
       }
       node.Add(ParseGenericParams());
       if (Peek.Kind == TokenKind.Ident && Peek.Text == "where") {

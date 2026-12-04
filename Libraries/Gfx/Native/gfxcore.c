@@ -10,6 +10,9 @@
 #include "gfxcore.h"
 #include "sprite_vert.h"
 #include "sprite_frag.h"
+#define STB_TRUETYPE_IMPLEMENTATION
+#define STBTT_STATIC
+#include "stb_truetype.h"   /* v1.28, public domain or MIT (https://github.com/nothings/stb): the fonts of 2.7 */
 
 /* the few GLFW functions the core needs (glfw3.h is not required: the declarations are written here) */
 typedef struct GLFWwindow GLFWwindow;
@@ -643,6 +646,115 @@ GFXC_API void gfxc_texture_destroy(int32_t id) {
   vkDestroyImage(G.device, t->image, NULL);
   vkFreeMemory(G.device, t->memory, NULL);
   t->used = 0;
+}
+
+/* ---------------------------------------------------------------- fonts (specs-gfx-core.md 2.7) */
+
+#define FONT_PAD 1   /* empty pixels around each character in the atlas, so the filtering does not mix neighbours */
+
+GFXC_API int32_t gfxc_font_create(const uint8_t* ttf, uint32_t ttfSize, float pixelHeight, const uint32_t* codepoints, uint32_t count,
+                                  int32_t nearest, float* metrics, float* line, uint32_t* width, uint32_t* height) {
+  if (ttf == NULL || ttfSize < 12) return fail("the font data is empty", VK_ERROR_FORMAT_NOT_SUPPORTED);
+  if (pixelHeight < 1 || pixelHeight > 1024) return fail("the font size must be from 1 to 1024 pixels", VK_ERROR_FORMAT_NOT_SUPPORTED);
+  TRACE("font data %u bytes: %02x %02x %02x %02x, %u characters", ttfSize, ttf[0], ttf[1], ttf[2], ttf[3], count);
+  int offset = stbtt_GetFontOffsetForIndex(ttf, 0);
+  stbtt_fontinfo font;
+  if (offset < 0 || (uint32_t)offset >= ttfSize || !stbtt_InitFont(&font, ttf, offset)) return fail("the data is not a TrueType font", VK_ERROR_FORMAT_NOT_SUPPORTED);
+  float scale = stbtt_ScaleForPixelHeight(&font, pixelHeight);
+  int ascent, descent, gap;
+  stbtt_GetFontVMetrics(&font, &ascent, &descent, &gap);
+  line[0] = ascent * scale;
+  line[1] = -descent * scale;
+  line[2] = gap * scale;
+
+  /* the boxes of the characters, then a shelf packing: rows of characters, as wide as the atlas */
+  int* glyphs = (int*)calloc(count > 0 ? count : 1, sizeof(int));
+  if (glyphs == NULL) return fail("out of memory (font)", VK_ERROR_OUT_OF_HOST_MEMORY);
+  uint64_t area = 0;
+  int widest = 1;
+  for (uint32_t i = 0; i < count; i++) {
+    float* m = metrics + i * 7;
+    memset(m, 0, 7 * sizeof(float));
+    glyphs[i] = stbtt_FindGlyphIndex(&font, (int)codepoints[i]);
+    if (glyphs[i] == 0 && codepoints[i] != 0) { m[6] = -1; continue; }   /* the font does not have it */
+    int adv, lsb, x0, y0, x1, y1;
+    stbtt_GetGlyphHMetrics(&font, glyphs[i], &adv, &lsb);
+    stbtt_GetGlyphBitmapBox(&font, glyphs[i], scale, scale, &x0, &y0, &x1, &y1);
+    m[2] = (float)(x1 - x0);
+    m[3] = (float)(y1 - y0);
+    m[4] = (float)x0;
+    m[5] = (float)y0;
+    m[6] = adv * scale;
+    area += (uint64_t)(x1 - x0 + 2 * FONT_PAD) * (uint64_t)(y1 - y0 + 2 * FONT_PAD);
+    if (x1 - x0 + 2 * FONT_PAD > widest) widest = x1 - x0 + 2 * FONT_PAD;
+  }
+  uint32_t w = 64;
+  while ((uint64_t)w * w < area * 5 / 4 || w < (uint32_t)widest) w *= 2;
+  uint32_t x = 0, y = 0, rowHeight = 0;
+  for (uint32_t i = 0; i < count; i++) {
+    float* m = metrics + i * 7;
+    if (m[6] < 0 || m[2] == 0 || m[3] == 0) continue;
+    uint32_t cw = (uint32_t)m[2] + 2 * FONT_PAD, ch = (uint32_t)m[3] + 2 * FONT_PAD;
+    if (x + cw > w) { x = 0; y += rowHeight; rowHeight = 0; }
+    m[0] = (float)(x + FONT_PAD);
+    m[1] = (float)(y + FONT_PAD);
+    x += cw;
+    if (ch > rowHeight) rowHeight = ch;
+  }
+  uint32_t h = 1;
+  while (h < y + rowHeight) h *= 2;
+
+  /* the characters as coverage, then white premultiplied pixels (r = g = b = a = coverage) */
+  uint8_t* gray = (uint8_t*)calloc((size_t)w * h, 1);
+  uint8_t* rgba = (uint8_t*)malloc((size_t)w * h * 4);
+  if (gray == NULL || rgba == NULL) {
+    free(glyphs); free(gray); free(rgba);
+    return fail("out of memory (font atlas)", VK_ERROR_OUT_OF_HOST_MEMORY);
+  }
+  for (uint32_t i = 0; i < count; i++) {
+    float* m = metrics + i * 7;
+    if (m[6] < 0 || m[2] == 0 || m[3] == 0) continue;
+    stbtt_MakeGlyphBitmap(&font, gray + (size_t)m[1] * w + (size_t)m[0], (int)m[2], (int)m[3], (int)w, scale, scale, glyphs[i]);
+  }
+  for (size_t i = 0; i < (size_t)w * h; i++) {
+    rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = rgba[i * 4 + 3] = gray[i];
+  }
+  int32_t id = gfxc_texture_create(rgba, w, h, nearest);
+  free(glyphs);
+  free(gray);
+  free(rgba);
+  *width = w;
+  *height = h;
+  TRACE("font %u characters at %.1f pixels: atlas %ux%u, texture %d", count, pixelHeight, w, h, id);
+  return id;
+}
+
+/* the family name of a TTF (name 1), as UTF-8; "" when it has none */
+static char fontName[256];
+GFXC_API const char* gfxc_font_name(const uint8_t* ttf, uint32_t ttfSize) {
+  fontName[0] = 0;
+  if (ttf == NULL || ttfSize < 12) return fontName;
+  int offset = stbtt_GetFontOffsetForIndex(ttf, 0);
+  stbtt_fontinfo font;
+  if (offset < 0 || (uint32_t)offset >= ttfSize || !stbtt_InitFont(&font, ttf, offset)) return fontName;
+  int len = 0;
+  const char* s = stbtt_GetFontNameString(&font, &len, STBTT_PLATFORM_ID_MICROSOFT, STBTT_MS_EID_UNICODE_BMP, STBTT_MS_LANG_ENGLISH, 1);
+  size_t o = 0;
+  if (s != NULL) {   /* UTF-16 big endian, characters of the BMP */
+    for (int i = 0; i + 1 < len && o + 4 < sizeof fontName; i += 2) {
+      unsigned c = ((unsigned)(uint8_t)s[i] << 8) | (uint8_t)s[i + 1];
+      if (c < 0x80) fontName[o++] = (char)c;
+      else if (c < 0x800) { fontName[o++] = (char)(0xC0 | (c >> 6)); fontName[o++] = (char)(0x80 | (c & 0x3F)); }
+      else { fontName[o++] = (char)(0xE0 | (c >> 12)); fontName[o++] = (char)(0x80 | ((c >> 6) & 0x3F)); fontName[o++] = (char)(0x80 | (c & 0x3F)); }
+    }
+  } else {
+    s = stbtt_GetFontNameString(&font, &len, STBTT_PLATFORM_ID_MAC, STBTT_MAC_EID_ROMAN, STBTT_MAC_LANG_ENGLISH, 1);
+    for (int i = 0; s != NULL && i < len && o + 1 < sizeof fontName; i++) {
+      if ((uint8_t)s[i] < 0x80) fontName[o++] = s[i];
+    }
+  }
+  fontName[o] = 0;
+  return fontName;
 }
 
 /* ---------------------------------------------------------------- frames */

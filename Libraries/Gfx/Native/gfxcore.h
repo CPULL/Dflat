@@ -28,6 +28,16 @@ GFXC_API void gfxc_window_detach(int32_t window);
 GFXC_API int32_t gfxc_texture_create(const uint8_t* pixels, uint32_t width, uint32_t height, int32_t nearest);
 GFXC_API void gfxc_texture_destroy(int32_t texture);
 
+/* a font (specs-gfx-core.md 2.7): the characters of a TTF held in memory, rendered at pixelHeight (ascent + descent) into one atlas
+   texture of white premultiplied pixels. Gives the texture id, freed with gfxc_texture_destroy; the atlas size in width, height.
+   metrics: 7 floats per code point (the caller gives count * 7): the box in the atlas (x, y, width, height, in pixels), its top-left
+   from the pen on the baseline (xoff, yoff, y down), the advance; -1 as the advance when the font has no such character.
+   line: 3 floats, the ascent, the descent (below the baseline, positive) and the line gap, in pixels */
+GFXC_API int32_t gfxc_font_create(const uint8_t* ttf, uint32_t ttfSize, float pixelHeight, const uint32_t* codepoints, uint32_t count,
+                                  int32_t nearest, float* metrics, float* line, uint32_t* width, uint32_t* height);
+/* the family name of a TTF, UTF-8 ("" when it has none); valid until the next call */
+GFXC_API const char* gfxc_font_name(const uint8_t* ttf, uint32_t ttfSize);
+
 /* a frame of a window: begin (cleared with a straight color), any number of viewports and quads, end (submit and present).
    gfxc_frame_begin gives 1 when the frame is drawn, 0 when it is skipped (the window is minimized, its swapchain was rebuilt) */
 GFXC_API int32_t gfxc_frame_begin(int32_t window, float r, float g, float b, float a);

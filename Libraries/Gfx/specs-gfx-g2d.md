@@ -138,6 +138,7 @@ public class Label : Node2D {
 }
 ```
 - A label is its own Node2D; the color is the `tint`
+- `pos` is the top-left of the first line; `\n` starts a new line; a character the font does not have is drawn as `?` (left out when the font has no `?`)
 - Font size is defined by the font; `scale` can tweak it (scaling an atlas blurs or pixelates at large factors)
 - Open: alignment, wrapping or a maximum width
 

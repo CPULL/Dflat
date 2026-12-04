@@ -296,10 +296,15 @@ public sealed partial class CodeGen {
     string text = Convert(ExprOf(slots[0]!, scope, "string"), "string", slots[0]!);
     string? format = null;
     if (slots[2] != null) {
+      var given = ExprOf(slots[2]!, scope, "string");
+      if (given.Type != "string" && given.Type != "string?") {
+        // tryParse(text, w, 100): a default was meant; only parse takes one (spec 9)
+        throw Error($"the third argument of {type}.tryParse is the format (a string), not {Article(given.Type)} {given.Type}; for a default value use {type}.parse(text, default)", slots[2]!);
+      }
       if (slots[2]!.Kind == "String") {
         CheckParseFormat(FromCodePoints(Unescape(slots[2]!.Text![1..^1], slots[2]!)), slots[2]!);
       }
-      format = Convert(ExprOf(slots[2]!, scope, "string"), "string", slots[2]!);
+      format = Convert(given, "string", slots[2]!);
     }
     MarkAssigned(target.Variable);
     var ordered = ArgsInOrder(new List<Node?> { slots[0], slots[2] }, format == null ? new List<string> { text } : new List<string> { text, format }, out string prefix);

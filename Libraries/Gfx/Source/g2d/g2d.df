@@ -1,5 +1,5 @@
-// gfx.g2d (specs-gfx-g2d.md): the 2D nodes. FIRST IMPLEMENTATION: Sprite and FramedSprite; the draw order (3.6) is in gfx.core.
-// Not yet: Label, Canvas.
+// gfx.g2d (specs-gfx-g2d.md): the 2D nodes. FIRST IMPLEMENTATION: Sprite, FramedSprite and Label; the draw order (3.6) is in gfx.core.
+// Not yet: Canvas, the alignment and the wrapping of labels.
 //
 // A sprite is a plain object that the program owns (specs-gfx-core.md 1.5): it holds only the id of its native part (gfx.core,
 // GfxNative), and its fields (from Node2D) read and write there. When the sprite ends, it leaves the screen.
@@ -34,6 +34,21 @@ public class FramedSprite : Node2D {
     R: { return GfxNative.frameOf(id) }
     W: { GfxNative.setFrame(id, value) }
   }
+} atEnd {
+  GfxNative.nodeEnded(id)
+}
+
+// a text drawn with a font (specs-gfx-g2d.md 3.3): one quad per character from the atlas of the font; the color is the tint. pos is the
+// top-left of the first line; '\n' starts a new line
+public class Label : Node2D {
+  // made only by Viewport2D.addLabel and Node2D.addLabel (gfx.core)
+  atrium Label(u64 node) : Node2D(node) { }
+
+  public string text {
+    R: { return GfxNative.textOf(id) }
+    W: { GfxNative.setText(id, value) }
+  }
+  public Font font { W: { GfxNative.setTexture(id, value.atlas.nativeId) } }   // kept alive on the native side while used (1.5)
 } atEnd {
   GfxNative.nodeEnded(id)
 }

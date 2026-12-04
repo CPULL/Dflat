@@ -1,14 +1,16 @@
 DFLIB {
- compiler: 0.0.289alpha
+ compiler: 0.0.308alpha
  library: gfxcore
  namespace: gfx.native
- runtime: text
+ runtime: ptrack,text
  stdlib: 
  source: dfbind
  convention: cdecl
  version: 0.0.1
  binpath: .
  LibName, win-*, dynamic: gfxcore.lib, gfxcore.dll
+ hidden-native: gfxc_font_create
+ hidden-native: gfxc_font_name
  hidden-native: gfxc_frame_size
  hidden-native: gfxc_last_error
  hidden-native: gfxc_texture_create
@@ -21,6 +23,8 @@ public fun i32 gfxc_window_attach(addr glfwWindow) -> f_gfxcore_dfx_gfxc_window_
 public fun gfxc_window_detach(i32 window) -> f_gfxcore_dfx_gfxc_window_detach
 public fun i32 textureCreate(arr<u8> pixels, u32 width, u32 height, bool nearest) -> f_gfxcore_textureCreate
 public fun gfxc_texture_destroy(i32 texture) -> f_gfxcore_dfx_gfxc_texture_destroy
+public fun i32, u32, u32 fontCreate(arr<u8> ttf, r32 pixelHeight, arr<u32> codepoints, bool nearest, &arr<r32> metrics, &arr<r32> line) -> f_gfxcore_fontCreate
+public unsafe fun ->string fontName(arr<u8> ttf) -> f_gfxcore_fontName
 public fun i32 gfxc_frame_begin(i32 window, r32 r, r32 g, r32 b, r32 a) -> f_gfxcore_dfx_gfxc_frame_begin
 public fun u32, u32 frameSize(i32 window) -> f_gfxcore_frameSize
 public fun gfxc_set_viewport(i32 window, r32 x, r32 y, r32 width, r32 height) -> f_gfxcore_dfx_gfxc_set_viewport

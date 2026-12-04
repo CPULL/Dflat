@@ -1,6 +1,6 @@
 // gfx.core (specs-gfx-core.md): the context, the windows, the textures, the 2D viewports and the frame cycle (2.9). FIRST
-// IMPLEMENTATION on the TEMPORARY C core (gfxcore.dflib). Not yet: screens, cameras, fonts, 3D and UI viewports, render textures,
-// the window events (2.3), linearBlending (2.5).
+// IMPLEMENTATION on the TEMPORARY C core (gfxcore.dflib). Not yet: screens, cameras, 3D and UI viewports, render textures,
+// the window events (2.3), linearBlending (2.5), image fonts and characters rendered on the fly (2.7).
 //
 // The objects (1.5): a window, a viewport, a texture, a sprite are plain objects that the program owns. Each holds only the id of its
 // native part, which lives in the tables of GfxNative (the windows, the viewports, the nodes and their tree, the users of the
@@ -14,7 +14,7 @@ import gfx.g2d
 
 // ---------------------------------------------------------------- values (4)
 
-public struct<fixed> Vec2 {
+public struct<simd> Vec2 {
   r32 x,
   r32 y
 }
@@ -31,6 +31,18 @@ public enum PixelFormat { Rgba8Srgb, Bgra8Srgb, Rgba8, Bgra8, Gray8, Bc7, Etc2, 
 public enum FilteringMode { NearestNeighbour, Linear }
 
 public class GfxException : Exception { }
+
+// a character of a font (2.7): its box in the atlas (top, left, width, height, in pixels of the atlas), the top-left of the box from the
+// pen on the baseline (xoff, yoff, y down) and how far the pen moves after it (advance)
+public struct<fixed> FontCoords {
+  r32 top,
+  r32 left,
+  r32 width,
+  r32 height,
+  r32 xoff,
+  r32 yoff,
+  r32 advance
+}
 
 // a 2D affine transform: x' = a*x + c*y + tx, y' = b*x + d*y + ty
 internal struct Affine {
@@ -57,7 +69,15 @@ internal class TextureState(i32 core, u32 width, u32 height) {
   internal bool orphan                  // its Texture object has ended: it goes with its last user
 }
 
-atrium enum NodeKind { Sprite, Framed }
+atrium enum NodeKind { Sprite, Framed, Label }
+
+// the native part of a font: the characters of its atlas texture, kept while the texture lives (labels keep it alive, 2.7)
+internal class FontState(r32 ascent, r32 descent, r32 lineGap) {
+  internal r32 ascent
+  internal r32 descent
+  internal r32 lineGap
+  internal map<char, FontCoords> glyphs = map<char, FontCoords>()
+}
 
 internal class NodeState(NodeKind kind, u64 viewport, u64 up) {
   internal NodeKind kind
@@ -79,6 +99,7 @@ internal class NodeState(NodeKind kind, u64 viewport, u64 up) {
   internal r32 uvWidth = 1
   internal r32 uvHeight = 1
   internal u32 frame
+  internal string text                  // a label: its text, drawn with the font of its texture (2.7)
 }
 
 internal class ViewportState(i32 window) {
@@ -106,6 +127,7 @@ atrium class GfxNative {
   internal static map<u64, ViewportState> viewports = map<u64, ViewportState>()
   internal static map<u64, NodeState> nodes = map<u64, NodeState>()
   internal static map<i32, TextureState> textures = map<i32, TextureState>()
+  internal static map<i32, FontState> fonts = map<i32, FontState>()   // by the id of the atlas texture
   internal static u64 nextId = 1
 
   internal static fun u64 newId() {
@@ -124,17 +146,20 @@ atrium class GfxNative {
     if !textures.hasKey(core) { return }
     textures[core].users--
     if textures[core].orphan && textures[core].users == 0 {
-      gfxc_texture_destroy(core)
-      textures.removeAt(core)
+      destroyTexture(core)
     }
   }
   internal static fun textureEnded(i32 core) {
     if !textures.hasKey(core) { return }
     textures[core].orphan = true
     if textures[core].users == 0 {
-      gfxc_texture_destroy(core)
-      textures.removeAt(core)
+      destroyTexture(core)
     }
+  }
+  internal static fun destroyTexture(i32 core) {
+    gfxc_texture_destroy(core)
+    textures.removeAt(core)
+    if fonts.hasKey(core) { fonts.removeAt(core) }
   }
   internal static fun u32 textureWidth(i32 core) {
     if textures.hasKey(core) { return textures[core].width }
@@ -230,6 +255,18 @@ atrium class GfxNative {
     if nodes.hasKey(id) { return nodes[id].frame }
     return 0
   }
+  atrium static fun setText(u64 id, string text) {
+    if nodes.hasKey(id) { nodes[id].text = text }
+  }
+  atrium static fun string textOf(u64 id) {
+    if nodes.hasKey(id) { return nodes[id].text }
+    return ""
+  }
+  atrium static fun u64 newLabel(u64 viewport, u64 parent, Font font, string text) {
+    u64 node = newNode(NodeKind.Label, viewport, parent, font.atlas.core)
+    nodes[node].text = text
+    return node
+  }
 
   // ---- viewports and windows: ending or closing one closes what it holds (1.5, 2.2)
   internal static fun closeViewport(u64 id) {
@@ -281,6 +318,23 @@ public class Texture {
   atrium i32 nativeId { R: { return core } }
 } atEnd {
   GfxNative.textureEnded(core)   // it stays on the GPU while sprites still draw it (2.5)
+}
+
+// ---------------------------------------------------------------- fonts (2.7)
+
+// a font rendered from a TTF into its own atlas; made by GfxCtx.loadFont. The labels that use it keep its atlas alive (2.7)
+public class Font {
+  public readonly string fontName
+  public readonly r32 size
+  public readonly Texture atlas              // owned by the font, never shared
+  public readonly map<char, FontCoords> coords
+
+  internal Font(string name, r32 sz, ->Texture texture, ->map<char, FontCoords> chars) {
+    fontName = name
+    size = sz
+    atlas = ->texture
+    coords = ->chars
+  }
 }
 
 // ---------------------------------------------------------------- nodes (3.1)
@@ -348,6 +402,11 @@ public trait Node2D {
     if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
     return Sprite(GfxNative.newNode(NodeKind.Sprite, viewport, id, texture.core))
   }
+  public fun ->Label addLabel(Font font, string text) {
+    u64 viewport = 0
+    if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
+    return Label(GfxNative.newLabel(viewport, id, font, text))
+  }
   // moves this node under another node of the same viewport (3.1)
   public fun setParent(Node2D parent) {
     GfxNative.setParent(id, parent.id)
@@ -380,6 +439,9 @@ public class Viewport2D {
     u64 node = GfxNative.newNode(NodeKind.Framed, id, 0, texture.core)
     GfxNative.setTexel(node, uvWidth, uvHeight)
     return FramedSprite(node)
+  }
+  public fun ->Label addLabel(Font font, string text) {
+    return Label(GfxNative.newLabel(id, 0, font, text))
   }
 } atEnd {
   GfxNative.viewportEnded(id)
@@ -491,6 +553,44 @@ public class GfxCtx {
     }
     GfxNative.textures[id] = TextureState(id, width, height)
     return Texture(width, height, PixelFormat.Rgba8Srgb, filtering, id)
+  }
+
+  // a font from the bytes of a TTF, read by the caller from any stream (2.7): its characters are rendered at size pixels (ascent +
+  // descent) into one atlas; the characters that the font does not have are left out. A window must exist first, as for textures
+  public fun ->Font loadFont(arr<byte> ttf, r32 size, string chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~") {
+    map<char, bool> seen = map<char, bool>()
+    vec<char> list = vec<char>()
+    for c in chars {
+      if !seen.hasKey(c) {
+        seen[c] = true
+        list.add(c)
+      }
+    }
+    arr<u32> codes = arr<u32>[list.len]
+    for i in 0..list.len {
+      codes[i] = [u32]list[i]
+    }
+    arr<r32> metrics = arr<r32>[list.len * 7]
+    arr<r32> line = arr<r32>[3]
+    i32 id, u32 w, u32 h = fontCreate(ttf, size, codes, false, metrics, line)
+    if id < 0 {
+      unsafe { throw GfxException(lastError()) }
+    }
+    FontState state = FontState(line[0], line[1], line[2])
+    map<char, FontCoords> coords = map<char, FontCoords>()
+    for i in 0..list.len {
+      uns m = i * 7
+      if metrics[m + 6] >= 0 {
+        FontCoords fc = FontCoords(metrics[m + 1], metrics[m], metrics[m + 2], metrics[m + 3], metrics[m + 4], metrics[m + 5], metrics[m + 6])
+        coords[list[i]] = fc
+        state.glyphs[list[i]] = fc
+      }
+    }
+    GfxNative.textures[id] = TextureState(id, w, h)
+    GfxNative.fonts[id] = ->state
+    string name = ""
+    unsafe { name = fontName(ttf) }
+    return Font(name, size, Texture(w, h, PixelFormat.Rgba8Srgb, FilteringMode.Linear, id), ->coords)
   }
 
   public fun ->Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
@@ -617,7 +717,7 @@ public class GfxCtx {
     Affine local = Affine(cosr * n.sx, sinr * n.sx, -sinr * n.sy, cosr * n.sy, n.x, n.y)
       .after(Affine(1, 0, 0, 1, -n.offx, -n.offy))
     Affine global = parent.after(local)
-    if n.texture >= 0 && GfxNative.textures.hasKey(n.texture) {
+    if n.kind != NodeKind.Label && n.texture >= 0 && GfxNative.textures.hasKey(n.texture) {
       r32 w = (r32)GfxNative.textureWidth(n.texture)
       r32 h = (r32)GfxNative.textureHeight(n.texture)
       if n.kind == NodeKind.Sprite {
@@ -632,8 +732,39 @@ public class GfxCtx {
                            u0 + n.uvWidth, v0 + n.uvHeight, n.tint))
       }
     }
+    if n.kind == NodeKind.Label && GfxNative.fonts.hasKey(n.texture) {
+      text(n, global, items)
+    }
     for child in n.children {
       collect(child, global, items)
+    }
+  }
+
+  // a label (2.7): one quad per character, from its font atlas; pos is the top-left of the first line, '\n' starts a new line
+  static fun text(NodeState n, Affine global, &vec<DrawItem> items) {
+    FontState f = GfxNative.fonts[n.texture]
+    r32 w = (r32)GfxNative.textureWidth(n.texture)
+    r32 h = (r32)GfxNative.textureHeight(n.texture)
+    r32 penX = 0
+    r32 baseline = f.ascent
+    for c in n.text {
+      if c == '\n' {
+        penX = 0
+        baseline += f.ascent + f.descent + f.lineGap
+        continue
+      }
+      char shown = c
+      if !f.glyphs.hasKey(shown) {
+        if !f.glyphs.hasKey('?') { continue }
+        shown = '?'                     // a character the font does not have
+      }
+      FontCoords g = f.glyphs[shown]
+      if g.width > 0 && g.height > 0 {
+        Affine box = Affine(g.width, 0, 0, g.height, (r32)Math.floor(penX + 0.5) + g.xoff, baseline + g.yoff)
+        items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(box), g.left / w, g.top / h, (g.left + g.width) / w,
+                           (g.top + g.height) / h, n.tint))
+      }
+      penX += g.advance
     }
   }
 }

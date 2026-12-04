@@ -104,6 +104,9 @@ public sealed partial class CodeGen {
 
   // the size and alignment of a type in a struct, as C lays it out (enough to find the structs above 64 KB)
   (long Size, long Align) LayoutOf(string type) {
+    if (IsStruct(type) && structs[type].Layout == "simd" && structs[type].Fields.Count is >= 2 and <= 4) {
+      return (SimdBytes(structs[type]), SimdBytes(structs[type]));
+    }
     if (IsStruct(type)) {
       long size = 0;
       long align = 1;

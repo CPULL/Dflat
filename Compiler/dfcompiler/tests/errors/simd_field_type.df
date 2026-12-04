@@ -1,0 +1,2 @@
+struct<simd> Bad { r32 x, i32 y }
+Bad b = Bad(1, 2)

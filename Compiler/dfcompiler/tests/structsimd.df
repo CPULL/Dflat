@@ -1,0 +1,57 @@
+namespace structsimd
+import Root
+
+// struct<simd> (spec 11.1.5.6): the vectors of graphics, + - * / with vectors and with one value, unary -, sum(), ==, sizes
+
+struct<simd> Vec2 { r32 x, r32 y }
+struct<simd> Vec3 { r32 x, r32 y, r32 z }
+struct<simd> Vec4 {
+  r32 x, r32 y, r32 z, r32 w
+
+  public unrestricted fun r32 dot(Vec4 o) { return (this * o).sum() }
+  public unrestricted fun r32 dot(r32 x, r32 y, r32 z, r32 w) { return dot(Vec4(x, y, z, w)) }
+  public fun scale(r32 k) { this = this * k }
+}
+struct<simd> Dvec3 { r64 x, r64 y, r64 z }
+
+struct Holder { Vec3 v, i32 tag }
+
+fun Vec3 mid(Vec3 a, Vec3 b) {
+  return (a + b) / 2
+}
+
+fun main() {
+  Vec4 a = Vec4(1, 2.5, 3, 0.1)
+  Console.log(a.dot(2.2, -1, 3, -0.1))
+  Vec4 b = Vec4(1, 1, 1, 1)
+  Console.log(a + b)
+  Console.log(a - b)
+  Console.log(a * 2)
+  Console.log(2 * a)
+  Console.log(a / 2)
+  Console.log(-a)
+  Console.log((a * b).sum())
+  a.scale(10)
+  Console.log(a)
+  a += b
+  Console.log(a)
+  Console.log($"{a == a} {a != b} {a == b}")
+
+  Vec3 c = Vec3(1, 2, 3)
+  Vec3 d = c / Vec3(0.5, 4, 1)
+  Console.log($"{d} {d.sum()} {mid(c, d)}")
+  Vec2 e = Vec2(3, 4)
+  Console.log($"{(e * e).sum()} {-e}")
+  Dvec3 f = Dvec3(0.1, 0.2, 0.3)
+  Console.log($"{(f + f).sum()}")
+
+  Console.log($"sizes {Vec2.sizeof} {Vec3.sizeof} {Vec4.sizeof} {Dvec3.sizeof} {Holder.sizeof} {Holder.offset(tag)}")
+  arr<Vec3> many = arr<Vec3>[3]
+  for i in 0..3 {
+    many[i] = c * (r32)i
+  }
+  Console.log(many[2])
+  Holder h = Holder(Vec3(1, 1, 1), 7)
+  h.v = h.v + c
+  Console.log($"{h.v} {h.tag}")
+}

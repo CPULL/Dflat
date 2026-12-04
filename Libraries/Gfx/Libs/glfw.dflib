@@ -1,8 +1,8 @@
 DFLIB {
- compiler: 0.0.289alpha
+ compiler: 0.0.308alpha
  library: glfw
  namespace: gfx.glfw
- runtime: text
+ runtime: ptrack,text
  stdlib: 
  source: dfbind
  convention: cdecl

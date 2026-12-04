@@ -2420,6 +2420,9 @@ public sealed partial class CodeGen {
   }
 
   Expr Negate(Expr e, Node at) {
+    if (IsSimd(e.Type)) {
+      return SimdNegate(e);   // -v (spec 11.1.5.6)
+    }
     if (!IsNumeric(e.Type)) {
       throw Error($"cannot negate {e.Type}", at);
     }
@@ -2770,7 +2773,7 @@ public sealed partial class CodeGen {
     string? context = NumericContext(expected);
     if (IsUntypedLiteral(n.Children[0]) && !IsUntypedLiteral(n.Children[1])) {
       var right = ExprOf(n.Children[1], scope, context);
-      var lit = ExprOf(n.Children[0], scope, NumericContext(right.Type));
+      var lit = ExprOf(n.Children[0], scope, OperandContext(right.Type));
       return Combine(op, lit, right, n);
     }
     var left = ExprOf(n.Children[0], scope, context);
@@ -2822,11 +2825,14 @@ public sealed partial class CodeGen {
   static Expr ArgsFirst(Expr call, string prefix) => prefix == "" ? call : call with { Code = $"({{ {prefix}{call.Code}; }})" };
 
   Expr BinaryOp(string op, Expr left, Node rightNode, Scope scope, Node at) {
-    var right = ExprOf(rightNode, scope, NumericContext(left.Type));
+    var right = ExprOf(rightNode, scope, OperandContext(left.Type));
     return Combine(op, left, right, at);
   }
 
   Expr Combine(string op, Expr l, Expr r, Node at) {
+    if (SimdCombine(op, l, r, at) is Expr vector) {
+      return vector;   // v + w, v * 2 on a struct<simd> (spec 11.1.5.6)
+    }
     if (PointerCombine(op, l, r, at) is Expr pointers) {
       return pointers;   // p == q, p == null (spec 12.1)
     }

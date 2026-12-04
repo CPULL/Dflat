@@ -852,8 +852,8 @@ public sealed partial class CodeGen {
       if (IsTimeType(to)) {
         return NullCode(to);
       }
-      if (IsArr(to) || IsClass(to) || to == "addr" || IsPointer(to)) {
-        return ZeroValue(to);   // a pointer: the null pointer (spec 12.1)
+      if (IsArr(to) || IsClass(to) || to == "addr" || IsPointer(to) || IsCPtr(to)) {
+        return ZeroValue(to);   // a pointer, a pointer field of a struct: the null pointer (spec 12.1)
       }
       if (to == "Exception") {
         return "NULL";

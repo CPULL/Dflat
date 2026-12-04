@@ -726,8 +726,9 @@ public sealed partial class CodeGen {
   // that keeps it local (ParamStaysLocal), and (for the owner, canReturn) return a, which moves it to the caller
   bool ArrayUsesStayLocal(Node node, Node? parent, Node? grand, int position, string name, bool canReturn, bool plain) {
     if (node is { Kind: "WritableAddressOf", Children: [{ Kind: "Name" } handed] } && handed.Text == name) {
-      // f(&a) to a &arr<T> parameter: the function may replace the array, the variable still owns the one it ends with (spec 13.1)
-      return !mixedPass && !borrowerPass && parent is { Kind: "Args" } && grand is { Kind: "Call" } && CalleesOf(grand) is { Count: > 0 } writers
+      // f(&a) to a &arr<T> parameter: the function may replace the array, the variable still owns the one it ends with (spec 13.1); a
+      // function of a compiled library too (its interface gives the parameter)
+      return !mixedPass && !borrowerPass && parent is { Kind: "Args" } && grand is { Kind: "Call" } && CalleesOf(grand, true) is { Count: > 0 } writers
         && writers.All(f => IsWritableRefParamNode(f, position)) && NoteReleased(name, true);
     }
     if (node is { Kind: "Call" } && node.Children[0] is { Kind: "Member", Text: "pop" } && node.Children.Count > 1

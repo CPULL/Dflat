@@ -280,7 +280,13 @@ public class Texture {
 - Font size is defined by the font, because it is a pre-rendered texture; Label scale can tweak it
 - Kerning must be possible in the future, variable size of characters should be implemented from day 1
 - The program owns its fonts; the labels that use a font keep it alive on the native side, as textures (2.5)
-- Open: how an atlas is created without reading a TTF, as the characters and their positions have to be described. Two ways: a grid (the cell size and the characters in order give the positions) or an explicit table, one `FontCoords` per character, like the BMFont `.fnt` text file
+- Created through the context from a TTF held in a buffer: gfx does not read files, the caller reads the bytes from any stream (a file, the network...)
+- The atlas is rendered from the TTF when the font is loaded: `size` is the pixel height it is rendered at, `chars` the characters it holds (by default printable ASCII, 32 to 126)
+- Image fonts and rendering characters on the fly come later
+
+```
+public fun ->Font loadFont(arr<byte> ttf, r32 size, string chars = <printable ASCII>)    // GfxCtx
+```
 
 ```
 public class Font {
@@ -291,12 +297,16 @@ public class Font {
 }
 
 public struct<fixed> FontCoords {
-  r32 top,
+  r32 top,          // the box of the character in the atlas, in pixels
   r32 left,
   r32 width,
-  r32 height
+  r32 height,
+  r32 xoff,         // the top-left of the box from the pen on the baseline (y down)
+  r32 yoff,
+  r32 advance       // how far the pen moves after the character
 }
 ```
+- The characters the font does not have are left out of `coords`
 
 ### 2.8 Cameras
 - One Camera class (a Node3D) for both 2D and 3D; the 2D viewport can tilt it (rotating the camera axis)
@@ -920,7 +930,6 @@ OPEN ITEMS:
 - Window: the default background color
 - Window event: close semantics
 - Shaders: see 5.10
-- Fonts: how an atlas is created without TTF reading (for example from an image and a character grid)
 - Rendering internals: batching, the details of the sorting, culling (the frame cycle is 2.9)
 - Threading: which tasks may call gfx, and where the OS messages are pumped
 - Lifetime: shutdown; what a closed object gives on read (1.5)

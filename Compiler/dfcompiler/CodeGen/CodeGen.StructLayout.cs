@@ -10,6 +10,10 @@ namespace dfcompiler;
 // (writable, the call writes &*v); it can also return one.
 public sealed partial class CodeGen {
   void CheckLayoutFields(StructInfo info) {
+    if (info.Layout == "simd") {
+      CheckSimdFields(info);
+      return;
+    }
     foreach (var field in info.Fields) {
       string type = field.Buffer != null ? ArrElem(field.Type) : field.Type;
       if (IsStruct(type)) {

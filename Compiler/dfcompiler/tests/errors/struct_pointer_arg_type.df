@@ -1,0 +1,5 @@
+struct<fixed> Vec2 { r32 x, r32 y }
+struct<fixed> Size { u32 w, u32 h }
+extern fun r32 vec_sum(*Vec2 v)
+arr<Size> sizes = arr<Size>[2]
+vec_sum(pointer.to(sizes))

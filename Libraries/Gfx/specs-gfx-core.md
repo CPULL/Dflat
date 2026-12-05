@@ -86,7 +86,10 @@ public class GfxCtx {
   public fun Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) // load a texture from raw pixels, premultiplied (2.5)
   public fun Texture createRenderTexture(u32 width, u32 height, PixelFormat format, FilteringMode filtering = FilteringMode.Linear) // creates an empty texture that can be used to draw items inside or have a camera to render over it
   public fun Font loadFont(string path, r32 size, string characters) // loads a font (formats have to be specified, TTF is a good candidate), only the specified characters will be generated
-  public fun Window createWindow(string title, u32 width, u32 height, Screen screen, ResizeMode resizeMode = ResizeMode.KeepPixelSize) // creates a window with the specified size and title on the screen (the primary one if not given)
+  public fun SpriteSheet loadSheet(Texture texture, u32 frameWidth, u32 frameHeight, u32 spacing = 0, u32 margin = 0) // a texture cut in a grid of frames ([2D](specs-gfx-g2d.md) 3.2)
+  public fun SpriteSheet loadSheet(Texture texture, arr<Rect> frames) // a texture with frames of any rectangles
+  public fun Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) // creates a window with the specified size and title where the OS puts it (the primary screen)
+  public fun Window createWindow(string title, u32 width, u32 height, Screen screen, ResizeMode resizeMode = ResizeMode.KeepPixelSize) // the same, centered in the work area of the screen (2.1)
   public fun update() // render + swap all windows
   public fun update(Window window) // render + swap single-window
 }
@@ -118,7 +121,10 @@ public struct Screen {
 
 arr<Screen> screens = gfx.core.getScreens()
 ```
-The screen where a window appears is a parameter of `createWindow`.
+- `getScreens()` gives the screens connected now, the primary one first; it needs no context
+- `x` and `y` are the position on the desktop in screen coordinates; `width`, `height` and `refreshRate` are those of the current mode of the screen, in pixels; `scale` is the DPI scale (1 at 96 dpi on Windows)
+- The screen where a window appears is a parameter of `createWindow`: the window is centered in the work area of the screen (the desktop without the task bars). The screen is found again by its name and its position, so a screen that is not connected any more gives the primary one
+- FIRST IMPLEMENTATION (desktop): through GLFW; Android and iOS are not done
 
 ### 2.2 Window
 - For now a window has just a size
@@ -226,7 +232,7 @@ public class Viewport2D : Viewport {
   public bool linearBlending = false    // false: blends in sRGB space, as the painting tools; true: in linear space (2.5)
 
   public fun Sprite addSprite(Texture texture, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1))
-  public fun FramedSprite addFramedSprite(Texture texture, r32 uvWidth, r32 uvHeight)
+  public fun MultiSprite addMultiSprite(SpriteSheet sheet, u32 frame = 0, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1))
   public fun Label addLabel(Font font, string text)
 }
 
@@ -307,6 +313,20 @@ public struct<fixed> FontCoords {
 }
 ```
 - The characters the font does not have are left out of `coords`
+- `measure` gives the box of a text laid out as a Label does it ([2D](specs-gfx-g2d.md) 3.3), without a label: `width` 0 wraps only at `\n`
+
+```
+public fun (r32 width, r32 height) measure(string text, r32 width = 0)   // Font
+```
+
+```
+public struct<fixed> Rect {   // a rectangle in pixels: the frames of a sprite sheet
+  r32 x,
+  r32 y,
+  r32 width,
+  r32 height
+}
+```
 
 ### 2.8 Cameras
 - One Camera class (a Node3D) for both 2D and 3D; the 2D viewport can tilt it (rotating the camera axis)

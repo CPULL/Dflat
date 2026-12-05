@@ -1,0 +1,96 @@
+// The Dflat compiler written in Dflat. For now the preprocessor and the lexer:
+//   nativecompiler <file.df>              prints the tokens of the file after the preprocessor, as dfcompiler --tokens does
+//   nativecompiler --time <n> <file.df>   runs the preprocessor and the lexer n times on the file and prints the time they take
+namespace dflat.compiler
+
+import Root
+import Root.IO
+
+// the language version the compiler supports (dfcompiler Program.cs LanguageVersion), given to the preprocessor as version
+const string languageVersion = "0.0.42"
+
+arr<string> args = Root.getArgs()
+if args.len == 2 {
+  dumpTokens(args[1])
+} else if args.len == 4 && args[1] == "--time" {
+  i32 runs = 0
+  if !i32.tryParse(args[2], &runs) || runs < 1 {
+    Console.logError("--time needs a number of runs")
+    Root.exit(2)
+  }
+  timeLexer(args[3], runs)
+} else {
+  Console.logError("usage: nativecompiler [--time <runs>] <file.df>")
+  Root.exit(2)
+}
+
+// the variables of the preprocessor for the host, with the defaults of dfcompiler (debug, -O2 speed, int and real of the cpu)
+fun ->hmap<string, PpVariable> hostVariables() {
+  string os = "windows"
+##if os == linux
+  os = "linux"
+##elseif os == osx
+  os = "osx"
+##endif
+  string cpu = "x64"
+##if cpu == arm64
+  cpu = "arm64"
+##elseif cpu == x86
+  cpu = "x86"
+##endif
+  i32 bits = 64
+  if cpu == "x86" then bits = 32
+  return PpVariables.build(os, cpu, bits, "debug", 2, "speed", languageVersion, 0)
+}
+
+fun dumpTokens(string path) {
+  string source = File(path).readAllText()
+  Preprocessor pp = Preprocessor(hostVariables())
+  string code = pp.process(source)
+  Lexer lexer = Lexer(code, 1)
+  arr<Token> tokens = lexer.tokenize()
+  for token in tokens {
+    Console.log(token.show())
+  }
+  catch LexException ex {
+    Console.logError(path + "(" + ex.srcLine + "," + ex.srcCol + "): error: " + ex.message)
+    Root.exit(1)
+  }
+}
+
+// a clock lapse in milliseconds: it prints as a number of 0.1 ns (spec 3.4), and no cast reads it as a number
+fun r64 millis(lapse l) {
+  i64 ticks = 0
+  i64.tryParse($"{l}", &ticks)
+  return (r64)ticks / 10000000.0
+}
+
+// the time of the preprocessor and of the lexer alone, without the start of the program, the reading of the file and the printing
+fun timeLexer(string path, i32 runs) {
+  string source = File(path).readAllText()
+  uns count = 0
+  clock start = Time.clock()
+  for i in 0..runs {
+    Preprocessor pp = Preprocessor(hostVariables())
+    string code = pp.process(source)
+  }
+  clock middle = Time.clock()
+  Preprocessor once = Preprocessor(hostVariables())
+  string code = once.process(source)
+  clock middle2 = Time.clock()
+  for i in 0..runs {
+    Lexer lexer = Lexer(code, 1)
+    arr<Token> tokens = lexer.tokenize()
+    count = tokens.len
+  }
+  clock end = Time.clock()
+  Console.log($"{path}: {source.len} chars, {count} tokens, {runs} runs")
+  r64 pp = millis(middle - start)
+  r64 lex = millis(end - middle2)
+  Console.log($"preprocessor: {pp} ms total, {pp / runs} ms per run")
+  Console.log($"lexer:        {lex} ms total, {lex / runs} ms per run")
+  catch LexException ex {
+    Console.logError(path + "(" + ex.srcLine + "," + ex.srcCol + "): error: " + ex.message)
+    Root.exit(1)
+  }
+}

@@ -1,0 +1,7 @@
+// (T)x takes the type the handle is made of: Device is made of addr (spec 22)
+namespace app
+import lib dfsh
+unsafe {
+  u64 n = 5
+  Device d = (Device)n
+}

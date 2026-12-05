@@ -93,7 +93,11 @@ typedef struct {
 typedef struct {
   const char* p;   /* UTF-8 bytes, followed by a 0 */
   uint64_t len;    /* byte length */
+  uint64_t chars;  /* char length when known (df_view), else 0; equal to len: the text is ASCII, a char position is its byte offset */
 } df_sv;
+
+/* the text is ASCII: chars and bytes are the same (an empty text too) */
+#define DF_SV_ASCII(v) ((v).chars == (v).len)
 
 /* ---- the call stack of a debug build (spec 15.2) ----
    Every function of the program pushes a frame when it starts and pops it on every way out (the cleanup attribute); each statement
@@ -616,15 +620,21 @@ static df_sv df_view(df_string s) {
   if ((h[0] & 0x0F) == DF_STR_LITERAL) {
     v.p = (const char*)h + 20;
     v.len = df_str_w64(h + 12);
+    v.chars = df_str_w64(h + 4);
   } else if ((h[0] & 0x0F) == DF_STR_CSTR) {
     v.p = df_cstr_text(h);
     v.len = df_str_w64(h + 12);
+    v.chars = df_str_w64(h + 4);
   } else if (df_is_block(h)) {
     v.len = ((const df_sroot*)h)->bytes;
     v.p = v.len ? df_bs_flat((const df_sroot*)h) : "";
+    v.chars = ((const df_sroot*)h)->chars;
   } else {
     v.p = (const char*)h + 4;
     v.len = (uint64_t)(h[0] >> 4) | ((uint64_t)h[1] << 4);
+    uint16_t chars;
+    memcpy(&chars, h + 2, sizeof chars);
+    v.chars = chars;
   }
   return v;
 }
@@ -643,7 +653,7 @@ static df_sv df_view_keep(df_string s, char** keep) {
   }
   df_bs_copy_to(r, *keep);
   (*keep)[r->bytes] = 0;
-  df_sv v = { *keep, r->bytes };
+  df_sv v = { *keep, r->bytes, r->chars };
   return v;
 }
 
@@ -866,6 +876,9 @@ static void df_bs_push_str(df_sroot* r, df_string s) {
 
 /* the byte offset of the k-th char of a block (the end of its text when k is past it) */
 static uint64_t df_block_offset(const df_sblock* b, uint64_t k) {
+  if (b->used == b->chars) {
+    return k < b->used ? k : b->used;   /* an ASCII block: the char position is the byte offset */
+  }
   const char* t = DF_BLOCK_TEXT(b);
   uint64_t n = 0;
   for (uint64_t i = 0; i < b->used; i++) {
@@ -1092,10 +1105,109 @@ static df_string df_str_dup_cstr(const char* text) {
 /* ---- ownership of strings (spec 4, 12) ----
    The owner frees a string at the end of its scope; a borrower never does. A literal of the program is never freed. */
 
+/* ---- strings held by a StringIterator (spec 4.6). The key is the first allocation of the string, which never moves. While a string is
+   held a change in place raises ModifyingIteratedCollectionException; a string that ends while it is held is dead: it is freed by the last
+   iterator. Few strings are held at once, so it is a short list; while it is empty every question costs one comparison ---- */
+typedef struct { const void* key; uint64_t count; bool dead; } df_sheld;
+static df_sheld* df_sheld_list = NULL;
+static uint64_t df_sheld_n = 0;
+static uint64_t df_sheld_cap = 0;
+#ifdef DF_TASKS
+static df_mutex df_sheld_lock = DF_MUTEX_INIT;
+#endif
+
+static df_sheld* df_sheld_find(const void* key) {
+  for (uint64_t i = 0; i < df_sheld_n; i++) {
+    if (df_sheld_list[i].key == key) {
+      return &df_sheld_list[i];
+    }
+  }
+  return NULL;
+}
+
+/* an iterator starts holding the string */
+static void df_str_hold(df_string s) {
+  if (!s) {
+    return;
+  }
+  DF_LOCK(df_sheld_lock);
+  df_sheld* h = df_sheld_find(s);
+  if (h) {
+    h->count++;
+  } else {
+    if (df_sheld_n == df_sheld_cap) {
+      df_sheld_cap = df_sheld_cap ? df_sheld_cap * 2 : 8;
+      df_sheld_list = (df_sheld*)realloc(df_sheld_list, df_sheld_cap * sizeof(df_sheld));
+      if (!df_sheld_list) {
+        df_out_of_memory();
+      }
+    }
+    df_sheld_list[df_sheld_n++] = (df_sheld){ s, 1, false };
+  }
+  DF_UNLOCK(df_sheld_lock);
+}
+
+/* true when an iterator holds the string: a change in place raises */
+static bool df_str_held(df_string s) {
+  if (DF_ATOMIC_LOAD(df_sheld_n) == 0 || !s) {
+    return false;
+  }
+  DF_LOCK(df_sheld_lock);
+  bool held = df_sheld_find(s) != NULL;
+  DF_UNLOCK(df_sheld_lock);
+  return held;
+}
+
+/* the string at *slot is held: raises (the caller returns without changing it) */
+static bool df_str_locked(df_string* slot) {
+  if (df_str_held(*slot)) {
+    df_raise(&df_desc_ModifyingIteratedCollectionException, "string");
+    return true;
+  }
+  return false;
+}
+
+/* the string ends: false when an iterator holds it, which frees it later (df_str_release) */
+static bool df_str_end_held(df_string s) {
+  if (DF_ATOMIC_LOAD(df_sheld_n) == 0) {
+    return false;
+  }
+  DF_LOCK(df_sheld_lock);
+  df_sheld* h = df_sheld_find(s);
+  if (h) {
+    h->dead = true;
+  }
+  DF_UNLOCK(df_sheld_lock);
+  return h != NULL;
+}
+
+static void df_str_free(df_string s);
+
+/* an iterator stops holding the string; the last one frees a string that ended meanwhile */
+static void df_str_release(df_string s) {
+  if (!s) {
+    return;
+  }
+  DF_LOCK(df_sheld_lock);
+  df_sheld* h = df_sheld_find(s);
+  bool freeIt = false;
+  if (h && --h->count == 0) {
+    freeIt = h->dead;
+    *h = df_sheld_list[--df_sheld_n];
+  }
+  DF_UNLOCK(df_sheld_lock);
+  if (freeIt) {
+    df_str_free(s);
+  }
+}
+
 static void df_str_free(df_string s) {
   uint8_t* h = (uint8_t*)s;
   if (!h) {
     return;
+  }
+  if (df_str_end_held(s)) {
+    return;   /* an iterator still reads it (spec 4.6) */
   }
   if ((h[0] & 0x0F) == DF_STR_MOVED) {
     uint8_t* to;
@@ -1324,6 +1436,9 @@ static uint8_t* df_str_room(df_string* slot, bool* owned, uint64_t bytes, uint64
 }
 
 static void df_str_clear(df_string* slot, bool* owned) {
+  if (df_str_locked(slot)) {
+    return;
+  }
   uint8_t* t = (uint8_t*)df_str_res(*slot);
   if (!t) {
     return;
@@ -1348,6 +1463,9 @@ static void df_str_clear(df_string* slot, bool* owned) {
 
 /* s += text */
 static void df_str_append(df_string* slot, bool* owned, df_string add) {
+  if (df_str_locked(slot)) {
+    return;
+  }
   df_sv a = df_view(add);
   if (a.len == 0) {
     return;
@@ -1385,6 +1503,12 @@ static void df_str_append(df_string* slot, bool* owned, df_string add) {
 
 /* the string at *slot takes the text of 'value', a new string that ends here (s.trim() and s = s.trim() in place) */
 static void df_str_take(df_string* slot, bool* owned, df_string value) {
+  if (df_str_locked(slot)) {
+    if (df_str_res(value) != df_str_res(*slot)) {
+      df_str_free(value);   /* the new text ends here: it is not taken */
+    }
+    return;
+  }
   const uint8_t* t = df_str_res(*slot);
   if (t == df_str_res(value)) {
     return;
@@ -1411,6 +1535,9 @@ static void df_str_take(df_string* slot, bool* owned, df_string value) {
 
 /* the smallest form: a moved string goes back into its first allocation when it fits, otherwise into the smallest class */
 static void df_str_shrink(df_string* slot) {
+  if (df_str_locked(slot)) {
+    return;
+  }
   uint8_t* f = (uint8_t*)*slot;
   uint8_t* t = (uint8_t*)df_str_res(*slot);
   if (df_is_block(t)) {
@@ -1488,6 +1615,9 @@ static void df_str_shrink(df_string* slot) {
 /* insert, remove, replaceAt and prepend in place: 'len' chars at 'pos' are replaced by the text of ins (NULL: nothing). A block string
    changes only the blocks touched; a smaller string is rebuilt and taken */
 static void df_str_splice_in(df_string* slot, bool* owned, uint64_t pos, uint64_t len, df_string ins) {
+  if (df_str_locked(slot)) {
+    return;
+  }
   uint8_t* t = (uint8_t*)df_str_res(*slot);
   if (df_is_block(t)) {
     df_string copy = df_str_res(ins) == t ? df_str_dup(ins) : NULL;
@@ -1498,8 +1628,9 @@ static void df_str_splice_in(df_string* slot, bool* owned, uint64_t pos, uint64_
   }
   df_sv s = df_view(*slot);
   df_sv v = df_view(ins);
-  uint64_t from = df_utf8_offset(s.p, s.len, pos);
-  uint64_t to = from + df_utf8_offset(s.p + from, s.len - from, len);
+  bool ascii = DF_SV_ASCII(s);   /* the char positions are the byte offsets */
+  uint64_t from = ascii ? (pos < s.len ? pos : s.len) : df_utf8_offset(s.p, s.len, pos);
+  uint64_t to = from + (ascii ? (len < s.len - from ? len : s.len - from) : df_utf8_offset(s.p + from, s.len - from, len));
   uint64_t total = s.len - (to - from) + v.len;
   char* text = (char*)malloc(total ? total : 1);
   if (!text) {

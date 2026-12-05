@@ -1,0 +1,4 @@
+; a library that keeps handles of a binding in a vec: the program writes vec<Surface> for it without importing the binding (spec 15.8, 22)
+source=main.df
+libdirs=hv
+libdirs=../dflibstructhandles

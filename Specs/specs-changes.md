@@ -869,3 +869,5 @@
 - 22 Returned arrays (Vulkan two-call): no special form, a mapping block hides the two calls (the count is a local given as `pointer.to(&count)`); removed from the open points
 - 22 Dependencies: a library only declares what it requires; the build of the program finds the required libraries (scan, libdirs); a `.dfpack` never holds the libraries it requires
 - 11.1.5.6 New layout tag `struct<simd>` for the graphics vectors (gfx Vec2, Vec3, Vec4): 2 to 4 fields, all `r32` or all `r64`; size and alignment the next power of two; the compiler gives `+ - * /` (vector and scalar), unary `-`, `==`, `!=` and `sum()`, with SIMD instructions where the target has them; not combined with `<fixed>` / `<compact>`, not generic
+- 1.3 A real can leave out the digit before the dot: `.9` is `0.9` (the digit after the dot is still required)
+- 4.6 New `StringIterator` from `text.getIterator()`: next, pos, ended, peek, peekBack, skip, back, skipWhile, match, take, textFrom, moveTo; the string is locked while it is open

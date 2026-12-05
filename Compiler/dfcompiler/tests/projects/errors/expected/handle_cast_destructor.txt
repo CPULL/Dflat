@@ -1,0 +1,1 @@
+main.df(6): error: (Owned) cannot make a handle with a destructor: it would be freed while its real owner still holds it; only a native gives one (spec 22)

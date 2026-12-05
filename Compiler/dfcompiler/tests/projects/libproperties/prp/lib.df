@@ -12,4 +12,19 @@ public class Gauge {
   }
   public i32 peek { R: { return raw + 1 } }
   public static i32 count { R: { return 99 } }
+  // a tuple property whose getter calls a function that can fail: an accessor returns no exception part on both sides, even named as
+  // a method of the standard library (File.get_size) that can fail
+  public (i32 low, i32 high) size {
+    R: {
+      i32 a, i32 b = Gauge.bounds(raw)
+      return (a, b)
+    }
+  }
+
+  static fun i32, i32 bounds(i32 v) {
+    if v < 0 {
+      throw IndexOutOfRangeException()
+    }
+    return v, v * 2
+  }
 }

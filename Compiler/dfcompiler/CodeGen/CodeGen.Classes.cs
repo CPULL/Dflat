@@ -698,7 +698,9 @@ public sealed partial class CodeGen {
       }
       var f = RegisterFun(member, null, cls)!;
       f.Class = cls;
-      f.IsAccessor = member.Children.Any(child => child.Kind == "AccessorFun");
+      // the get_ / set_ of a property of a compiled library: an accessor as in the library, so it returns no exception there either (spec 15.8)
+      f.IsAccessor = member.Children.Any(child => child.Kind == "AccessorFun")
+        || IsImportedAccessor(cls, member);
       f.IsStatic = isStatic;
       f.IsOverride = isOverride;
       f.Visibility = visibility;

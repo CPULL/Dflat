@@ -1,0 +1,5 @@
+// (T)x makes a handle the compiler cannot check: only in unsafe code (spec 22)
+namespace app
+import lib dfsh
+u64 raw = 7
+Surface s = (Surface)raw

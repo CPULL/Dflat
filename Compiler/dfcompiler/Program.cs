@@ -4,7 +4,7 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.310alpha";
+  public const string Version = "0.0.318alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
   public const string LanguageVersion = "0.0.42";
@@ -679,7 +679,10 @@ public static class Program {
     if (code != 0) {
       return code;
     }
-    string tool = Path.Combine(Path.GetDirectoryName(clang)!, forWindows ? "llvm-lib.exe" : (OperatingSystem.IsWindows() ? "llvm-ar.exe" : "llvm-ar"));
+    // next to the real clang: on Linux /usr/bin/clang is a link to /usr/lib/llvm-<n>/bin/clang, where llvm-ar is (/usr/bin has llvm-ar-<n>)
+    string realClang = File.Exists(clang) && new FileInfo(clang).ResolveLinkTarget(true) is FileSystemInfo linked ? linked.FullName : clang;
+    string exe = OperatingSystem.IsWindows() ? ".exe" : "";
+    string tool = Path.Combine(Path.GetDirectoryName(realClang)!, (forWindows ? "llvm-lib" : "llvm-ar") + exe);
     if (!File.Exists(tool)) {
       Console.Error.WriteLine($"error: {Path.GetFileName(tool)} not found next to {clang}: it makes the static library");
       return 1;

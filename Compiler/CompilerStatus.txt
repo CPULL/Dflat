@@ -1,6 +1,25 @@
-Compiler version 0.0.310 alpha for version 0.0.42 of the specs 2026/12/04
+Compiler version 0.0.318 alpha for version 0.0.42 of the specs 2026/12/05
 
 Changes from the previous version -----------------------
+- Handles without a destructor as fields of a struct, struct<fixed> included (spec 11.1.5.6, 22); a handle field starts as null, its invalid value (-1 for invalid -1), also in a new array of structs
+- (T)x makes a handle from the value it is made of, only in unsafe code; not a handle with a destructor, not from another handle (spec 22)
+- invalid -1 on a handle made of an unsigned type is the all-ones value (spec 22)
+- A *S / &*S parameter of a native takes null and a pointer to S, pointer.to(&items) (spec 22: the two-call arrays of structs)
+- A read-only pointer to addr handles reaches C as T* const* (no C warning); the interfaces and the messages write pointer, never the internal cptr
+- gfx: the Vulkan side is in Dflat over the new Libs/vulkan.dfbind (instance, device, swapchain, frame cleared and presented); glfw.dfbind gets requiredInstanceExtensions and createWindowSurface; gfxcore keeps only the fonts
+- gfx: sprites and labels are drawn again, all in Dflat over Vulkan (texture upload, sprite pipeline, vertex buffers per frame, quads batched by texture); the shaders are SPIR-V embedded in Source/core/shaders.df by Native/embed_shaders.ps1
+- gfx: stb_truetype is a bound library of its own (Libs/stbtruetype.dfbind, a static library built from the unchanged header); the font atlases are made in Dflat; gfxcore (its C code, .dfbind and dll) is gone
+- The getter of a property of a compiled library no longer returns garbage when a method of the same name can fail (File.get_size): the program treats the get_ / set_ of the interface as accessors, as the library does (spec 15.8)
+- gfx: SpriteSheet (GfxCtx.loadSheet, by grid or by rectangles) and MultiSprite replace FramedSprite; Label gets align, width (wrapping) and size; Font.measure (specs-gfx-g2d.md 3.2, 3.3)
+- gfx: no more draw limits: the vertex buffers of a frame grow, the descriptor pools grow; uploading a texture and ending one never wait for the GPU (freed when the frames in flight are done)
+- A library that keeps a type of a library it requires in a generic (vec<VkBuffer>) can be imported: the program reads the declarations of the required libraries to write that copy, without importing them (spec 15.8)
+- A struct field with the name of a field group of some class (Screen.scale, Node2D.scale) is read, assigned and changed as the field: the group is used only when the receiver has it (spec 11.1.4.1)
+- gfx: screens (specs-gfx-core.md 2.1): getScreens() and createWindow(title, width, height, screen) centered on the screen, over the monitors of GLFW (glfw.dfbind)
+- Linux: the compiler finds llvm-ar next to the real clang when clang is a link (/usr/bin/clang), so compiled libraries build on Linux; tests/run-tests.ps1 runs on Linux too
+- A real can leave out the digit before the dot: `.9` is `0.9` (spec 1.3)
+- Qualified names take the namespace of the standard library in any case, as imports do: root.Time.sleep(), ROOT.Console.log(), root.io.File (spec 16.1)
+- StringIterator (spec 4.6): text.getIterator() with next, pos, ended, peek, peekBack, skip, back, skipWhile, match, take, textFrom, moveTo; each step reads only what it passes (a block string is walked block by block); the string is locked while the iterator is open (ModifyingIteratedCollectionException), and a string that ends meanwhile is freed by the end of the iterator
+- text[i] on ASCII text goes straight to the byte instead of decoding from the start: a short string whose bytes are all ASCII, and inside each ASCII 4 KB block of a block string (the blocks before it are still walked, one step per block)
 
 Done -----------------------
 

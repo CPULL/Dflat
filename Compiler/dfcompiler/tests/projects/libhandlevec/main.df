@@ -1,0 +1,9 @@
+// a program that imports only the library hv: the vec<Surface> of the library needs Surface of dfsh, read without an import (spec 15.8)
+namespace app
+import Root
+import lib hv
+
+Surfaces s = Surfaces()
+s.add(3)
+s.add(4)
+Console.log(s.count())

@@ -1,0 +1,7 @@
+// a cast never makes a handle with a destructor: it would be freed while its owner still holds it (spec 22)
+namespace app
+import lib dfsh
+unsafe {
+  addr a = null
+  Owned o = (Owned)a
+}

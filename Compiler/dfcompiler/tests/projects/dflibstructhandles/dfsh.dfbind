@@ -1,0 +1,65 @@
+// handles inside struct<fixed> (spec 22: a handle without a destructor is kept in fields like a number), a struct pointer parameter
+// given null or a pointer (the Vulkan two-call arrays), a read-only pointer to addr handles, a char** kept by C: csrc/dfsh.c
+Name: dfsh
+binpath: libs
+Namespace: tests.dfsh
+Convention: cdecl
+LibName, win-*, static: dfsh.lib
+LibName, linux-*, static: libdfsh.a
+
+handle Surface u64
+handle Device addr
+
+public struct<fixed> Info { i32 sType = 7, Surface surface, Device device, u32 count }
+public struct<fixed> Item { u32 id, r32 weight }
+
+native u64 dfsh_info_surface(*Info info)
+public fun u64 s infoSurface(Info info) -> s = dfsh_info_surface(*info)
+native i64 dfsh_info_device(*Info info)
+public fun i64 d infoDevice(Info info) -> d = dfsh_info_device(*info)
+
+native i32 dfsh_items(&*u32 count, &*Item items)
+public fun arr<Item> items, i32 res allItems() -> {
+    u32 count = 0
+    dfsh_items(pointer.to(&count), null)
+    items = arr<Item>[count]
+    res = dfsh_items(pointer.to(&count), pointer.to(&items))
+  }
+public fun arr<Item> items, i32 res someItems(u32 room) -> {
+    u32 count = room
+    items = arr<Item>[room]
+    res = dfsh_items(pointer.to(&count), pointer.to(&items))
+  }
+
+native i64 dfsh_sum_devices(u32 count, *Device devices)
+public fun i64 sum sumDevices(arr<Device> devices) -> sum = dfsh_sum_devices((u32)devices.len, pointer.to(devices))
+
+native Device dfsh_device(i32 n)
+public fun Device d device(i32 n) -> d = dfsh_device(n)
+
+// a char** that C keeps, copied into an arr<*byte>: pointer.to(names) gives it back as a char** (spec 12.1)
+native **byte dfsh_names(&*u32 count)
+public unsafe fun arr<*byte> names names() -> {
+    u32 count = 0
+    var list = dfsh_names(pointer.to(&count))
+    names = arr<*byte>[count]
+    for i in 0..count {
+      names[i] = list[i]
+    }
+  }
+
+// handles whose null is not 0: a field starts as null, -1 (spec 22)
+handle Fd i32 invalid -1
+handle Big u64 invalid -1
+public struct<fixed> Files { Fd fd, Big big, u32 flags }
+native i32 dfsh_files_fd(*Files f)
+public fun i32 fd filesFd(Files f) -> fd = dfsh_files_fd(*f)
+native i32 dfsh_files_big_is_max(*Files f)
+public fun bool max bigIsMax(Files f) -> max = dfsh_files_big_is_max(*f) == 1
+
+// a handle with a destructor: no cast makes one
+handle Owned addr
+native Owned dfsh_own()
+native dfsh_free(Owned p)
+public fun release([~Owned p]) -> dfsh_free(p)
+native i32 dfsh_freed()

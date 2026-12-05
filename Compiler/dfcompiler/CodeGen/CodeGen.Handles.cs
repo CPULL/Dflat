@@ -47,8 +47,14 @@ public sealed partial class CodeGen {
         if (literal.Kind != "Int") {
           throw Error($"invalid takes an integer: handle {node.Text} {made} invalid -1 (spec 22)", given);
         }
-        var number = ExprOf(value, new Scope(null), made);
-        invalid = $"(({PrimitiveCType(made)})({Convert(number, made, given)}))";
+        if (negative && UnsignedTypes.Contains(made)) {
+          // invalid -1 on an unsigned handle: the bits of the signed value, -1 is the all-ones value (u64 max) (spec 22)
+          var signed = ExprOf(value, new Scope(null), "i64");
+          invalid = $"(({PrimitiveCType(made)})({Convert(signed, "i64", given)}))";
+        } else {
+          var number = ExprOf(value, new Scope(null), made);
+          invalid = $"(({PrimitiveCType(made)})({Convert(number, made, given)}))";
+        }
       }
       handles[node.Text!] = new HandleInfo { Name = node.Text!, Base = made, Invalid = invalid, Node = node };
     }
@@ -91,6 +97,26 @@ public sealed partial class CodeGen {
       }
       handle.Free = f;
     }
+  }
+
+  // (T)x: a handle made from a value of the type it is made of (spec 22). Only in unsafe code, since the compiler cannot check that the value
+  // is a live handle; never a handle with a destructor, which would be freed while someone else still owns it
+  Expr HandleCast(Expr e, string to, Node n) {
+    var handle = handles[to];
+    if (handle.HasDestructor) {
+      throw Error($"({DisplayName(to)}) cannot make a handle with a destructor: it would be freed while its real owner still holds it; only a native gives one (spec 22)", n);
+    }
+    if (IsHandle(e.Type)) {
+      throw Error($"cannot cast {DisplayName(e.Type)} to {DisplayName(to)}: each handle is its own type (spec 22)", n);
+    }
+    if (handle.Base == "addr" ? e.Type != "addr" : !IsInt(e.Type)) {
+      throw Error($"({DisplayName(to)}) takes {Article(handle.Base)} {handle.Base}, the type the handle is made of, not {DisplayName(e.Type)} (spec 22)", n);
+    }
+    if (!InUnsafe) {
+      throw Error($"({DisplayName(to)})x makes a handle the compiler cannot check: only in unsafe code (unsafe {{ }}, an unsafe function or class) (spec 22)", n);
+    }
+    string value = handle.Base == "addr" ? e.Code : $"(({CType(handle.Base)})({e.Code}))";   // the bits as they are: -1 is the all-ones u64
+    return new Expr($"(({CType(to)})({value}))", to);
   }
 
   // ---------------------------------------------------------------- the end of a handle

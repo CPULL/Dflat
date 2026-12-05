@@ -1,5 +1,5 @@
-// gfx.g2d (specs-gfx-g2d.md): the 2D nodes. FIRST IMPLEMENTATION: Sprite, FramedSprite and Label; the draw order (3.6) is in gfx.core.
-// Not yet: Canvas, the alignment and the wrapping of labels.
+// gfx.g2d (specs-gfx-g2d.md): the 2D nodes. FIRST IMPLEMENTATION: Sprite, SpriteSheet with MultiSprite, Label (aligned, wrapped,
+// measured); the draw order (3.6) and the layout of the text are in gfx.core. Not yet: Canvas, the vertical alignment of labels.
 //
 // A sprite is a plain object that the program owns (specs-gfx-core.md 1.5): it holds only the id of its native part (gfx.core,
 // GfxNative), and its fields (from Node2D) read and write there. When the sprite ends, it leaves the screen.
@@ -15,21 +15,32 @@ public class Sprite : Node2D {
   GfxNative.nodeEnded(id)
 }
 
-public class FramedSprite : Node2D {
-  // made only by Viewport2D.addFramedSprite (gfx.core)
-  atrium FramedSprite(u64 node) : Node2D(node) { }
+// the images of a sprite (3.2): a texture, owned by the sheet, and its frames in pixels; made by GfxCtx.loadSheet. Its native part (the
+// frames) stays while MultiSprites show it
+public class SpriteSheet {
+  public readonly Texture texture
+  public readonly u32 frameCount
+  atrium readonly u64 id
 
-  public Texture texture { W: { GfxNative.setTexture(id, value.nativeId) } }
-  public texel {                                 // UV coordinates 0.5, 0.5 give 4 frames
-    r32 uvWidth {
-      R: { return GfxNative.uvWidth(id) }
-      W: { GfxNative.setTexel(id, value, GfxNative.uvHeight(id)) }
-    },
-    r32 uvHeight {
-      R: { return GfxNative.uvHeight(id) }
-      W: { GfxNative.setTexel(id, GfxNative.uvWidth(id), value) }
-    }
+  atrium SpriteSheet(->Texture t, u64 sheet, u32 count) {
+    texture = ->t
+    id = sheet
+    frameCount = count
   }
+
+  public fun Rect frame(u32 i) {
+    return GfxNative.sheetFrame(id, i)
+  }
+} atEnd {
+  GfxNative.sheetEnded(id)
+}
+
+// a sprite with several images (3.2): it shows one frame of its sheet, as large as the frame; a frame past the last draws nothing
+public class MultiSprite : Node2D {
+  // made only by Viewport2D.addMultiSprite and Node2D.addMultiSprite (gfx.core)
+  atrium MultiSprite(u64 node) : Node2D(node) { }
+
+  public SpriteSheet sheet { W: { GfxNative.setSheet(id, value.id) } }   // kept alive on the native side while used (1.5)
   public u32 frame {
     R: { return GfxNative.frameOf(id) }
     W: { GfxNative.setFrame(id, value) }
@@ -38,8 +49,10 @@ public class FramedSprite : Node2D {
   GfxNative.nodeEnded(id)
 }
 
+public enum TextAlign { Left, Center, Right }
+
 // a text drawn with a font (specs-gfx-g2d.md 3.3): one quad per character from the atlas of the font; the color is the tint. pos is the
-// top-left of the first line; '\n' starts a new line
+// top-left of its box; '\n' starts a new line, a width above 0 wraps the lines, each line is aligned inside the box
 public class Label : Node2D {
   // made only by Viewport2D.addLabel and Node2D.addLabel (gfx.core)
   atrium Label(u64 node) : Node2D(node) { }
@@ -49,6 +62,21 @@ public class Label : Node2D {
     W: { GfxNative.setText(id, value) }
   }
   public Font font { W: { GfxNative.setTexture(id, value.atlas.nativeId) } }   // kept alive on the native side while used (1.5)
+  public TextAlign align {
+    R: { return GfxNative.alignOf(id) }
+    W: { GfxNative.setAlign(id, value) }
+  }
+  public r32 width {
+    R: { return GfxNative.wrapWidthOf(id) }
+    W: { GfxNative.setWrapWidth(id, value) }
+  }
+  // the box of the text as it is laid out, before scale (a tuple: a field group named size would clash with Font.size, see TODO)
+  public (r32 width, r32 height) size {
+    R: {
+      r32 w, r32 h = GfxNative.labelSize(id)
+      return (w, h)
+    }
+  }
 } atEnd {
   GfxNative.nodeEnded(id)
 }

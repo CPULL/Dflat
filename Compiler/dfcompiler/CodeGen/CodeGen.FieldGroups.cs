@@ -8,6 +8,10 @@ namespace dfcompiler;
 // (s.pos.x, s.pos.y).
 public sealed partial class CodeGen {
   readonly Dictionary<string, List<string>?> groupFields = new();   // group name -> its fields; null when two classes disagree
+  // the lowering goes by the name alone: s.size is lowered for the group size of some class even when s is a struct with a plain field
+  // size. Each lowered node keeps the original, and the code of the function puts it back when the receiver turns out to be a value
+  // without that group (GroupLoweredWrongly)
+  readonly Dictionary<Node, (Node Original, Node? Receiver, string Group, List<string> Fields)> groupOriginals = new();
 
   void LowerFieldGroups(Node program) {
     var ownGroups = new Dictionary<Node, Dictionary<string, List<string>>>();
@@ -88,6 +92,7 @@ public sealed partial class CodeGen {
   void LowerGroups(Node node, Dictionary<string, List<string>>? own) {
     if (node.Kind == "Assign" && node.Text == "=" && node.Children.Count == 2 && GroupOf(node.Children[0], own) is { } target) {
       LowerGroups(node.Children[1], own);
+      groupOriginals[node] = (CopyTree(node), target.Receiver, node.Children[0].Text!, target.Fields);
       AssignGroup(node, target.Receiver, target.Fields, own);
       return;
     }
@@ -96,6 +101,9 @@ public sealed partial class CodeGen {
       if (inner.Kind is "Member" or "SafeMember" && inner.Children.Count == 1 && groupFields.TryGetValue(inner.Text!, out var fields)
           && (fields == null || fields.Contains(node.Text!))) {
         // s.pos.x: the member "pos.x" of s
+        if (fields != null) {
+          groupOriginals[node] = (CopyTree(node), inner.Children[0], inner.Text!, fields);
+        }
         node.Kind = inner.Kind;
         node.Text = inner.Text + "." + node.Text;
         node.Children[0] = inner.Children[0];
@@ -111,6 +119,7 @@ public sealed partial class CodeGen {
       // the group as a value: a tuple of its fields
       var receiver = read.Receiver;
       string group = node.Text!;
+      groupOriginals[node] = (CopyTree(node), receiver, group, read.Fields);
       node.Kind = "Tuple";
       node.Text = "group:" + string.Join(",", read.Fields);   // the names of the tuple (TupleLiteral)
       node.Children.Clear();
@@ -133,6 +142,60 @@ public sealed partial class CodeGen {
     }
     if (node.Kind == "Name" && own != null && own.TryGetValue(node.Text!, out var ownFields)) {
       return (null, ownFields);
+    }
+    return null;
+  }
+
+  // a node lowered for a field group whose receiver is a value without that group (a struct with a plain field of the same name, an
+  // object of a class without it): it becomes its original again. Only a receiver made of names and members is looked at: its type is
+  // found without compiling anything; any other receiver keeps the group
+  void GroupLoweredWrongly(Node n, Scope scope) {
+    if (!groupOriginals.TryGetValue(n, out var lowered) || lowered.Receiver == null || !IsSimpleReceiver(lowered.Receiver)) {
+      return;
+    }
+    string? type = ProbeType(lowered.Receiver, scope)?.TrimEnd('?');
+    if (type == null || IsClass(type) && FindField(ObjInfo(type), lowered.Group + "." + lowered.Fields[0]) != null) {
+      return;
+    }
+    groupOriginals.Remove(n);
+    n.Kind = lowered.Original.Kind;
+    n.Text = lowered.Original.Text;
+    n.Children.Clear();
+    n.Children.AddRange(lowered.Original.Children);
+  }
+
+  // the nodes of a statement, assignment targets included (they are not compiled through ExprOf); a name declared deeper in the statement
+  // is not known here (no type: nothing changes), its own statement looks again
+  void GroupsLoweredWrongly(Node statement, Scope scope) {
+    if (groupOriginals.Count == 0) {
+      return;
+    }
+    GroupLoweredWrongly(statement, scope);
+    foreach (var child in statement.Children.ToList()) {
+      if (child.Kind is not ("Lambda" or "Fun")) {
+        GroupsLoweredWrongly(child, scope);
+      }
+    }
+  }
+
+  // the type of a name or of a chain of members, from the declarations only; null when it is not known that way
+  string? ProbeType(Node node, Scope scope) {
+    if (node.Kind == "Name") {
+      if (node.Text == "this") {
+        return currentClass?.Name;
+      }
+      if (scope.Find(node.Text!) is VarInfo found) {
+        return found.Type;
+      }
+      return currentClass != null ? FindField(currentClass, node.Text!)?.Type : null;
+    }
+    if (node.Kind == "Member" && node.Children.Count == 1 && ProbeType(node.Children[0], scope)?.TrimEnd('?') is string owner) {
+      if (IsClass(owner)) {
+        return FindField(ObjInfo(owner), node.Text!)?.Type;
+      }
+      if (IsStruct(owner)) {
+        return structs[owner].Fields.FirstOrDefault(field => field.Name == node.Text)?.Type;
+      }
     }
     return null;
   }

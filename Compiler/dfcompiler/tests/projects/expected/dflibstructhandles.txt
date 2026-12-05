@@ -1,0 +1,13 @@
+sType 7, surface 42, device 5
+copy: true true
+empty: true true
+items 3 (0): 10 1 12
+two 2 (5): 11
+devices 26
+names 2: VK_KHR_win32_surface
+cast: 77 true true
+files: fd -1, null true, big all ones true, flags 0
+named: fd -1, big null true
+array: true true
+opened: fd 4, null false, all ones is null true
+---- exit code 0 ----

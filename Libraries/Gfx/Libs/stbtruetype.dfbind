@@ -1,0 +1,87 @@
+// stb_truetype - TrueType fonts read and rasterized (draft 0.0.1, 2026-12-05), written by hand: the subset gfx uses. Only gfx imports
+// it: gfx.core makes the atlas of a font with it (specs-gfx-core.md 2.7). Its binary is stb_truetype.h compiled as it is
+// (Libraries/Gfx/Native/build.ps1).
+// The functions drop the stbtt_ prefix; the C names of the ids of the name table keep theirs.
+Name: stbtruetype
+Namespace: gfx.stbtt
+Description: stb_truetype 1.28: TrueType fonts read and rasterized (the subset used by gfx)
+Version: 1.28
+Credits: stb_truetype by Sean Barrett, public domain or MIT (https://github.com/nothings/stb)
+Convention: cdecl
+binpath: .
+LibName, win-*, static: stbtruetype.lib
+LibName, linux-*, static: libstbtruetype.a
+
+// stbtt_fontinfo, opaque: 168 bytes, aligned to 8. It keeps the address of the font data it was made from: the data must live, and not
+// move, while the info is used (initFont is unsafe for this)
+public struct<fixed> StbttFontInfo { arr<u64>[21] opaque }
+
+// the ids of the name table (stbtt_GetFontNameString)
+public const i32 STBTT_PLATFORM_ID_MAC = 1
+public const i32 STBTT_PLATFORM_ID_MICROSOFT = 3
+public const i32 STBTT_MAC_EID_ROMAN = 0
+public const i32 STBTT_MAC_LANG_ENGLISH = 0
+public const i32 STBTT_MS_EID_UNICODE_BMP = 1
+public const i32 STBTT_MS_LANG_ENGLISH = 0x0409
+public const i32 STBTT_NAME_FAMILY = 1
+
+native i32 stbtt_GetFontOffsetForIndex(*u8 data, i32 index)
+native i32 stbtt_InitFont(&*StbttFontInfo info, *u8 data, i32 offset)
+// the first font of the data (a .ttf, or the first of a .ttc); ok false when the data is not a TrueType font
+public unsafe fun StbttFontInfo info, bool ok initFont(arr<byte> ttf) -> {
+    info = StbttFontInfo()
+    ok = false
+    if ttf.len >= 12 {
+      i32 offset = stbtt_GetFontOffsetForIndex(pointer.to(ttf), 0)
+      if offset >= 0 && (uns)offset < ttf.len {
+        ok = stbtt_InitFont(&*info, pointer.to(ttf), offset) != 0
+      }
+    }
+  }
+
+// the scale from the units of the font to pixels, for a height of pixels (ascent + descent)
+native r32 stbtt_ScaleForPixelHeight(*StbttFontInfo info, r32 pixels)
+public fun r32 scale scaleForPixelHeight(StbttFontInfo info, r32 pixels) -> scale = stbtt_ScaleForPixelHeight(*info, pixels)
+
+// in units of the font: the ascent (up), the descent (down, negative) and the gap between lines
+native stbtt_GetFontVMetrics(*StbttFontInfo info, &*i32 ascent, &*i32 descent, &*i32 lineGap)
+public fun i32 ascent, i32 descent, i32 lineGap fontVMetrics(StbttFontInfo info) -> stbtt_GetFontVMetrics(*info, =ascent, =descent, =lineGap)
+
+// the glyph of a code point; 0 when the font does not have it
+native i32 stbtt_FindGlyphIndex(*StbttFontInfo info, i32 codepoint)
+public fun i32 glyph findGlyphIndex(StbttFontInfo info, i32 codepoint) -> glyph = stbtt_FindGlyphIndex(*info, codepoint)
+
+// in units of the font: how far the pen moves after the glyph, and the space at its left
+native stbtt_GetGlyphHMetrics(*StbttFontInfo info, i32 glyph, &*i32 advance, &*i32 leftSideBearing)
+public fun i32 advance, i32 leftSideBearing glyphHMetrics(StbttFontInfo info, i32 glyph) -> {
+    stbtt_GetGlyphHMetrics(*info, glyph, =advance, =leftSideBearing)
+  }
+
+// the box of the glyph rendered at scale, in pixels from the pen on the baseline (y down)
+native stbtt_GetGlyphBitmapBox(*StbttFontInfo info, i32 glyph, r32 scaleX, r32 scaleY, &*i32 x0, &*i32 y0, &*i32 x1, &*i32 y1)
+public fun i32 x0, i32 y0, i32 x1, i32 y1 glyphBitmapBox(StbttFontInfo info, i32 glyph, r32 scale) -> {
+    stbtt_GetGlyphBitmapBox(*info, glyph, scale, scale, =x0, =y0, =x1, =y1)
+  }
+
+// the glyph rendered at scale as coverage (one byte per pixel) into pixels, from the byte at offset, rows of stride bytes; nothing is
+// drawn when the box does not fit in pixels
+native stbtt_MakeGlyphBitmap(*StbttFontInfo info, &*u8 output, i32 width, i32 height, i32 stride, r32 scaleX, r32 scaleY, i32 glyph)
+public fun makeGlyphBitmap(StbttFontInfo info, &arr<byte> pixels, uns offset, i32 width, i32 height, i32 stride, r32 scale, i32 glyph) -> {
+    if width > 0 && height > 0 && stride >= width && offset + (uns)(height - 1) * (uns)stride + (uns)width <= pixels.len {
+      stbtt_MakeGlyphBitmap(*info, &*pixels[offset], width, height, stride, scale, scale, glyph)
+    }
+  }
+
+// a string of the name table, as its bytes (UTF-16 big endian for the Microsoft platform); empty when the font does not have it
+native *u8 stbtt_GetFontNameString(*StbttFontInfo info, &*i32 length, i32 platform, i32 encoding, i32 language, i32 nameId)
+public unsafe fun arr<byte> bytes fontNameString(StbttFontInfo info, i32 platform, i32 encoding, i32 language, i32 nameId) -> {
+    i32 length = 0
+    *u8 text = stbtt_GetFontNameString(*info, pointer.to(&length), platform, encoding, language, nameId)
+    if text == null || length < 0 {
+      length = 0
+    }
+    bytes = arr<byte>[length]
+    for i in 0..length {
+      bytes[i] = text[i]
+    }
+  }

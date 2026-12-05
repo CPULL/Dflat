@@ -1,0 +1,1 @@
+stringiterator_assign.df(5): error: 'text' is lent to 'it' until its last use: until then it and its fields cannot be assigned, ended, moved or passed as & (spec 12)

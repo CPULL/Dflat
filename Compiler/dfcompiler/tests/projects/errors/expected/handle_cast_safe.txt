@@ -1,0 +1,1 @@
+main.df(5): error: (Surface)x makes a handle the compiler cannot check: only in unsafe code (unsafe { }, an unsafe function or class) (spec 22)

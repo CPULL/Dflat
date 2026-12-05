@@ -419,6 +419,7 @@ sealed partial class SourceLoader {
         }
         break;
       case "Member":
+        StdlibNamespaceCase(node, scope);
         if (ResolveChain(node, scope)) {
           return;
         }
@@ -439,7 +440,17 @@ sealed partial class SourceLoader {
 
   void ResolveType(Node type, NameScope scope) {
     string? text = type.Text;
-    if (text == null || text.StartsWith("Root.", StringComparison.OrdinalIgnoreCase)) {
+    if (text != null && text.StartsWith("Root.", StringComparison.OrdinalIgnoreCase)) {
+      // root.io.File is Root.IO.File: the namespace part as declared (spec 16.1)
+      var parts = text.Split('.');
+      parts[0] = "Root";
+      if (parts.Length > 2 && StdNamespaces.Contains("root." + parts[1].ToLowerInvariant())) {
+        parts[1] = parts[1].ToLowerInvariant() == "io" ? "IO" : "Tasks";
+      }
+      type.Text = string.Join(".", parts);
+      return;
+    }
+    if (text == null) {
       return;
     }
     if (text.Contains('.')) {
@@ -565,6 +576,26 @@ sealed partial class SourceLoader {
       return;
     }
     type.Text = ns + "." + type.Text;
+  }
+
+  // root.Time.sleep(), ROOT.io.File: the namespace part of a qualified name of the stdlib is case-insensitive, written here as declared
+  // (Root, Root.IO, Root.Tasks); the name after it stays as written (spec 16.1)
+  void StdlibNamespaceCase(Node member, NameScope scope) {
+    var parts = ChainSegments(member);
+    if (parts == null || parts.Count < 2 || parts[0].Text == "Root" || !string.Equals(parts[0].Text, "Root", StringComparison.OrdinalIgnoreCase)
+        || scope.IsBound(parts[0].Text!) || nsDecls.ContainsKey(parts[0].Text!) || NsAlias(scope.File.Index, parts[0].Text!, out _)) {
+      return;
+    }
+    parts[0].Text = "Root";
+    string ns = "root";
+    for (int i = 1; i < parts.Count - 1; i++) {
+      string inner = ns + "." + parts[i].Text!.ToLowerInvariant();
+      if (!StdNamespaces.Contains(inner)) {
+        return;
+      }
+      parts[i].Text = inner == "root.io" ? "IO" : "Tasks";
+      ns = inner;
+    }
   }
 
   // a.b.c.make(3), a.b.c.Color.Red, cp.Dog(): the longest start that is a namespace followed by one of its names becomes that name

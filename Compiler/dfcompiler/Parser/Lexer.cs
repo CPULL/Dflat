@@ -144,6 +144,11 @@ public sealed class Lexer {
         LexNumber(l, cl);
         continue;
       }
+      // ".9" is the real 0.9 where no operand ends before the dot; after one, "t.0" is a tuple item (spec 1.3, 3.2)
+      if (c == '.' && char.IsDigit(At(1)) && !EndsOperand()) {
+        LexNumber(l, cl, leadingDot: true);
+        continue;
+      }
       if (c == '$' && At(1) == '"') {
         LexInterpolated(l, cl);
         continue;
@@ -240,9 +245,31 @@ public sealed class Lexer {
     }
   }
 
-  void LexNumber(int l, int c) {
+  // the token before a '.' ends an operand: the '.' is a member, never the start of a real
+  bool EndsOperand() {
+    if (tokens.Count == 0) {
+      return false;
+    }
+    Token last = tokens[^1];
+    return last.Kind switch {
+      TokenKind.Ident or TokenKind.Int or TokenKind.Real or TokenKind.String or TokenKind.InterpString or TokenKind.Char => true,
+      TokenKind.Keyword => last.Text is "this" or "base" or "null" or "true" or "false",
+      TokenKind.Op => last.Text is ")" or "]" or "}",
+      _ => false
+    };
+  }
+
+  void LexNumber(int l, int c, bool leadingDot = false) {
     int start = pos;
     var kind = TokenKind.Int;
+
+    if (leadingDot) {
+      kind = TokenKind.Real;
+      Advance();
+      ReadDigits(char.IsDigit);
+      LexRealRest(start, kind, l, c, "0");
+      return;
+    }
 
     if (Cur == '0' && (At(1) == 'x' || At(1) == 'X')) {
       Advance();
@@ -278,7 +305,12 @@ public sealed class Lexer {
       Advance();
       ReadDigits(char.IsDigit);
     }
-    // "0." is not a real: a real needs a digit on both sides of the dot (spec 1.3); "5.toStr()" and "0..10" go on
+    LexRealRest(start, kind, l, c, "");
+  }
+
+  // after the digits (and the decimals): the check of "0.", the exponent, the suffix; prefix "0" writes ".9" as 0.9
+  void LexRealRest(int start, TokenKind kind, int l, int c, string prefix) {
+    // "0." is not a real: a real needs a digit after the dot (spec 1.3); "5.toStr()" and "0..10" go on
     if (Cur == '.' && At(1) != '.' && !char.IsLetter(At(1)) && At(1) != '_') {
       throw Error($"a real needs a digit after the dot: {src[start..pos]}.0 (spec 1.3)", l, c);
     }
@@ -304,7 +336,7 @@ public sealed class Lexer {
         ReadSuffix("ulbs", l, c);
       }
     }
-    Add(kind, src[start..pos], l, c);
+    Add(kind, prefix + src[start..pos], l, c);
   }
 
   // Suffix letters (case-insensitive), each at most once, at most two.

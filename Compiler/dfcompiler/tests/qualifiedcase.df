@@ -1,0 +1,8 @@
+// qualified names (spec 16.1): the namespace part in any case (root.Time, ROOT.Console, root.io.File), the name as it is declared
+import Root
+import root.io
+
+root.Time.sleep(1)
+ROOT.Console.log("upper root")
+root.io.File f = File("x")
+Console.log(f != null)

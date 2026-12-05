@@ -1,0 +1,31 @@
+// a struct field with the name of a field group of a class (spec 11.1.4.1, 11.1.5): the field of the struct, read, written and changed
+// in place; the group of the class stays a group. Also through a field of a class, in a function and in a method
+namespace fieldgroupnames
+import Root
+
+public class Node {
+  public size { r32 x, r32 y }
+  public Info info = Info("n", 1)
+  public fun r32 infoSize() {
+    return info.size + 8
+  }
+}
+public struct Info { string name, r32 size }
+
+fun r32 twice(Info i) {
+  return i.size * 2
+}
+
+Info i = Info("a", 2.5)
+r32 v = i.size
+Console.log($"{v} {i.size} {twice(i)}")
+i.size = 7
+i.size += 1
+Console.log(i.size)
+Node n = Node()
+n.size = (5, 6)
+n.size.x += 1
+Console.log($"{n.size.x} {n.size.y} {n.info.size}")
+n.info.size = 4
+Console.log(n.info.size)
+Console.log(n.infoSize())

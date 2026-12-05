@@ -11,7 +11,7 @@ namespace dfcompiler;
 // NamedOnly: the form that skips a parameter with a default, reached only by name (text.indexOf("x", caseSensitive: false)).
 // A parameter or a result of type int or uns has the native size of the target.
 sealed record StdFun(string[] Params, string Ret, string CName, bool Variadic = false, int MinArgs = 0,
-  string Tail = "", string? Silent = null, string[]? Needs = null, string[]? Names = null, bool NamedOnly = false);
+  string Tail = "", string? Silent = null, string[]? Needs = null, string[]? Names = null, bool NamedOnly = false, bool Fresh = false);
 
 // Standard library: Program, Console, Time, Math, Math32, Random, the string and char functions and the date and time
 // members. Built into the compiler; the C side is in Runtime.cs, RuntimeText.cs, RuntimeDate.cs and UnicodeTables.cs.
@@ -135,6 +135,7 @@ public sealed partial class CodeGen {
     AddTasksStdlib(Add);
     AddSignalsStdlib(Add);   // spec 20.3 (CodeGen.Signals.cs)
     AddEventsStdlib(Add);   // spec 20.4 (CodeGen.Events.cs)
+    AddStringIteratorStdlib(Add);   // spec 4.6 (CodeGen.StringIterator.cs)
     return table;
   }
 
@@ -338,7 +339,7 @@ public sealed partial class CodeGen {
       string temp = NewTemp();
       call = $"({{ int64_t {temp} = {call}; (({CType(chosen.Ret)}){{ {temp} >= 0, ({CType(BaseOf(chosen.Ret))}){temp} }}); }})";
     }
-    return ArgsFirst(new Expr(call, chosen.Ret), prefix);
+    return ArgsFirst(new Expr(call, chosen.Ret, chosen.Fresh), prefix);   // Fresh: a native that gives a new string (StringIterator.textFrom)
   }
 
   // x of x.name(...)

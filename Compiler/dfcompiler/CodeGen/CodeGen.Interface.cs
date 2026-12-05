@@ -290,7 +290,7 @@ public sealed partial class CodeGen {
     var structMethods = PublicStructMethods(library);
     foreach (var info in PublicStructs(library)) {
       string layoutTag = info.Layout != null ? $"<{info.Layout}>" : "";
-      var fields = string.Join(",\n", info.Fields.Select(field => $"  {DisplayName(IsCPtr(field.Type) ? PointerOfCPtr(field.Type) : field.Type)}{(field.Buffer is long size ? $"[{size}]" : "")} {field.Name}{(field.Init != null && ConstantText(field.Init) is string text ? " = " + text : "")}"));
+      var fields = string.Join(",\n", info.Fields.Select(field => $"  {DisplayName(field.Type)}{(field.Buffer is long size ? $"[{size}]" : "")} {field.Name}{(field.Init != null && ConstantText(field.Init) is string text ? " = " + text : "")}"));
       var methodLines = string.Concat(structMethods.Where(f => f.Struct == info).Select(f => "\n  " + FunLine(f)));
       entries.Add((NsOf(info.Node.Line), $"public struct{layoutTag} {SourceMap.PrintName(info.Name)} {{\n{fields}{methodLines}\n}}\n"));
     }

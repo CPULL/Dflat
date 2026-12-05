@@ -1,0 +1,1 @@
+struct_pointer_arg_readonly.df(4): error: 'v' is writable: it takes a pointer<&Vec2> (pointer.to(&x)), not a read-only one

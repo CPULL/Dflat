@@ -1,13 +1,18 @@
-// gfx.core (specs-gfx-core.md): the context, the windows, the textures, the 2D viewports and the frame cycle (2.9). FIRST
-// IMPLEMENTATION on the TEMPORARY C core (gfxcore.dflib). Not yet: screens, cameras, 3D and UI viewports, render textures,
-// the window events (2.3), linearBlending (2.5), image fonts and characters rendered on the fly (2.7).
+// gfx.core (specs-gfx-core.md): the context, the windows, the textures, the 2D viewports and the frame cycle (2.9). The GPU side is
+// written here over Vulkan (vulkan.dflib), the windows and the input over GLFW (glfw.dflib), the font atlases over stb_truetype
+// (stbtruetype.dflib). Since 2026-12-05 (the move to Vulkan in Dflat, steps 1 and 2) a frame is cleared with the background, then the
+// sprites and the labels are drawn as textured quads (one pipeline, premultiplied blending, batched by texture) and presented. The
+// shaders are SPIR-V embedded in shaders.df (written by Native/embed_shaders.ps1) until the real shaders of spec 5. Not yet:
+// cameras, 3D and UI viewports, render textures, the window events (2.3), linearBlending (2.5), image fonts and characters rendered on
+// the fly (2.7).
 //
 // The objects (1.5): a window, a viewport, a texture, a sprite are plain objects that the program owns. Each holds only the id of its
 // native part, which lives in the tables of GfxNative (the windows, the viewports, the nodes and their tree, the users of the
 // textures); its public fields are properties that read and write there. When an object ends, its native part goes.
 namespace gfx.core
 import lib dynamic glfw
-import lib dynamic gfxcore
+import lib dynamic vulkan
+import lib stbtruetype
 import Root
 import gfx.input
 import gfx.g2d
@@ -67,9 +72,62 @@ internal class TextureState(i32 core, u32 width, u32 height) {
   internal u32 height
   internal u32 users                    // the sprites that draw it
   internal bool orphan                  // its Texture object has ended: it goes with its last user
+  internal bool linear                  // the filtering of its sampler
+  internal arr<byte> pixels = arr<byte>[0]   // premultiplied RGBA, kept only until the GPU exists (the first window)
+  // on the GPU (Gpu.upload): the image, its memory and view, the sampler and the descriptor set the sprite pipeline binds
+  internal bool ready
+  internal VkImage image = null
+  internal VkDeviceMemory memory = null
+  internal VkImageView view = null
+  internal VkSampler sampler = null
+  internal VkDescriptorSet set = null
+  internal VkDescriptorPool pool = null   // the pool of its set
 }
 
-atrium enum NodeKind { Sprite, Framed, Label }
+atrium enum NodeKind { Sprite, Multi, Label }
+
+// a rectangle in pixels: the frames of a sprite sheet (specs-gfx-g2d.md 3.2)
+public struct<fixed> Rect {
+  r32 x,
+  r32 y,
+  r32 width,
+  r32 height
+}
+
+// a screen of the desktop (2.1), from GLFW: position in screen coordinates, size and refresh rate of its current mode, DPI scale
+public struct Screen {
+  string name,
+  i32 x,
+  i32 y,
+  u32 width,
+  u32 height,
+  u16 refreshRate,
+  r32 scale,
+  bool primary
+}
+
+// the screens connected now, the primary one first (2.1); no context needed
+public fun ->arr<Screen> getScreens() {
+  if !init() {
+    throw GfxException("GLFW cannot start")
+  }
+  unsafe { return GfxNative.screens() }
+}
+
+// the native part of a sprite sheet: the texture it draws and its frames; it stays while MultiSprites use it, as a texture (1.5)
+internal class SheetState(i32 texture, ->arr<Rect> frames) {
+  internal i32 texture
+  internal arr<Rect> frames
+  internal u32 users
+  internal bool orphan                  // its SpriteSheet object has ended: it goes with its last user
+}
+
+// a line of a laid out text: the characters from start to end (end excluded) and its width in pixels of the font
+internal struct LineSpan {
+  uns start,
+  uns end,
+  r32 width
+}
 
 // the native part of a font: the characters of its atlas texture, kept while the texture lives (labels keep it alive, 2.7)
 internal class FontState(r32 ascent, r32 descent, r32 lineGap) {
@@ -96,10 +154,11 @@ internal class NodeState(NodeKind kind, u64 viewport, u64 up) {
   internal i32 zindex
   internal Color tint = Color(1, 1, 1, 1)
   internal i32 texture = -1
-  internal r32 uvWidth = 1
-  internal r32 uvHeight = 1
+  internal u64 sheet                    // a MultiSprite: its sheet (0: none) and the frame it shows
   internal u32 frame
   internal string text                  // a label: its text, drawn with the font of its texture (2.7)
+  internal TextAlign align              // a label: the alignment of its lines and the width they wrap at (0: no wrapping)
+  internal r32 wrapWidth
 }
 
 internal class ViewportState(i32 window) {
@@ -119,6 +178,7 @@ internal class WindowState(->GlfwWindow os, string title, ResizeMode resizeMode,
   internal Color background = Color(0, 0, 0, 1)
   internal vec<u64> viewports = vec<u64>()
   internal i32 core = -1
+  internal WindowGpu gpu = WindowGpu()  // its surface, swapchain and frames (Vulkan)
 }
 
 // atrium: gfx.g2d (a sibling namespace) uses these members (spec 1.6.1); the programs never see them
@@ -128,11 +188,50 @@ atrium class GfxNative {
   internal static map<u64, NodeState> nodes = map<u64, NodeState>()
   internal static map<i32, TextureState> textures = map<i32, TextureState>()
   internal static map<i32, FontState> fonts = map<i32, FontState>()   // by the id of the atlas texture
+  internal static map<u64, SheetState> sheets = map<u64, SheetState>()
   internal static u64 nextId = 1
+  internal static i32 nextCore = 0      // the ids of the windows and the textures
+
+  // ---- screens (2.1): GLFW lists the primary monitor first
+  internal static unsafe fun ->arr<Screen> screens() {
+    arr<GlfwMonitor> list = getMonitors()
+    arr<Screen> result = arr<Screen>[list.len]
+    for i in 0..list.len {
+      i32 x, i32 y = monitorPos(list[i])
+      bool ok, GlfwVidMode mode = videoMode(list[i])
+      r32 sx, r32 sy = monitorContentScale(list[i])
+      result[i] = Screen(monitorName(list[i]), x, y, (u32)mode.width, (u32)mode.height, (u16)mode.refreshRate, sx, i == 0)
+    }
+    return result
+  }
+
+  // the work area (the desktop without the task bars) of the monitor of a screen, found by its name and position; the primary
+  // monitor when it is not connected any more. False when there is no monitor at all
+  internal static unsafe fun bool, i32, i32, i32, i32 workArea(string name, i32 x, i32 y) {
+    arr<GlfwMonitor> list = getMonitors()
+    if list.len == 0 {
+      return false, 0, 0, 0, 0
+    }
+    uns found = 0
+    for i in 0..list.len {
+      i32 mx, i32 my = monitorPos(list[i])
+      if mx == x && my == y && monitorName(list[i]) == name {
+        found = i
+        break
+      }
+    }
+    i32 ax, i32 ay, i32 aw, i32 ah = monitorWorkarea(list[found])
+    return true, ax, ay, aw, ah
+  }
 
   internal static fun u64 newId() {
     u64 id = nextId
     nextId++
+    return id
+  }
+  internal static fun i32 newCore() {
+    i32 id = nextCore
+    nextCore++
     return id
   }
 
@@ -157,7 +256,7 @@ atrium class GfxNative {
     }
   }
   internal static fun destroyTexture(i32 core) {
-    gfxc_texture_destroy(core)
+    Gpu.release(textures[core])           // its image on the GPU goes too
     textures.removeAt(core)
     if fonts.hasKey(core) { fonts.removeAt(core) }
   }
@@ -211,6 +310,7 @@ atrium class GfxNative {
       nodes[child].up = 0
     }
     releaseTexture(nodes[id].texture)
+    releaseSheet(nodes[id].sheet)
     nodes.removeAt(id)
   }
   internal static fun setParent(u64 id, u64 parent) {
@@ -235,18 +335,53 @@ atrium class GfxNative {
     releaseTexture(nodes[id].texture)
     nodes[id].texture = core
   }
-  atrium static fun setTexel(u64 id, r32 uvWidth, r32 uvHeight) {
-    if !nodes.hasKey(id) { return }
-    nodes[id].uvWidth = uvWidth
-    nodes[id].uvHeight = uvHeight
+  // ---- sprite sheets: the native side counts the MultiSprites that use one, as for the textures
+  atrium static fun u64 newSheet(i32 texture, ->arr<Rect> frames) {
+    u64 id = newId()
+    sheets[id] = SheetState(texture, ->frames)
+    return id
   }
-  atrium static fun r32 uvWidth(u64 id) {
-    if nodes.hasKey(id) { return nodes[id].uvWidth }
-    return 1
+  internal static fun useSheet(u64 id) {
+    if sheets.hasKey(id) {
+      sheets[id].users++
+    }
   }
-  atrium static fun r32 uvHeight(u64 id) {
-    if nodes.hasKey(id) { return nodes[id].uvHeight }
-    return 1
+  internal static fun releaseSheet(u64 id) {
+    if !sheets.hasKey(id) { return }
+    sheets[id].users--
+    if sheets[id].orphan && sheets[id].users == 0 {
+      sheets.removeAt(id)
+    }
+  }
+  atrium static fun sheetEnded(u64 id) {
+    if !sheets.hasKey(id) { return }
+    sheets[id].orphan = true
+    if sheets[id].users == 0 {
+      sheets.removeAt(id)
+    }
+  }
+  atrium static fun Rect sheetFrame(u64 id, u32 i) {
+    if sheets.hasKey(id) && i < sheets[id].frames.len {
+      return sheets[id].frames[i]
+    }
+    return Rect(0, 0, 0, 0)
+  }
+  atrium static fun u64 newMulti(u64 viewport, u64 parent, u64 sheet, u32 frame) {
+    i32 texture = -1
+    if sheets.hasKey(sheet) { texture = sheets[sheet].texture }
+    u64 node = newNode(NodeKind.Multi, viewport, parent, texture)
+    useSheet(sheet)
+    nodes[node].sheet = sheet
+    nodes[node].frame = frame
+    return node
+  }
+  // a MultiSprite takes another sheet: it draws the texture of the sheet
+  atrium static fun setSheet(u64 id, u64 sheet) {
+    if !nodes.hasKey(id) || !sheets.hasKey(sheet) { return }
+    useSheet(sheet)
+    releaseSheet(nodes[id].sheet)
+    nodes[id].sheet = sheet
+    setTexture(id, sheets[sheet].texture)
   }
   atrium static fun setFrame(u64 id, u32 frame) {
     if nodes.hasKey(id) { nodes[id].frame = frame }
@@ -266,6 +401,110 @@ atrium class GfxNative {
     u64 node = newNode(NodeKind.Label, viewport, parent, font.atlas.core)
     nodes[node].text = text
     return node
+  }
+  atrium static fun setAlign(u64 id, TextAlign align) {
+    if nodes.hasKey(id) { nodes[id].align = align }
+  }
+  atrium static fun TextAlign alignOf(u64 id) {
+    if nodes.hasKey(id) { return nodes[id].align }
+    return TextAlign.Left
+  }
+  atrium static fun setWrapWidth(u64 id, r32 width) {
+    if nodes.hasKey(id) { nodes[id].wrapWidth = Math.max(0, width) }
+  }
+  atrium static fun r32 wrapWidthOf(u64 id) {
+    if nodes.hasKey(id) { return nodes[id].wrapWidth }
+    return 0
+  }
+  // the box of a label as it is laid out (3.3); 0, 0 when it has no font
+  atrium static fun r32, r32 labelSize(u64 id) {
+    if !nodes.hasKey(id) || !fonts.hasKey(nodes[id].texture) { return 0, 0 }
+    r32 w, r32 h = measure(fonts[nodes[id].texture], nodes[id].text, nodes[id].wrapWidth)
+    return w, h
+  }
+
+  // ---- the layout of a text (specs-gfx-g2d.md 3.3), the same for the labels and Font.measure
+  // how far the pen moves after a character: a character the font does not have is drawn as '?', or left out
+  internal static fun r32 advanceOf(FontState f, char c) {
+    if f.glyphs.hasKey(c) { return f.glyphs[c].advance }
+    if f.glyphs.hasKey('?') { return f.glyphs['?'].advance }
+    return 0
+  }
+  // the lines of a text: '\n' breaks; with width above 0 a line breaks at the last space that fits (the space is not drawn), a word
+  // wider than width between characters
+  internal static fun ->vec<LineSpan> layout(FontState f, vec<char> chars, r32 width) {
+    vec<LineSpan> lines = vec<LineSpan>()
+    uns start = 0
+    r32 lw = 0
+    bool spaced = false                 // a space after start: the line can break there
+    uns space = 0
+    r32 beforeSpace = 0
+    uns i = 0
+    while i < chars.len {
+      char c = chars[i]
+      if c == '\n' {
+        lines.add(LineSpan(start, i, lw))
+        start = i + 1
+        lw = 0
+        spaced = false
+        i++
+        continue
+      }
+      r32 a = advanceOf(f, c)
+      if width > 0 && lw + a > width && i > start {
+        if c == ' ' {                   // the break falls on a space: it is not drawn
+          lines.add(LineSpan(start, i, lw))
+          start = i + 1
+          lw = 0
+          spaced = false
+          i++
+          continue
+        }
+        if spaced {                     // back to the last space; the rest of the word starts the next line
+          lines.add(LineSpan(start, space, beforeSpace))
+          start = space + 1
+          lw = 0
+          for k in start..i {
+            lw += advanceOf(f, chars[k])
+          }
+          spaced = false
+          continue                      // the same character again, on the new line
+        }
+        lines.add(LineSpan(start, i, lw))   // a word wider than width: broken between characters
+        start = i
+        lw = 0
+        continue
+      }
+      if c == ' ' && i > start {
+        spaced = true
+        space = i
+        beforeSpace = lw
+      }
+      lw += a
+      i++
+    }
+    lines.add(LineSpan(start, chars.len, lw))
+    return lines
+  }
+  internal static fun ->vec<char> charsOf(string text) {
+    vec<char> chars = vec<char>()
+    for c in text {
+      chars.add(c)
+    }
+    return chars
+  }
+  // the box of a laid out text: width when it is set, otherwise the widest line; the lines times ascent + descent, the gaps between them
+  internal static fun r32, r32 measure(FontState f, string text, r32 width) {
+    vec<char> chars = charsOf(text)
+    vec<LineSpan> lines = layout(f, chars, width)
+    r32 widest = 0
+    for line in lines {
+      if line.width > widest { widest = line.width }
+    }
+    r32 w = widest
+    if width > 0 { w = width }
+    r32 h = (r32)lines.len * (f.ascent + f.descent) + (r32)(lines.len - 1) * f.lineGap
+    return w, h
   }
 
   // ---- viewports and windows: ending or closing one closes what it holds (1.5, 2.2)
@@ -293,8 +532,784 @@ atrium class GfxNative {
     for vp in windows[core].viewports {
       closeViewport(vp)
     }
-    gfxc_window_detach(core)   // the surface and the swapchain end before the OS window (2.2)
-    windows.removeAt(core)     // the state ends: its GLFW window is destroyed
+    windows[core].gpu.detach()   // the surface and the swapchain end before the OS window (2.2)
+    windows.removeAt(core)       // the state ends: its GLFW window is destroyed
+  }
+}
+
+// ---------------------------------------------------------------- the GPU (Vulkan)
+
+const u32 FRAMES = 2                    // the frames in flight of a window
+const u32 FIRST_QUADS = 4096            // the first vertex buffer of a frame; a frame that draws more gets more buffers, each twice the last
+const u32 VERTEX_SIZE = 32              // a Vertex: x, y, u, v, r, g, b, a
+const u32 POOL_TEXTURES = 256           // the descriptor sets of a pool; a new pool when the ones there are full
+
+// a corner of a quad, as the sprite shader reads it: the position in clip space, the uv in the texture, the premultiplied tint
+internal struct<fixed> Vertex {
+  r32 x,
+  r32 y,
+  r32 u,
+  r32 v,
+  r32 r,
+  r32 g,
+  r32 b,
+  r32 a
+}
+
+// the GPU objects of a texture that has ended: a frame in flight or an upload may still use them, so they go when those are done
+internal class Retired {
+  internal VkDescriptorSet set = null
+  internal VkDescriptorPool pool = null
+  internal VkSampler sampler = null
+  internal VkImageView view = null
+  internal VkImage image = null
+  internal VkDeviceMemory memory = null
+  internal map<i32, u64> after = map<i32, u64>()   // each window that was drawing: its submits at the release
+  internal u64 uploads                  // the uploads submitted at the release
+}
+
+// a texture upload on its way: what it needs until the GPU has done it (its fence is signaled)
+internal class PendingUpload(u64 serial) {
+  internal u64 serial
+  internal VkFence fence = null
+  internal arr<VkCommandBuffer> commands = arr<VkCommandBuffer>[0]
+  internal VkBuffer staging = null
+  internal VkDeviceMemory memory = null
+}
+
+// the vertex buffers of a frame in flight, each mapped while it lives; the first has FIRST_QUADS quads, the next ones double
+internal class VertexChunks {
+  internal vec<VkBuffer> buffers = vec<VkBuffer>()
+  internal vec<VkDeviceMemory> memory = vec<VkDeviceMemory>()
+  internal vec<u64> maps = vec<u64>()
+  internal vec<u32> sizes = vec<u32>()   // in vertices
+}
+
+// one Vulkan instance and one device for every window; the device is made with the first window, its queue must present to it.
+// The validation layer of the Vulkan SDK is turned on by the Vulkan loader itself: VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+internal class Gpu {
+  internal static VkInstance instance = null
+  internal static VkPhysicalDevice gpu = null
+  internal static VkDevice device = null
+  internal static u32 family
+  internal static VkQueue queue = null
+  internal static VkCommandPool pool = null
+  internal static VkRenderPass renderPass = null
+  internal static u32 format = VK_FORMAT_B8G8R8A8_UNORM
+  internal static u32 colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR
+  internal static VkPhysicalDeviceMemoryProperties memory = VkPhysicalDeviceMemoryProperties()
+  // the sprite pipeline: one texture (set 0, binding 0) and the vertices of the quads
+  internal static VkDescriptorSetLayout setLayout = null
+  internal static vec<VkDescriptorPool> pools = vec<VkDescriptorPool>()   // a new one when the others are full
+  internal static VkPipelineLayout layout = null
+  internal static VkPipeline sprites = null
+  internal static vec<PendingUpload> uploads = vec<PendingUpload>()   // in the order they were submitted
+  internal static u64 uploadSerial
+  internal static vec<Retired> retired = vec<Retired>()
+
+  internal static fun check(i32 res, string what) {
+    if res != VK_SUCCESS {
+      throw GfxException($"{what} failed (VkResult {res})")
+    }
+  }
+
+  // the instance, with the extensions GLFW needs for the windows (glfw init() first)
+  internal static unsafe fun start() {
+    if instance != null { return }
+    arr<*byte> extensions = requiredInstanceExtensions()
+    if extensions.len == 0 {
+      throw GfxException("GLFW gives no Vulkan instance extensions: is Vulkan available?")
+    }
+    arr<byte> appName = "Dflat gfx".toCStr()
+    arr<byte> engineName = "gfx".toCStr()
+    arr<VkApplicationInfo> app = [VkApplicationInfo(applicationVersion: 1, apiVersion: VK_API_VERSION_1_1)]
+    app[0].pApplicationName = pointer.to(appName)
+    app[0].pEngineName = pointer.to(engineName)
+    VkInstanceCreateInfo info = VkInstanceCreateInfo(enabledExtensionCount: (u32)extensions.len)
+    info.pApplicationInfo = pointer.to(app)
+    info.ppEnabledExtensionNames = pointer.to(extensions)
+    VkInstance made, i32 res = createInstance(info)
+    check(res, "vkCreateInstance")
+    instance = made
+  }
+
+  // the device, its queue, the command pool, the format of the framebuffers and the render pass that clears them
+  internal static unsafe fun makeDevice(VkSurfaceKHR surface) {
+    arr<VkPhysicalDevice> gpus = physicalDevices(instance)
+    i32 best = -1
+    i32 bestScore = -1
+    u32 bestFamily = 0
+    for i in 0..gpus.len {
+      arr<VkQueueFamilyProperties> families = queueFamilies(gpus[i])
+      for f in 0..families.len {
+        if (families[f].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0 && surfaceSupport(gpus[i], (u32)f, surface) {
+          VkPhysicalDeviceProperties props = physicalDeviceProperties(gpus[i])
+          i32 score = 1
+          if props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU {
+            score = 2
+          }
+          if score > bestScore {
+            best = (i32)i
+            bestScore = score
+            bestFamily = (u32)f
+          }
+          break
+        }
+      }
+    }
+    if best < 0 {
+      throw GfxException("no Vulkan device can draw and present to the window")
+    }
+    gpu = gpus[best]
+    family = bestFamily
+
+    arr<r32> priority = [1]
+    arr<VkDeviceQueueCreateInfo> queues = [VkDeviceQueueCreateInfo(queueFamilyIndex: family, queueCount: 1)]
+    queues[0].pQueuePriorities = pointer.to(priority)
+    arr<byte> swapchainName = "VK_KHR_swapchain".toCStr()
+    arr<*byte> deviceExtensions = [pointer.to(->swapchainName)]
+    VkDeviceCreateInfo info = VkDeviceCreateInfo(queueCreateInfoCount: 1, enabledExtensionCount: 1)
+    info.pQueueCreateInfos = pointer.to(queues)
+    info.ppEnabledExtensionNames = pointer.to(deviceExtensions)
+    VkDevice made, i32 res = createDevice(gpu, info)
+    check(res, "vkCreateDevice")
+    device = made
+    queue = deviceQueue(device, family, 0)
+    VkCommandPool madePool, i32 poolRes = createCommandPool(device, VkCommandPoolCreateInfo(flags: VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, queueFamilyIndex: family))
+    check(poolRes, "vkCreateCommandPool")
+    pool = madePool
+
+    // the format of the framebuffers: UNORM, so the blending happens in sRGB space (the default of 2D, 2.5)
+    arr<VkSurfaceFormatKHR> formats = surfaceFormats(gpu, surface)
+    if formats.len > 0 {
+      format = formats[0].format
+      colorSpace = formats[0].colorSpace
+    }
+    for sf in formats {
+      if (sf.format == VK_FORMAT_B8G8R8A8_UNORM || sf.format == VK_FORMAT_R8G8B8A8_UNORM) && sf.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR {
+        format = sf.format
+        colorSpace = sf.colorSpace
+        break
+      }
+    }
+
+    arr<VkAttachmentDescription> color = [VkAttachmentDescription(0, format, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_CLEAR,
+      VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, VK_IMAGE_LAYOUT_UNDEFINED,
+      VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)]
+    arr<VkAttachmentReference> colorRef = [VkAttachmentReference(0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)]
+    arr<VkSubpassDescription> subpass = [VkSubpassDescription(pipelineBindPoint: VK_PIPELINE_BIND_POINT_GRAPHICS, colorAttachmentCount: 1)]
+    subpass[0].pColorAttachments = pointer.to(colorRef)
+    arr<VkSubpassDependency> dependency = [VkSubpassDependency(VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+      VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0)]
+    VkRenderPassCreateInfo rp = VkRenderPassCreateInfo(attachmentCount: 1, subpassCount: 1, dependencyCount: 1)
+    rp.pAttachments = pointer.to(color)
+    rp.pSubpasses = pointer.to(subpass)
+    rp.pDependencies = pointer.to(dependency)
+    VkRenderPass madePass, i32 passRes = createRenderPass(device, rp)
+    check(passRes, "vkCreateRenderPass")
+    renderPass = madePass
+    memory = memoryProperties(gpu)
+    makePipeline()
+    for core in GfxNative.textures.keys {   // the textures loaded before the first window
+      if !GfxNative.textures[core].ready {
+        upload(GfxNative.textures[core])
+      }
+    }
+  }
+
+  // the sprite pipeline: textured quads in clip space, premultiplied alpha (ONE, ONE_MINUS_SRC_ALPHA), the viewport and the scissor
+  // set by each frame
+  internal static unsafe fun makePipeline() {
+    arr<VkDescriptorSetLayoutBinding> binding = [VkDescriptorSetLayoutBinding(binding: 0,
+      descriptorType: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount: 1, stageFlags: VK_SHADER_STAGE_FRAGMENT_BIT)]
+    VkDescriptorSetLayoutCreateInfo setInfo = VkDescriptorSetLayoutCreateInfo(bindingCount: 1)
+    setInfo.pBindings = pointer.to(binding)
+    VkDescriptorSetLayout madeSet, i32 setRes = createDescriptorSetLayout(device, setInfo)
+    check(setRes, "vkCreateDescriptorSetLayout")
+    setLayout = madeSet
+    arr<VkDescriptorSetLayout> setLayouts = [setLayout]
+    VkPipelineLayoutCreateInfo layoutInfo = VkPipelineLayoutCreateInfo(setLayoutCount: 1)
+    layoutInfo.pSetLayouts = pointer.to(setLayouts)
+    VkPipelineLayout madeLayout, i32 layoutRes = createPipelineLayout(device, layoutInfo)
+    check(layoutRes, "vkCreatePipelineLayout")
+    layout = madeLayout
+
+    VkShaderModule vert, i32 vertRes = createShaderModule(device, SPIRV_SPRITE_VERT)
+    check(vertRes, "vkCreateShaderModule (sprite.vert)")
+    VkShaderModule frag, i32 fragRes = createShaderModule(device, SPIRV_SPRITE_FRAG)
+    check(fragRes, "vkCreateShaderModule (sprite.frag)")
+    arr<byte> entry = "main".toCStr()
+    arr<VkPipelineShaderStageCreateInfo> stages = [VkPipelineShaderStageCreateInfo(stage: VK_SHADER_STAGE_VERTEX_BIT, shader: vert),
+                                                    VkPipelineShaderStageCreateInfo(stage: VK_SHADER_STAGE_FRAGMENT_BIT, shader: frag)]
+    stages[0].pName = pointer.to(entry)
+    stages[1].pName = pointer.to(entry)
+    arr<VkVertexInputBindingDescription> bindings = [VkVertexInputBindingDescription(0, VERTEX_SIZE, VK_VERTEX_INPUT_RATE_VERTEX)]
+    arr<VkVertexInputAttributeDescription> attributes = [VkVertexInputAttributeDescription(0, 0, VK_FORMAT_R32G32_SFLOAT, 0),
+      VkVertexInputAttributeDescription(1, 0, VK_FORMAT_R32G32_SFLOAT, 8), VkVertexInputAttributeDescription(2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, 16)]
+    arr<VkPipelineVertexInputStateCreateInfo> input = [VkPipelineVertexInputStateCreateInfo(vertexBindingDescriptionCount: 1, vertexAttributeDescriptionCount: 3)]
+    input[0].pVertexBindingDescriptions = pointer.to(bindings)
+    input[0].pVertexAttributeDescriptions = pointer.to(attributes)
+    arr<VkPipelineInputAssemblyStateCreateInfo> assembly = [VkPipelineInputAssemblyStateCreateInfo(topology: VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST)]
+    arr<VkPipelineViewportStateCreateInfo> viewport = [VkPipelineViewportStateCreateInfo(viewportCount: 1, scissorCount: 1)]
+    arr<VkPipelineRasterizationStateCreateInfo> raster = [VkPipelineRasterizationStateCreateInfo(polygonMode: VK_POLYGON_MODE_FILL,
+      cullMode: VK_CULL_MODE_NONE, frontFace: VK_FRONT_FACE_CLOCKWISE, lineWidth: 1)]
+    arr<VkPipelineMultisampleStateCreateInfo> multisample = [VkPipelineMultisampleStateCreateInfo(rasterizationSamples: VK_SAMPLE_COUNT_1_BIT)]
+    arr<VkPipelineColorBlendAttachmentState> blendAttachment = [VkPipelineColorBlendAttachmentState(VK_TRUE, VK_BLEND_FACTOR_ONE,
+      VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD, VK_BLEND_FACTOR_ONE, VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, VK_BLEND_OP_ADD,
+      VK_COLOR_COMPONENT_RGBA)]
+    arr<VkPipelineColorBlendStateCreateInfo> blend = [VkPipelineColorBlendStateCreateInfo(attachmentCount: 1)]
+    blend[0].pAttachments = pointer.to(blendAttachment)
+    arr<u32> dynamicStates = [VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR]
+    arr<VkPipelineDynamicStateCreateInfo> dynamic = [VkPipelineDynamicStateCreateInfo(dynamicStateCount: 2)]
+    dynamic[0].pDynamicStates = pointer.to(dynamicStates)
+    VkGraphicsPipelineCreateInfo info = VkGraphicsPipelineCreateInfo(stageCount: 2, layout: layout, renderPass: renderPass, basePipelineIndex: -1)
+    info.pStages = pointer.to(stages)
+    info.pVertexInputState = pointer.to(input)
+    info.pInputAssemblyState = pointer.to(assembly)
+    info.pViewportState = pointer.to(viewport)
+    info.pRasterizationState = pointer.to(raster)
+    info.pMultisampleState = pointer.to(multisample)
+    info.pColorBlendState = pointer.to(blend)
+    info.pDynamicState = pointer.to(dynamic)
+    VkPipeline made, i32 res = createGraphicsPipeline(device, info)
+    destroyShaderModule(device, vert)
+    destroyShaderModule(device, frag)
+    check(res, "vkCreateGraphicsPipelines")
+    sprites = made
+  }
+
+  // the first memory type of the device that the resource accepts (bits) and that has the wanted properties
+  internal static fun u32 memoryType(u32 bits, u32 wanted) {
+    for i in 0..memory.memoryTypeCount {
+      if (bits & ((u32)1 << (u32)i)) != 0 && (memory.memoryTypes[i * 2] & wanted) == wanted {
+        return (u32)i
+      }
+    }
+    throw GfxException("no Vulkan memory type fits")
+  }
+
+  // a buffer with its own memory
+  internal static fun VkBuffer, VkDeviceMemory makeBuffer(u64 size, u32 usage, u32 properties) {
+    VkBuffer buffer, i32 res = createBuffer(device, VkBufferCreateInfo(size: size, usage: usage, sharingMode: VK_SHARING_MODE_EXCLUSIVE))
+    check(res, "vkCreateBuffer")
+    VkMemoryRequirements needs = bufferMemoryRequirements(device, buffer)
+    VkDeviceMemory mem, i32 memRes = allocateMemory(device, VkMemoryAllocateInfo(allocationSize: needs.size,
+      memoryTypeIndex: memoryType(needs.memoryTypeBits, properties)))
+    check(memRes, "vkAllocateMemory")
+    check(bindBufferMemory(device, buffer, mem), "vkBindBufferMemory")
+    return buffer, mem
+  }
+
+  // a texture to the GPU: its pixels through a staging buffer into a sampled image, then its view, sampler and descriptor set
+  internal static unsafe fun upload(&TextureState t) {
+    if device == null || t.ready { return }
+    u64 size = (u64)t.width * t.height * 4
+    if size == 0 || (u64)t.pixels.len < size { return }
+    VkBuffer staging, VkDeviceMemory stagingMemory = makeBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+    u64 mapped, i32 mapRes = mapMemory(device, stagingMemory)
+    check(mapRes, "vkMapMemory")
+    copyPixels(mapped, t.pixels, size / 4)
+    unmapMemory(device, stagingMemory)
+
+    VkImageCreateInfo imageInfo = VkImageCreateInfo(imageType: VK_IMAGE_TYPE_2D, format: VK_FORMAT_R8G8B8A8_UNORM,
+      extent: VkExtent3D(t.width, t.height, 1), mipLevels: 1, arrayLayers: 1, samples: VK_SAMPLE_COUNT_1_BIT, tiling: VK_IMAGE_TILING_OPTIMAL,
+      usage: VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, sharingMode: VK_SHARING_MODE_EXCLUSIVE, initialLayout: VK_IMAGE_LAYOUT_UNDEFINED)
+    VkImage image, i32 imageRes = createImage(device, imageInfo)
+    check(imageRes, "vkCreateImage")
+    t.image = image
+    VkMemoryRequirements needs = imageMemoryRequirements(device, image)
+    VkDeviceMemory mem, i32 memRes = allocateMemory(device, VkMemoryAllocateInfo(allocationSize: needs.size,
+      memoryTypeIndex: memoryType(needs.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)))
+    check(memRes, "vkAllocateMemory")
+    t.memory = mem
+    check(bindImageMemory(device, image, mem), "vkBindImageMemory")
+
+    // the copy: UNDEFINED -> TRANSFER_DST, the pixels, TRANSFER_DST -> SHADER_READ_ONLY; done before going on
+    arr<VkCommandBuffer> once, i32 cmdRes = allocateCommandBuffers(device, VkCommandBufferAllocateInfo(commandPool: pool,
+      level: VK_COMMAND_BUFFER_LEVEL_PRIMARY, commandBufferCount: 1))
+    check(cmdRes, "vkAllocateCommandBuffers")
+    VkCommandBuffer cmd = once[0]
+    beginCommandBuffer(cmd, VkCommandBufferBeginInfo(flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT))
+    VkImageSubresourceRange whole = VkImageSubresourceRange(VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1)
+    cmdImageBarrier(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VkImageMemoryBarrier(srcAccessMask: 0,
+      dstAccessMask: VK_ACCESS_TRANSFER_WRITE_BIT, oldLayout: VK_IMAGE_LAYOUT_UNDEFINED, newLayout: VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+      image: image, subresourceRange: whole))
+    cmdCopyBufferToImage(cmd, staging, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VkBufferImageCopy(imageSubresource:
+      VkImageSubresourceLayers(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1), imageExtent: VkExtent3D(t.width, t.height, 1)))
+    cmdImageBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VkImageMemoryBarrier(
+      srcAccessMask: VK_ACCESS_TRANSFER_WRITE_BIT, dstAccessMask: VK_ACCESS_SHADER_READ_BIT, oldLayout: VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+      newLayout: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, image: image, subresourceRange: whole))
+    check(endCommandBuffer(cmd), "vkEndCommandBuffer")
+    // no wait: the frames submitted after it come later on the same queue, so its last barrier orders their reads after the copy.
+    // The command buffer and the staging buffer go when its fence is signaled (collect)
+    VkFence fence, i32 fenceRes = createFence(device, false)
+    check(fenceRes, "vkCreateFence (texture)")
+    VkSubmitInfo submit = VkSubmitInfo(commandBufferCount: 1)
+    submit.pCommandBuffers = pointer.to(once)
+    check(queueSubmit(queue, submit, fence), "vkQueueSubmit (texture)")
+    uploadSerial++
+    PendingUpload pending = PendingUpload(uploadSerial)
+    pending.fence = fence
+    pending.commands = ->once
+    pending.staging = staging
+    pending.memory = stagingMemory
+    uploads.add(->pending)
+
+    VkImageView view, i32 viewRes = createImageView(device, VkImageViewCreateInfo(image: image, viewType: VK_IMAGE_VIEW_TYPE_2D,
+      format: VK_FORMAT_R8G8B8A8_UNORM, subresourceRange: whole))
+    check(viewRes, "vkCreateImageView (texture)")
+    t.view = view
+    u32 filter = VK_FILTER_NEAREST
+    if t.linear { filter = VK_FILTER_LINEAR }
+    VkSampler sampler, i32 samplerRes = createSampler(device, VkSamplerCreateInfo(magFilter: filter, minFilter: filter,
+      mipmapMode: VK_SAMPLER_MIPMAP_MODE_NEAREST, addressModeU: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      addressModeV: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, addressModeW: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, maxLod: 0))
+    check(samplerRes, "vkCreateSampler")
+    t.sampler = sampler
+    VkDescriptorPool setPool, VkDescriptorSet set = newSet()
+    t.pool = setPool
+    t.set = set
+    arr<VkDescriptorImageInfo> imageDesc = [VkDescriptorImageInfo(sampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)]
+    VkWriteDescriptorSet write = VkWriteDescriptorSet(dstSet: set, dstBinding: 0, descriptorCount: 1, descriptorType: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+    write.pImageInfo = pointer.to(imageDesc)
+    updateDescriptorSet(device, write)
+    t.pixels = arr<byte>[0]               // the GPU has them now
+    t.ready = true
+  }
+
+  // count pixels of 4 bytes into mapped memory
+  internal static unsafe fun copyPixels(u64 mapped, arr<byte> pixels, u64 count) {
+    &*u32 dst = [&*u32]mapped
+    *u32 src = (*u32)pointer.to(pixels)
+    for i in 0..count {
+      dst[i] = src[i]
+    }
+  }
+
+  // a descriptor set for a texture: from the first pool with room, else from a new pool
+  internal static unsafe fun VkDescriptorPool, VkDescriptorSet newSet() {
+    for p in pools {
+      VkDescriptorSet set, i32 res = allocateDescriptorSet(device, p, setLayout)
+      if res == VK_SUCCESS { return p, set }
+      if res != VK_ERROR_OUT_OF_POOL_MEMORY && res != VK_ERROR_FRAGMENTED_POOL {
+        check(res, "vkAllocateDescriptorSets")
+      }
+    }
+    arr<VkDescriptorPoolSize> sizes = [VkDescriptorPoolSize(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, POOL_TEXTURES)]
+    VkDescriptorPoolCreateInfo poolInfo = VkDescriptorPoolCreateInfo(flags: VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT, maxSets: POOL_TEXTURES, poolSizeCount: 1)
+    poolInfo.pPoolSizes = pointer.to(sizes)
+    VkDescriptorPool made, i32 poolRes = createDescriptorPool(device, poolInfo)
+    check(poolRes, "vkCreateDescriptorPool")
+    pools.add(made)
+    VkDescriptorSet set, i32 res = allocateDescriptorSet(device, made, setLayout)
+    check(res, "vkAllocateDescriptorSets")
+    return made, set
+  }
+
+  // a texture leaves the GPU: its objects wait until the frames in flight that may draw it, and the uploads before, are done (collect)
+  internal static fun release(&TextureState t) {
+    if device == null || !t.ready { return }
+    Retired r = Retired()
+    r.set = t.set
+    r.pool = t.pool
+    r.sampler = t.sampler
+    r.view = t.view
+    r.image = t.image
+    r.memory = t.memory
+    r.uploads = uploadSerial
+    for core in GfxNative.windows.keys {
+      if GfxNative.windows[core].gpu.attached {
+        r.after[core] = GfxNative.windows[core].gpu.submits
+      }
+    }
+    retired.add(->r)
+    t.ready = false
+    collect()
+  }
+
+  // the uploads the GPU has done and the ended textures no frame in flight can draw any more are freed; nothing waits
+  internal static fun collect() {
+    if device == null { return }
+    uns i = 0
+    while i < uploads.len {
+      if fenceStatus(device, uploads[i].fence) == VK_SUCCESS {
+        freeUpload(uploads[i])
+        uploads.removeAt(i)
+      } else {
+        i++
+      }
+    }
+    i = 0
+    while i < retired.len {
+      if canFree(retired[i]) {
+        freeRetired(retired[i])
+        retired.removeAt(i)
+      } else {
+        i++
+      }
+    }
+  }
+
+  internal static fun bool canFree(Retired r) {
+    if uploads.len > 0 && uploads[0].serial <= r.uploads { return false }   // an upload from before the release is still running
+    for core in r.after.keys {
+      if GfxNative.windows.hasKey(core) && GfxNative.windows[core].gpu.attached && !GfxNative.windows[core].gpu.passed(r.after[core]) {
+        return false
+      }
+    }
+    return true
+  }
+
+  internal static fun freeUpload(PendingUpload u) {
+    destroyFence(device, u.fence)
+    freeCommandBuffers(device, pool, u.commands)
+    destroyBuffer(device, u.staging)
+    freeMemory(device, u.memory)
+  }
+
+  internal static fun freeRetired(Retired r) {
+    freeDescriptorSet(device, r.pool, r.set)
+    destroySampler(device, r.sampler)
+    destroyImageView(device, r.view)
+    destroyImage(device, r.image)
+    freeMemory(device, r.memory)
+  }
+
+  // the end of gfx: the windows still open, then the device and the instance
+  internal static fun stop() {
+    if instance == null { return }
+    for core in GfxNative.windows.keys {
+      GfxNative.windows[core].gpu.detach()
+    }
+    if device != null {
+      deviceWaitIdle(device)
+      for core in GfxNative.textures.keys {
+        release(GfxNative.textures[core])
+      }
+      for u in uploads { freeUpload(u) }   // the device is idle: all of them are done
+      uploads.clear()
+      for r in retired { freeRetired(r) }
+      retired.clear()
+      destroyPipeline(device, sprites)
+      destroyPipelineLayout(device, layout)
+      for p in pools { destroyDescriptorPool(device, p) }
+      pools.clear()
+      destroyDescriptorSetLayout(device, setLayout)
+      destroyCommandPool(device, pool)
+      destroyRenderPass(device, renderPass)
+      destroyDevice(device)
+      device = null
+    }
+    destroyInstance(instance)
+    instance = null
+  }
+}
+
+// the Vulkan side of a window (2.2): its surface, its swapchain with a framebuffer per image, and two frames in flight
+internal class WindowGpu {
+  internal VkSurfaceKHR surface = null
+  internal VkSwapchainKHR swapchain = null
+  internal u32 width                      // the size of the swapchain images, in pixels
+  internal u32 height
+  internal arr<VkImage> images = arr<VkImage>[0]
+  internal arr<VkImageView> views = arr<VkImageView>[0]
+  internal arr<VkFramebuffer> framebuffers = arr<VkFramebuffer>[0]
+  internal arr<VkSemaphore> renderDone = arr<VkSemaphore>[0]          // one per image: presented when drawn
+  internal arr<VkCommandBuffer> commands = arr<VkCommandBuffer>[0]    // one per frame in flight
+  internal arr<VkSemaphore> imageReady = arr<VkSemaphore>[FRAMES]
+  internal arr<VkFence> inFlight = arr<VkFence>[FRAMES]
+  internal vec<VertexChunks> chunks = vec<VertexChunks>()   // the vertex buffers of each frame in flight
+  internal u32 chunk                      // the vertex buffer the current frame writes now
+  internal u32 used                       // the vertices written in it
+  internal u64 submits                    // the frames submitted so far, and the one each frame in flight submitted last
+  internal arr<u64> serial = arr<u64>[FRAMES]
+  internal u32 frame                      // which of the frames in flight
+  internal u32 image                      // the swapchain image of the current frame
+  internal bool attached
+
+  // a window made by GLFW with GLFW_CLIENT_API = GLFW_NO_API: its surface, the device with the first window, its frames
+  internal unsafe fun attach(GlfwWindow window) {
+    i32 res, u64 made = createWindowSurface(Gpu.instance, window)
+    Gpu.check(res, "glfwCreateWindowSurface (was the window made with GLFW_CLIENT_API = GLFW_NO_API?)")
+    surface = (VkSurfaceKHR)made          // GLFW gives the handle as its plain u64 (spec 22)
+    if Gpu.device == null {
+      Gpu.makeDevice(surface)
+    }
+    arr<VkCommandBuffer> buffers, i32 cmdRes = allocateCommandBuffers(Gpu.device, VkCommandBufferAllocateInfo(commandPool: Gpu.pool,
+      level: VK_COMMAND_BUFFER_LEVEL_PRIMARY, commandBufferCount: FRAMES))
+    Gpu.check(cmdRes, "vkAllocateCommandBuffers")
+    commands = ->buffers
+    for f in 0..FRAMES {
+      VkSemaphore ready, i32 semRes = createSemaphore(Gpu.device)
+      Gpu.check(semRes, "vkCreateSemaphore")
+      imageReady[f] = ready
+      VkFence fence, i32 fenceRes = createFence(Gpu.device, true)
+      Gpu.check(fenceRes, "vkCreateFence")
+      inFlight[f] = fence
+      chunks.add(VertexChunks())
+      addChunk(f, FIRST_QUADS * 6)
+    }
+    attached = true
+    makeSwapchain(window)
+  }
+
+  // one more vertex buffer for the frame in flight f, mapped
+  fun addChunk(u32 f, u32 vertexCount) {
+    VkBuffer buffer, VkDeviceMemory mem = Gpu.makeBuffer((u64)vertexCount * VERTEX_SIZE, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
+    u64 mapped, i32 mapRes = mapMemory(Gpu.device, mem)
+    Gpu.check(mapRes, "vkMapMemory (vertices)")
+    chunks[f].buffers.add(buffer)
+    chunks[f].memory.add(mem)
+    chunks[f].maps.add(mapped)
+    chunks[f].sizes.add(vertexCount)
+  }
+
+  // the frames this window submitted up to mark are done: each frame in flight was submitted again after it (its fence was waited
+  // first), or its fence is signaled
+  internal fun bool passed(u64 mark) {
+    for f in 0..FRAMES {
+      if serial[f] > 0 && serial[f] <= mark && fenceStatus(Gpu.device, inFlight[f]) != VK_SUCCESS {
+        return false
+      }
+    }
+    return true
+  }
+
+  // 0: built; 1: the window has no size now (minimized)
+  unsafe fun i32 makeSwapchain(GlfwWindow window) {
+    i32 fw, i32 fh = framebufferSize(window)
+    if fw <= 0 || fh <= 0 { return 1 }
+    VkSurfaceCapabilitiesKHR caps, i32 res = surfaceCapabilities(Gpu.gpu, surface)
+    Gpu.check(res, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")
+    u32 w = caps.currentExtent.width
+    u32 h = caps.currentExtent.height
+    if w == VK_UNDEFINED_EXTENT {
+      w = (u32)fw
+      h = (u32)fh
+    }
+    if w == 0 || h == 0 { return 1 }
+    u32 count = caps.minImageCount + 1
+    if caps.maxImageCount > 0 && count > caps.maxImageCount {
+      count = caps.maxImageCount
+    }
+    VkSwapchainCreateInfoKHR info = VkSwapchainCreateInfoKHR(surface: surface, minImageCount: count, imageFormat: Gpu.format,
+      imageColorSpace: Gpu.colorSpace, imageExtent: VkExtent2D(w, h), imageArrayLayers: 1, imageUsage: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+      imageSharingMode: VK_SHARING_MODE_EXCLUSIVE, preTransform: caps.currentTransform, compositeAlpha: VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
+      presentMode: VK_PRESENT_MODE_FIFO_KHR, clipped: VK_TRUE)
+    VkSwapchainKHR made, i32 scRes = createSwapchain(Gpu.device, info)
+    Gpu.check(scRes, "vkCreateSwapchainKHR")
+    swapchain = made
+    width = w
+    height = h
+    arr<VkImage> madeImages = swapchainImages(Gpu.device, swapchain)
+    arr<VkImageView> madeViews = arr<VkImageView>[madeImages.len]
+    arr<VkFramebuffer> madeFramebuffers = arr<VkFramebuffer>[madeImages.len]
+    arr<VkSemaphore> madeDone = arr<VkSemaphore>[madeImages.len]
+    for i in 0..madeImages.len {
+      VkImageViewCreateInfo viewInfo = VkImageViewCreateInfo(image: madeImages[i], viewType: VK_IMAGE_VIEW_TYPE_2D, format: Gpu.format,
+        subresourceRange: VkImageSubresourceRange(VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1))
+      VkImageView view, i32 viewRes = createImageView(Gpu.device, viewInfo)
+      Gpu.check(viewRes, "vkCreateImageView (swapchain)")
+      madeViews[i] = view
+      arr<VkImageView> attachments = [view]
+      VkFramebufferCreateInfo fbInfo = VkFramebufferCreateInfo(renderPass: Gpu.renderPass, attachmentCount: 1, width: w, height: h, layers: 1)
+      fbInfo.pAttachments = pointer.to(attachments)
+      VkFramebuffer fb, i32 fbRes = createFramebuffer(Gpu.device, fbInfo)
+      Gpu.check(fbRes, "vkCreateFramebuffer")
+      madeFramebuffers[i] = fb
+      VkSemaphore done, i32 semRes = createSemaphore(Gpu.device)
+      Gpu.check(semRes, "vkCreateSemaphore")
+      madeDone[i] = done
+    }
+    images = ->madeImages
+    views = ->madeViews
+    framebuffers = ->madeFramebuffers
+    renderDone = ->madeDone
+    return 0
+  }
+
+  fun dropSwapchain() {
+    for i in 0..images.len {
+      destroyFramebuffer(Gpu.device, framebuffers[i])
+      destroyImageView(Gpu.device, views[i])
+      destroySemaphore(Gpu.device, renderDone[i])
+    }
+    images = arr<VkImage>[0]
+    views = arr<VkImageView>[0]
+    framebuffers = arr<VkFramebuffer>[0]
+    renderDone = arr<VkSemaphore>[0]
+    if swapchain != null {
+      destroySwapchain(Gpu.device, swapchain)
+      swapchain = null
+    }
+  }
+
+  unsafe fun i32 rebuild(GlfwWindow window) {
+    deviceWaitIdle(Gpu.device)
+    dropSwapchain()
+    return makeSwapchain(window)
+  }
+
+  // a frame (2.9): the next image, cleared with a straight color (premultiplied here). False when the frame is skipped: the window is
+  // minimized, or its swapchain was rebuilt
+  internal unsafe fun bool frameBegin(GlfwWindow window, Color background) {
+    if !attached { return false }
+    i32 fw, i32 fh = framebufferSize(window)
+    if fw <= 0 || fh <= 0 { return false }
+    if swapchain == null || (u32)fw != width || (u32)fh != height {
+      if rebuild(window) != 0 { return false }
+    }
+    Gpu.check(waitForFence(Gpu.device, inFlight[frame]), "vkWaitForFences")
+    Gpu.collect()                         // what the GPU has done with: uploads, ended textures
+    u32 index, i32 res = acquireNextImage(Gpu.device, swapchain, imageReady[frame])
+    if res == VK_ERROR_OUT_OF_DATE_KHR {
+      rebuild(window)
+      return false
+    }
+    if res != VK_SUBOPTIMAL_KHR {
+      Gpu.check(res, "vkAcquireNextImageKHR")
+    }
+    image = index
+    resetFence(Gpu.device, inFlight[frame])
+    VkCommandBuffer cmd = commands[frame]
+    resetCommandBuffer(cmd)
+    beginCommandBuffer(cmd, VkCommandBufferBeginInfo(flags: VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT))
+    VkClearValue clear = VkClearValue()
+    clear.color[0] = background.r * background.a
+    clear.color[1] = background.g * background.a
+    clear.color[2] = background.b * background.a
+    clear.color[3] = background.a
+    arr<VkClearValue> clears = [clear]
+    VkRenderPassBeginInfo begin = VkRenderPassBeginInfo(renderPass: Gpu.renderPass, framebuffer: framebuffers[image],
+      renderArea: VkRect2D(VkOffset2D(0, 0), VkExtent2D(width, height)), clearValueCount: 1)
+    begin.pClearValues = pointer.to(clears)
+    cmdBeginRenderPass(cmd, begin)
+    cmdBindPipeline(cmd, Gpu.sprites)
+    cmdBindVertexBuffer(cmd, chunks[frame].buffers[0], 0)
+    chunk = 0
+    used = 0
+    return true
+  }
+
+  // the rectangle of the framebuffer where the world is drawn (2.2): the viewport and the scissor
+  internal fun world(r32 x, r32 y, r32 w, r32 h) {
+    VkCommandBuffer cmd = commands[frame]
+    cmdSetViewport(cmd, VkViewport(x, y, w, h, 0, 1))
+    i32 sx = (i32)Math.floor(x + 0.5)
+    i32 sy = (i32)Math.floor(y + 0.5)
+    cmdSetScissor(cmd, VkRect2D(VkOffset2D(sx, sy), VkExtent2D((u32)Math.max(0, Math.floor(w + 0.5)), (u32)Math.max(0, Math.floor(h + 0.5)))))
+  }
+
+  // the quads of the items, in their order: one draw for each run of items with the same texture. A full vertex buffer goes on in the
+  // next one of the frame, made twice as large when the frame has none yet
+  internal unsafe fun quads(vec<DrawItem> items) {
+    VkCommandBuffer cmd = commands[frame]
+    &*Vertex out = [&*Vertex]chunks[frame].maps[chunk]
+    u32 capacity = chunks[frame].sizes[chunk]
+    i32 current = -1
+    u32 start = used
+    for it in items {
+      if !GfxNative.textures.hasKey(it.texture) || !GfxNative.textures[it.texture].ready { continue }
+      if used + 6 > capacity {
+        if used > start && current >= 0 {
+          cmdBindDescriptorSet(cmd, Gpu.layout, GfxNative.textures[current].set)
+          cmdDraw(cmd, used - start, start)
+        }
+        chunk++
+        if chunk == (u32)chunks[frame].buffers.len {
+          addChunk(frame, capacity * 2)
+        }
+        out = [&*Vertex]chunks[frame].maps[chunk]
+        capacity = chunks[frame].sizes[chunk]
+        cmdBindVertexBuffer(cmd, chunks[frame].buffers[chunk], 0)
+        used = 0
+        start = 0
+        current = -1
+      }
+      if it.texture != current {
+        if used > start {
+          cmdBindDescriptorSet(cmd, Gpu.layout, GfxNative.textures[current].set)
+          cmdDraw(cmd, used - start, start)
+        }
+        current = it.texture
+        start = used
+      }
+      Affine m = it.m
+      r32 r = it.tint.r * it.tint.a
+      r32 g = it.tint.g * it.tint.a
+      r32 b = it.tint.b * it.tint.a
+      r32 a = it.tint.a
+      Vertex v0 = Vertex(m.tx, m.ty, it.u0, it.v0, r, g, b, a)
+      Vertex v1 = Vertex(m.a + m.tx, m.b + m.ty, it.u1, it.v0, r, g, b, a)
+      Vertex v2 = Vertex(m.a + m.c + m.tx, m.b + m.d + m.ty, it.u1, it.v1, r, g, b, a)
+      Vertex v3 = Vertex(m.c + m.tx, m.d + m.ty, it.u0, it.v1, r, g, b, a)
+      out[used] = v0
+      out[used + 1] = v1
+      out[used + 2] = v2
+      out[used + 3] = v0
+      out[used + 4] = v2
+      out[used + 5] = v3
+      used += 6
+    }
+    if used > start && current >= 0 {
+      cmdBindDescriptorSet(cmd, Gpu.layout, GfxNative.textures[current].set)
+      cmdDraw(cmd, used - start, start)
+    }
+  }
+
+  // the end of the frame: submitted, then presented
+  internal unsafe fun frameEnd(GlfwWindow window) {
+    VkCommandBuffer cmd = commands[frame]
+    cmdEndRenderPass(cmd)
+    Gpu.check(endCommandBuffer(cmd), "vkEndCommandBuffer")
+    arr<VkSemaphore> waits = [imageReady[frame]]
+    arr<u32> stages = [VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT]
+    arr<VkCommandBuffer> submitted = [cmd]
+    arr<VkSemaphore> signals = [renderDone[image]]
+    VkSubmitInfo submit = VkSubmitInfo(waitSemaphoreCount: 1, commandBufferCount: 1, signalSemaphoreCount: 1)
+    submit.pWaitSemaphores = pointer.to(waits)
+    submit.pWaitDstStageMask = pointer.to(stages)
+    submit.pCommandBuffers = pointer.to(submitted)
+    submit.pSignalSemaphores = pointer.to(signals)
+    Gpu.check(queueSubmit(Gpu.queue, submit, inFlight[frame]), "vkQueueSubmit")
+    submits++
+    serial[frame] = submits
+    arr<VkSwapchainKHR> chains = [swapchain]
+    arr<u32> indices = [image]
+    VkPresentInfoKHR present = VkPresentInfoKHR(waitSemaphoreCount: 1, swapchainCount: 1)
+    present.pWaitSemaphores = pointer.to(signals)
+    present.pSwapchains = pointer.to(chains)
+    present.pImageIndices = pointer.to(indices)
+    i32 res = queuePresent(Gpu.queue, present)
+    frame = (frame + 1) % FRAMES
+    if res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR {
+      rebuild(window)
+      return
+    }
+    Gpu.check(res, "vkQueuePresentKHR")
+  }
+
+  // the surface and the swapchain end before the OS window (2.2)
+  internal fun detach() {
+    if !attached { return }
+    attached = false
+    deviceWaitIdle(Gpu.device)
+    dropSwapchain()
+    for f in 0..FRAMES {
+      destroySemaphore(Gpu.device, imageReady[f])
+      destroyFence(Gpu.device, inFlight[f])
+      for c in 0..chunks[f].buffers.len {
+        unmapMemory(Gpu.device, chunks[f].memory[c])
+        destroyBuffer(Gpu.device, chunks[f].buffers[c])
+        freeMemory(Gpu.device, chunks[f].memory[c])
+      }
+    }
+    chunks.clear()
+    freeCommandBuffers(Gpu.device, Gpu.pool, commands)
+    destroySurface(Gpu.instance, surface)
+    surface = null
   }
 }
 
@@ -334,6 +1349,13 @@ public class Font {
     size = sz
     atlas = ->texture
     coords = ->chars
+  }
+
+  // the box of a text laid out as a Label does it (specs-gfx-g2d.md 3.3): width 0 wraps only at '\n'
+  public fun (r32 width, r32 height) measure(string text, r32 width = 0) {
+    if !GfxNative.fonts.hasKey(atlas.core) { return (0, 0) }
+    r32 w, r32 h = GfxNative.measure(GfxNative.fonts[atlas.core], text, Math.max(0, width))
+    return (w, h)
   }
 }
 
@@ -402,6 +1424,11 @@ public trait Node2D {
     if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
     return Sprite(GfxNative.newNode(NodeKind.Sprite, viewport, id, texture.core))
   }
+  public fun ->MultiSprite addMultiSprite(SpriteSheet sheet, u32 frame = 0) {
+    u64 viewport = 0
+    if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
+    return MultiSprite(GfxNative.newMulti(viewport, id, sheet.id, frame))
+  }
   public fun ->Label addLabel(Font font, string text) {
     u64 viewport = 0
     if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
@@ -435,10 +1462,12 @@ public class Viewport2D {
     s.scale = scale
     return s
   }
-  public fun ->FramedSprite addFramedSprite(Texture texture, r32 uvWidth, r32 uvHeight) {
-    u64 node = GfxNative.newNode(NodeKind.Framed, id, 0, texture.core)
-    GfxNative.setTexel(node, uvWidth, uvHeight)
-    return FramedSprite(node)
+  // a sprite that shows one frame of a sheet (specs-gfx-g2d.md 3.2)
+  public fun ->MultiSprite addMultiSprite(SpriteSheet sheet, u32 frame = 0, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1)) {
+    MultiSprite s = MultiSprite(GfxNative.newMulti(id, 0, sheet.id, frame))
+    s.pos = pos
+    s.scale = scale
+    return s
   }
   public fun ->Label addLabel(Font font, string text) {
     return Label(GfxNative.newLabel(id, 0, font, text))
@@ -534,12 +1563,11 @@ public class GfxCtx {
     if !init() {
       throw GfxException("GLFW cannot start")
     }
-    if gfxc_init() != 0 {
-      unsafe { throw GfxException(lastError()) }
-    }
+    Gpu.start()
   }
 
-  // a texture from raw premultiplied pixels (2.5); FIRST IMPLEMENTATION: only Rgba8Srgb, and a window must exist first
+  // a texture from raw premultiplied pixels (2.5); FIRST IMPLEMENTATION: only Rgba8Srgb. It goes to the GPU now, or with the first
+  // window when there is none yet
   public fun ->Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) {
     if format != PixelFormat.Rgba8Srgb && format != PixelFormat.Default {
       throw GfxException("only Rgba8Srgb textures for now")
@@ -547,16 +1575,17 @@ public class GfxCtx {
     if data.len < (uns)width * height * 4 {
       throw GfxException("the pixels are fewer than width * height * 4")
     }
-    i32 id = textureCreate(data, width, height, filtering == FilteringMode.NearestNeighbour)
-    if id < 0 {
-      unsafe { throw GfxException(lastError()) }
-    }
-    GfxNative.textures[id] = TextureState(id, width, height)
+    i32 id = GfxNative.newCore()
+    TextureState state = TextureState(id, width, height)
+    state.linear = filtering == FilteringMode.Linear
+    state.pixels = data!
+    GfxNative.textures[id] = ->state
+    unsafe { Gpu.upload(GfxNative.textures[id]) }
     return Texture(width, height, PixelFormat.Rgba8Srgb, filtering, id)
   }
 
   // a font from the bytes of a TTF, read by the caller from any stream (2.7): its characters are rendered at size pixels (ascent +
-  // descent) into one atlas; the characters that the font does not have are left out. A window must exist first, as for textures
+  // descent) into one atlas; the characters that the font does not have are left out
   public fun ->Font loadFont(arr<byte> ttf, r32 size, string chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~") {
     map<char, bool> seen = map<char, bool>()
     vec<char> list = vec<char>()
@@ -566,51 +1595,198 @@ public class GfxCtx {
         list.add(c)
       }
     }
-    arr<u32> codes = arr<u32>[list.len]
-    for i in 0..list.len {
-      codes[i] = [u32]list[i]
+    if size < 1 || size > 1024 {
+      throw GfxException("the font size must be from 1 to 1024 pixels")
     }
-    arr<r32> metrics = arr<r32>[list.len * 7]
-    arr<r32> line = arr<r32>[3]
-    i32 id, u32 w, u32 h = fontCreate(ttf, size, codes, false, metrics, line)
-    if id < 0 {
-      unsafe { throw GfxException(lastError()) }
-    }
-    FontState state = FontState(line[0], line[1], line[2])
-    map<char, FontCoords> coords = map<char, FontCoords>()
-    for i in 0..list.len {
-      uns m = i * 7
-      if metrics[m + 6] >= 0 {
-        FontCoords fc = FontCoords(metrics[m + 1], metrics[m], metrics[m + 2], metrics[m + 3], metrics[m + 4], metrics[m + 5], metrics[m + 6])
-        coords[list[i]] = fc
-        state.glyphs[list[i]] = fc
-      }
-    }
-    GfxNative.textures[id] = TextureState(id, w, h)
-    GfxNative.fonts[id] = ->state
-    string name = ""
-    unsafe { name = fontName(ttf) }
-    return Font(name, size, Texture(w, h, PixelFormat.Rgba8Srgb, FilteringMode.Linear, id), ->coords)
+    unsafe { return fontFrom(ttf, size, list) }
   }
 
+  // the atlas of a font: the boxes of its characters, a shelf packing (rows of characters, as wide as the atlas, a power of 2), the
+  // characters rendered as coverage, then white premultiplied pixels (r = g = b = a = coverage). ttf lives for the whole call (the info
+  // points into it)
+  static unsafe fun ->Font fontFrom(arr<byte> ttf, r32 size, vec<char> list) {
+    StbttFontInfo info, bool ok = initFont(ttf)
+    if !ok {
+      throw GfxException("the data is not a TrueType font")
+    }
+    r32 scale = scaleForPixelHeight(info, size)
+    i32 ascent, i32 descent, i32 gap = fontVMetrics(info)
+    FontState state = FontState((r32)ascent * scale, (r32)-descent * scale, (r32)gap * scale)
+    const u32 PAD = 1                     // empty pixels around each character, so the filtering does not mix neighbours
+    uns count = list.len
+    arr<i32> glyphs = arr<i32>[count]
+    arr<bool> has = arr<bool>[count]
+    arr<FontCoords> boxes = arr<FontCoords>[count]
+    u64 area = 0
+    u32 widest = 1
+    for i in 0..count {
+      i32 code = (i32)list[i]
+      i32 glyph = findGlyphIndex(info, code)
+      if glyph == 0 && code != 0 {
+        continue                          // the font does not have it
+      }
+      glyphs[i] = glyph
+      has[i] = true
+      i32 advance, i32 lsb = glyphHMetrics(info, glyph)
+      i32 x0, i32 y0, i32 x1, i32 y1 = glyphBitmapBox(info, glyph, scale)
+      boxes[i] = FontCoords(0, 0, (r32)(x1 - x0), (r32)(y1 - y0), (r32)x0, (r32)y0, (r32)advance * scale)
+      u32 cw = (u32)(x1 - x0) + 2 * PAD
+      u32 ch = (u32)(y1 - y0) + 2 * PAD
+      area += (u64)cw * ch
+      if cw > widest { widest = cw }
+    }
+    u32 w = 64
+    while (u64)w * w < area * 5 / 4 || w < widest {
+      w *= 2
+    }
+    u32 x = 0
+    u32 y = 0
+    u32 rowHeight = 0
+    for i in 0..count {
+      if !has[i] || boxes[i].width == 0 || boxes[i].height == 0 { continue }
+      u32 cw = (u32)boxes[i].width + 2 * PAD
+      u32 ch = (u32)boxes[i].height + 2 * PAD
+      if x + cw > w {
+        x = 0
+        y += rowHeight
+        rowHeight = 0
+      }
+      boxes[i].left = (r32)(x + PAD)
+      boxes[i].top = (r32)(y + PAD)
+      x += cw
+      if ch > rowHeight { rowHeight = ch }
+    }
+    u32 h = 1
+    while h < y + rowHeight {
+      h *= 2
+    }
+
+    arr<byte> gray = arr<byte>[(uns)w * h]
+    for i in 0..count {
+      if !has[i] || boxes[i].width == 0 || boxes[i].height == 0 { continue }
+      makeGlyphBitmap(info, gray, (uns)boxes[i].top * w + (uns)boxes[i].left, (i32)boxes[i].width, (i32)boxes[i].height, (i32)w, scale, glyphs[i])
+    }
+    i32 id = GfxNative.newCore()          // the atlas, then the GPU
+    TextureState atlas = TextureState(id, w, h)
+    atlas.linear = true
+    atlas.pixels = arr<byte>[(uns)w * h * 4]
+    for i in 0..gray.len {
+      byte v = gray[i]
+      atlas.pixels[i * 4] = v
+      atlas.pixels[i * 4 + 1] = v
+      atlas.pixels[i * 4 + 2] = v
+      atlas.pixels[i * 4 + 3] = v
+    }
+    map<char, FontCoords> coords = map<char, FontCoords>()
+    for i in 0..count {
+      if has[i] {
+        coords[list[i]] = boxes[i]
+        state.glyphs[list[i]] = boxes[i]
+      }
+    }
+    GfxNative.textures[id] = ->atlas
+    Gpu.upload(GfxNative.textures[id])
+    GfxNative.fonts[id] = ->state
+    return Font(familyName(info), size, Texture(w, h, PixelFormat.Rgba8Srgb, FilteringMode.Linear, id), ->coords)
+  }
+
+  // the family name of a font (name 1 of its name table): the Microsoft one (UTF-16 big endian, characters of the BMP), else the Mac
+  // one (ASCII only); "" when it has none
+  static unsafe fun ->string familyName(StbttFontInfo info) {
+    string name = ""
+    arr<byte> ms = fontNameString(info, STBTT_PLATFORM_ID_MICROSOFT, STBTT_MS_EID_UNICODE_BMP, STBTT_MS_LANG_ENGLISH, STBTT_NAME_FAMILY)
+    if ms.len > 0 {
+      for i in 0..(ms.len / 2) {
+        u32 code = ((u32)ms[i * 2] << 8) | (u32)ms[i * 2 + 1]
+        name += (char)code
+      }
+      return name
+    }
+    arr<byte> mac = fontNameString(info, STBTT_PLATFORM_ID_MAC, STBTT_MAC_EID_ROMAN, STBTT_MAC_LANG_ENGLISH, STBTT_NAME_FAMILY)
+    for b in mac {
+      if b < 0x80 {
+        name += (char)b
+      }
+    }
+    return name
+  }
+
+  // a sprite sheet cut in a grid (specs-gfx-g2d.md 3.2): frames of frameWidth x frameHeight, left to right then top to bottom, margin
+  // pixels from the border of the texture, spacing pixels between them; only the frames that fit whole are taken
+  public fun ->SpriteSheet loadSheet(->Texture texture, u32 frameWidth, u32 frameHeight, u32 spacing = 0, u32 margin = 0) {
+    vec<Rect> list = vec<Rect>()
+    if frameWidth > 0 && frameHeight > 0 {
+      u32 y = margin
+      while (u64)y + frameHeight + margin <= texture.height {
+        u32 x = margin
+        while (u64)x + frameWidth + margin <= texture.width {
+          list.add(Rect((r32)x, (r32)y, (r32)frameWidth, (r32)frameHeight))
+          x += frameWidth + spacing
+        }
+        y += frameHeight + spacing
+      }
+    }
+    arr<Rect> frames = arr<Rect>[list.len]
+    for i in 0..list.len {
+      frames[i] = list[i]
+    }
+    return sheetOf(->texture, ->frames)
+  }
+  // a sprite sheet with frames of any rectangles, in pixels of the texture
+  public fun ->SpriteSheet loadSheet(->Texture texture, arr<Rect> frames) {
+    arr<Rect> own = arr<Rect>[frames.len]
+    for i in 0..frames.len {
+      own[i] = frames[i]
+    }
+    return sheetOf(->texture, ->own)
+  }
+  static fun ->SpriteSheet sheetOf(->Texture texture, ->arr<Rect> frames) {
+    u32 count = (u32)frames.len
+    u64 id = GfxNative.newSheet(texture.core, ->frames)
+    return SpriteSheet(->texture, id, count)
+  }
+
+  // a window where the OS puts it (the primary screen)
   public fun ->Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
+    return openWindow(title, width, height, resizeMode, false, "", 0, 0)
+  }
+  // a window centered in the work area of a screen (2.1); the primary screen when that one is not connected any more
+  public fun ->Window createWindow(string title, u32 width, u32 height, Screen screen, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
+    return openWindow(title, width, height, resizeMode, true, screen.name, screen.x, screen.y)
+  }
+
+  fun ->Window openWindow(string title, u32 width, u32 height, ResizeMode resizeMode, bool placed, string screenName, i32 screenX, i32 screenY) {
     windowHint(GLFW_CLIENT_API, GLFW_NO_API)
     if resizeMode == ResizeMode.None {
       windowHint(GLFW_RESIZABLE, GLFW_FALSE)
     } else {
       windowHint(GLFW_RESIZABLE, GLFW_TRUE)
     }
+    // a placed window is made hidden, moved, then shown: it never appears on the wrong screen
+    if placed {
+      windowHint(GLFW_VISIBLE, GLFW_FALSE)
+    } else {
+      windowHint(GLFW_VISIBLE, GLFW_TRUE)
+    }
     GlfwWindow os = gfx.glfw.createWindow((i32)width, (i32)height, title)   // qualified: the GLFW function, not this method (spec 16.1)
     if os == null {
       throw GfxException("the window cannot be created")
     }
-    i32 core = gfxc_window_attach(os)
-    if core < 0 {
-      unsafe { throw GfxException(lastError()) }
+    if placed {
+      unsafe {
+        bool any, i32 ax, i32 ay, i32 aw, i32 ah = GfxNative.workArea(screenName, screenX, screenY)
+        if any {
+          i32 ww, i32 wh = windowSize(os)
+          setWindowPos(os, ax + (aw - ww) / 2, ay + (ah - wh) / 2)
+        }
+      }
+      showWindow(os)
     }
     attachInput(os)
+    i32 core = GfxNative.newCore()
     WindowState state = WindowState(->os, title, resizeMode, width, height)
     state.core = core
+    state.gpu.attach(state.os)
     GfxNative.windows[core] = ->state
     return Window(width, height, core)
   }
@@ -620,13 +1796,13 @@ public class GfxCtx {
     Input.beginFrame()
     glfwPollEvents()
     bool first = true
-    for k, s in GfxNative.windows {
+    for k in GfxNative.windows.keys {
       if first {
-        i32 ww, i32 wh = windowSize(s.os)
+        i32 ww, i32 wh = windowSize(GfxNative.windows[k].os)
         Input.endFrame((r64)ww, (r64)wh)
         first = false
       }
-      draw(s)
+      draw(GfxNative.windows[k])
     }
   }
 
@@ -665,11 +1841,14 @@ public class GfxCtx {
     return 0, 0, fw, fh, sx, sy
   }
 
-  fun draw(WindowState s) {
-    if gfxc_frame_begin(s.core, s.background.r, s.background.g, s.background.b, s.background.a) != 1 {
+  fun draw(&WindowState s) {
+    bool drawn = false
+    unsafe { drawn = s.gpu.frameBegin(s.os, s.background) }
+    if !drawn {
       return   // minimized, or the swapchain was rebuilt: no frame this time
     }
-    u32 fbw, u32 fbh = frameSize(s.core)
+    u32 fbw = s.gpu.width
+    u32 fbh = s.gpu.height
     i32 bw, i32 bh = windowSize(s.os)
     r32 baseW = (r32)s.baseWidth
     r32 baseH = (r32)s.baseHeight
@@ -685,7 +1864,7 @@ public class GfxCtx {
       sx = density
       sy = density
     }
-    gfxc_set_viewport(s.core, x, y, rw, rh)
+    s.gpu.world(x, y, rw, rh)
     // world units to clip space: the rectangle shows rw / sx by rh / sy units
     Affine toClip = Affine(2 * sx / rw, 0, 0, 2 * sy / rh, -1, -1)
     for i in 0..s.viewports.len {
@@ -698,12 +1877,9 @@ public class GfxCtx {
         collect(root, toClip, items)
       }
       items.sort((DrawItem p, DrawItem q) { (p.z - q.z) * 65536 + ((i32)p.seq - (i32)q.seq) })   // zindex, then tree order (3.6)
-      for it in items {
-        gfxc_draw_quad(s.core, it.texture, it.m.a, it.m.b, it.m.c, it.m.d, it.m.tx, it.m.ty, it.u0, it.v0, it.u1, it.v1,
-                       it.tint.r, it.tint.g, it.tint.b, it.tint.a)
-      }
+      unsafe { s.gpu.quads(items) }
     }
-    gfxc_frame_end(s.core)
+    unsafe { s.gpu.frameEnd(s.os) }
   }
 
   // the visible nodes, depth-first: the global transform of each one (one pass per frame, 3.5)
@@ -722,14 +1898,10 @@ public class GfxCtx {
       r32 h = (r32)GfxNative.textureHeight(n.texture)
       if n.kind == NodeKind.Sprite {
         items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(Affine(w, 0, 0, h, 0, 0)), 0, 0, 1, 1, n.tint))
-      } else {
-        r32 fwid = w * n.uvWidth
-        r32 fhei = h * n.uvHeight
-        u32 perRow = (u32)Math.max(1, Math.floor(1 / n.uvWidth))
-        r32 u0 = (r32)(n.frame % perRow) * n.uvWidth
-        r32 v0 = (r32)(n.frame / perRow) * n.uvHeight
-        items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(Affine(fwid, 0, 0, fhei, 0, 0)), u0, v0,
-                           u0 + n.uvWidth, v0 + n.uvHeight, n.tint))
+      } else if GfxNative.sheets.hasKey(n.sheet) && n.frame < GfxNative.sheets[n.sheet].frames.len && w > 0 && h > 0 {
+        Rect r = GfxNative.sheets[n.sheet].frames[n.frame]   // a MultiSprite: its frame, as large as it is (3.2)
+        items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(Affine(r.width, 0, 0, r.height, 0, 0)), r.x / w, r.y / h,
+                           (r.x + r.width) / w, (r.y + r.height) / h, n.tint))
       }
     }
     if n.kind == NodeKind.Label && GfxNative.fonts.hasKey(n.texture) {
@@ -740,33 +1912,47 @@ public class GfxCtx {
     }
   }
 
-  // a label (2.7): one quad per character, from its font atlas; pos is the top-left of the first line, '\n' starts a new line
+  // a label (specs-gfx-g2d.md 3.3): one quad per character, from its font atlas; pos is the top-left of its box, the lines are laid out
+  // by GfxNative.layout and aligned inside the box (width, or the widest line)
   static fun text(NodeState n, Affine global, &vec<DrawItem> items) {
     FontState f = GfxNative.fonts[n.texture]
     r32 w = (r32)GfxNative.textureWidth(n.texture)
     r32 h = (r32)GfxNative.textureHeight(n.texture)
-    r32 penX = 0
+    vec<char> chars = GfxNative.charsOf(n.text)
+    vec<LineSpan> lines = GfxNative.layout(f, chars, n.wrapWidth)
+    r32 box = n.wrapWidth
+    if box <= 0 {
+      for line in lines {
+        if line.width > box { box = line.width }
+      }
+    }
     r32 baseline = f.ascent
-    for c in n.text {
-      if c == '\n' {
-        penX = 0
-        baseline += f.ascent + f.descent + f.lineGap
-        continue
+    for line in lines {
+      r32 penX = 0
+      if n.align == TextAlign.Center {
+        penX = (box - line.width) / 2
+      } else if n.align == TextAlign.Right {
+        penX = box - line.width
       }
-      char shown = c
-      if !f.glyphs.hasKey(shown) {
-        if !f.glyphs.hasKey('?') { continue }
-        shown = '?'                     // a character the font does not have
+      for i in line.start..line.end {
+        char shown = chars[i]
+        if !f.glyphs.hasKey(shown) {
+          if !f.glyphs.hasKey('?') { continue }
+          shown = '?'                   // a character the font does not have
+        }
+        FontCoords g = f.glyphs[shown]
+        if g.width > 0 && g.height > 0 {
+          Affine quad = Affine(g.width, 0, 0, g.height, (r32)Math.floor(penX + 0.5) + g.xoff, baseline + g.yoff)
+          items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(quad), g.left / w, g.top / h, (g.left + g.width) / w,
+                             (g.top + g.height) / h, n.tint))
+        }
+        penX += g.advance
       }
-      FontCoords g = f.glyphs[shown]
-      if g.width > 0 && g.height > 0 {
-        Affine box = Affine(g.width, 0, 0, g.height, (r32)Math.floor(penX + 0.5) + g.xoff, baseline + g.yoff)
-        items.add(DrawItem(n.zindex, (u32)items.len, n.texture, global.after(box), g.left / w, g.top / h, (g.left + g.width) / w,
-                           (g.top + g.height) / h, n.tint))
-      }
-      penX += g.advance
+      baseline += f.ascent + f.descent + f.lineGap
     }
   }
+} atEnd {
+  Gpu.stop()   // the windows still open, the device and the Vulkan instance
 }
 
 internal struct DrawItem {

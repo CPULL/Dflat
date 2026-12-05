@@ -1,0 +1,21 @@
+// a vec of handles without a destructor (spec 22): its copy, vec<Surface>, is written by the program, which does not import dfsh
+namespace hv
+import Root
+import lib dfsh
+
+public class Surfaces {
+  vec<Surface> items = vec<Surface>()
+
+  public fun add(u64 n) {
+    items.add(null)
+    items.add(null)
+  }
+
+  public fun u64 count() {
+    u64 nulls = 0
+    for s in items {
+      if s == null { nulls++ }
+    }
+    return nulls * 100 + items.len
+  }
+}

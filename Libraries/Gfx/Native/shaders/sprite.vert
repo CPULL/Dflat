@@ -1,5 +1,5 @@
 #version 450
-// gfxcore (temporary): the quads come already in clip space, with a premultiplied tint
+// gfx.core sprites (temporary, until .dfsh): the quads come already in clip space, with a premultiplied tint
 layout(location = 0) in vec2 inPos;
 layout(location = 1) in vec2 inUv;
 layout(location = 2) in vec4 inColor;

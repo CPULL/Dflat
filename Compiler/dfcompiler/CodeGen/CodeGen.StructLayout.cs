@@ -22,7 +22,8 @@ public sealed partial class CodeGen {
         }
         continue;
       }
-      bool plain = IsNumeric(type) || IsEnum(type) || type is "bool" or "char" or "addr" or "date" or "time" or "clock" || IsCPtr(type);   // a C pointer (spec 12.1)
+      bool plain = IsNumeric(type) || IsEnum(type) || type is "bool" or "char" or "addr" or "date" or "time" or "clock" || IsCPtr(type)   // a C pointer (spec 12.1)
+        || IsHandle(type) && !IsOwnedHandle(type);   // a handle without a destructor: its C value (spec 22), a VkSurfaceKHR in a Vulkan struct
       if (!plain) {
         throw Error($"a struct<{info.Layout}> holds only plain values (numbers, bool, char, addr, enums, bitfields, date, time, clock, buffers and structs with the same tag), not {type} (spec 11.1.5.6)", field.At);
       }
@@ -48,6 +49,20 @@ public sealed partial class CodeGen {
   string StructPointerArg(ParamSig param, Node arg, Scope scope) {
     string marker = param.Pointer == 1 ? "*" : "&*";
     string kind = param.Pointer == 1 ? "AddressOf" : "WritablePointerOf";
+    if (arg.Kind == "Null") {
+      return "NULL";   // a pointer parameter takes null (spec 22): the first call of a Vulkan two-call enumeration
+    }
+    if (arg.Kind != kind && TryExprType(arg, scope) is string given && IsPointer(given)) {
+      // a pointer to the struct: its cursor crosses (spec 12.1), pointer.to(&items) for the array that C fills
+      if (PointedType(given).TrimStart('&') != param.Type) {
+        throw Error($"'{param.Name}' takes a pointer to {param.Type}, not {DisplayName(given)}", arg);
+      }
+      if (param.Pointer == 2 && !IsWritablePointer(given)) {
+        throw Error($"'{param.Name}' is writable: it takes a pointer<&{param.Type}> (pointer.to(&x)), not a read-only one", arg);
+      }
+      var pointer = ExprOf(arg, scope, given);
+      return $"(({(param.Pointer == 1 ? "const " : "")}{CType(param.Type)}*)({pointer.Code}).cur)";
+    }
     if (arg.Kind != kind) {
       throw Error($"'{param.Name}' takes the address of the struct: write {marker}{(arg.Kind is "AddressOf" or "WritablePointerOf" ? arg.Children[0].Text : arg.Text) ?? "s"} (spec 11.1.5.6)", arg);
     }

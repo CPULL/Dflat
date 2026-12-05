@@ -962,6 +962,7 @@ public sealed partial class CodeGen {
   readonly List<(VarInfo Variable, string To)> pendingMoves = new();
 
   void EmitStmt(Node s, StringBuilder sb, Scope scope, int indent) {
+    GroupsLoweredWrongly(s, scope);   // i.size = 3, i.size += 2 of a struct, lowered for a field group of the same name (CodeGen.FieldGroups.cs)
     foreach (var (variable, to) in pendingMoves) {
       movedVars.TryAdd(variable, to);
     }
@@ -2096,6 +2097,7 @@ public sealed partial class CodeGen {
 
   // a string says whether it is new (CodeGen.Strings.cs)
   Expr ExprOf(Node n, Scope scope, string? expected = null) {
+    GroupLoweredWrongly(n, scope);   // i.size of a struct, lowered for a field group of the same name (CodeGen.FieldGroups.cs)
     if (prebuilt.TryGetValue(n, out var built)) {
       return built;   // a value evaluated before the lock of a global, held in a C temporary (spec 18.5)
     }
@@ -3027,6 +3029,9 @@ public sealed partial class CodeGen {
     }
     if (e.Type == "null") {
       return new Expr(Convert(e, to, n), to);
+    }
+    if (IsHandle(to)) {
+      return HandleCast(e, to, n);   // (VkSurfaceKHR)n: a handle from the value it is made of, in unsafe code (spec 22)
     }
     // null stays null: (i32)maybe gives an i32?
     if (IsNullable(to)) {

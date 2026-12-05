@@ -154,9 +154,9 @@ public sealed partial class CodeGen {
     return name + "__" + string.Join("_", args.Select(SanitizeName));
   }
 
-  string DisplayName(string type) => displayNames.TryGetValue(type, out var shown) ? shown : boxInner.TryGetValue(type, out var boxed) ? (writableBoxes.Contains(type) ? "&@" : "@") + DisplayName(boxed) : type.StartsWith('#') ? ValueShown(type) : type.StartsWith('_') ? "%" + type[1..]
+  string DisplayName(string type) => IsCPtr(type) ? DisplayName(PointerOfCPtr(type)) : displayNames.TryGetValue(type, out var shown) ? shown : boxInner.TryGetValue(type, out var boxed) ? (writableBoxes.Contains(type) ? "&@" : "@") + DisplayName(boxed) : type.StartsWith('#') ? ValueShown(type) : type.StartsWith('_') ? "%" + type[1..]
     : type.StartsWith('^') ? "&@" + DisplayName(type[1..]) : type.StartsWith('~') ? "&%" + type[1..]
-    : IsFunType(type) ? FunDisplay(type) : type;
+    : IsFunType(type) ? FunDisplay(type) : type.Replace("cptr<", "pointer<");   // a C pointer item or field is written as a pointer (spec 12.1)
 
   // a value argument as written: 12, true, 'x', 2.5
   static string ValueShown(string value) =>

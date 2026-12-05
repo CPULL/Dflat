@@ -1,0 +1,6 @@
+// the iterator borrows its string (spec 4.6, 12): the variable cannot take a new value while the iterator is used
+import Root
+string text = "first"
+StringIterator it = text.getIterator()
+text = "second"
+it.skip(1)

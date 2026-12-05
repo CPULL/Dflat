@@ -1,7 +1,9 @@
-// gfx - the graphics library of Dflat (Libraries/Gfx/specs-gfx-library.md). FIRST IMPLEMENTATION (2026-11-29), on the TEMPORARY C core
-// (gfxcore.dflib) and on GLFW (glfw.dflib): a program that uses it keeps both .dflib files in its project folder (spec 22).
+// gfx - the graphics library of Dflat (Libraries/Gfx/specs-gfx-library.md). FIRST IMPLEMENTATION (2026-11-29). It draws with Vulkan
+// (vulkan.dflib, since 2026-12-05 written in Dflat), makes the windows and the input with GLFW (glfw.dflib) and the font atlases with
+// stb_truetype (stbtruetype.dflib): all of gfx is Dflat. A program finds these libraries through its libdirs (spec 22).
+// The sprites and the labels are textured quads of one Vulkan pipeline, batched by texture (shaders: SPIR-V in core/shaders.df).
 // The objects are plain objects owned by the program (specs-gfx-core.md 1.5, 2026-11-30): no counted objects in the API.
 // Built so far: gfx.core (context, windows with the resize modes, 2D viewports, textures from raw pixels, the frame cycle of 2.9),
-// gfx.g2d (Sprite, FramedSprite, Label, the draw order), fonts from TTF data, gfx.input (actions and their queries). Not yet: cameras, canvas,
+// gfx.g2d (Sprite, SpriteSheet and MultiSprite, Label with alignment and wrapping, the draw order), fonts from TTF data, gfx.input (actions and their queries). Not yet: cameras, canvas,
 // 3D, UI, the action events (8.7), linearBlending (only the default sRGB-space blending of 2D).
 namespace gfx

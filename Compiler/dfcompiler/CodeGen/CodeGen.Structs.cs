@@ -160,6 +160,11 @@ public sealed partial class CodeGen {
     if (IsSetName(type)) {
       return;   // a set value: what it owns is cloned and ended with the struct (spec 11.3.6.1)
     }
+    if (IsHandle(type) && !IsOwnedHandle(type)) {
+      // a handle without a destructor is kept in fields like a number (spec 22): a Vulkan VkSurfaceKHR in a create-info struct. It starts
+      // as null, its invalid value (StructFieldDefault, StructHasStartValues)
+      return;
+    }
     if (IsTuple(type)) {
       // a tuple field of values (numbers, bool, char, dates, enums, nullable ones, tuples of them): stored in the struct, copied with it
       if (!PlainTupleField(type) && !OwningTupleField(type)) {
@@ -379,7 +384,10 @@ public sealed partial class CodeGen {
 public sealed partial class CodeGen {
   // a field (or a field of a struct it holds) has a start value: zero is not enough for a new item
   bool StructHasStartValues(string type) =>
-    structs[type].Fields.Any(field => field.Init != null || IsStruct(field.Type) && StructHasStartValues(field.Type));
+    structs[type].Fields.Any(field => field.Init != null || IsStruct(field.Type) && StructHasStartValues(field.Type)
+      || field.Buffer == null && handles.TryGetValue(field.Type, out var handle) && !ZeroInvalid(handle));   // a handle field starts as null, -1 for invalid -1 (spec 22)
+
+  static bool ZeroInvalid(HandleInfo handle) => handle.Invalid == "NULL" || handle.Invalid.EndsWith(")0)");
 
   // a new array of structs: every item at its start values
   string StructArrayFill(string arrayCode, string arrayType, string elem) {

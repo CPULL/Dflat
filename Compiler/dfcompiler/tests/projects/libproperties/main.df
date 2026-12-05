@@ -1,6 +1,7 @@
 // a program that reads and writes the properties of a library class through their accessors (spec 11.1.4, 15.8)
 namespace app
 import Root
+import Root.IO
 import lib prp
 
 Gauge g = Gauge()
@@ -8,3 +9,8 @@ Console.log($"{g.level} {g.peek} {g.made}")
 g.level = 70
 g.level++
 Console.log($"{g.level} {g.peek} {Gauge.count}")
+// File (Root.IO) has a method get_size that can fail: the getter of the library property is not grouped with it
+File tmp = File(File.getTempDir())
+Console.log(tmp.isDirectory)
+(i32 low, i32 high) r = g.size
+Console.log($"{r.low} {r.high} {g.size.high}")

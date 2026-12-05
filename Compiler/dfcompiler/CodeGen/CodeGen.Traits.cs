@@ -273,7 +273,7 @@ public sealed partial class CodeGen {
           throw Error($"the == of the trait {DisplayName(trait.Name)} takes a {DisplayName(trait.Name)}: fun bool ==({DisplayName(trait.Name)} o) (spec 11.2)", member);
         }
       }
-      f.IsAccessor = member.Children.Any(child => child.Kind == "AccessorFun");   // the default accessors of a replaced property (spec 11.2)
+      f.IsAccessor = member.Children.Any(child => child.Kind == "AccessorFun") || IsImportedAccessor(trait, member);   // the default accessors of a replaced property (spec 11.2)
       f.Visibility = visibility;   // private (no keyword, spec 1.6.1): only the trait, its sub-traits and the class that implements it
       f.IsAsParent = mods.Contains("asparent");
       f.IsUnrestricted = mods.Contains("unrestricted");

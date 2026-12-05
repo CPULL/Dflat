@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.308alpha
+ compiler: 0.0.317alpha
  library: prp
  namespace: prp
  runtime: ptrack
@@ -7,15 +7,17 @@ DFLIB {
 }
 namespace prp
 class Gauge -> df_cls_prp__Gauge {
-  layout-win-x64: { const df_class* cls; int32_t m_raw; int32_t m_made; int32_t m_level; int32_t m_peek; }
+  layout-win-x64: { const df_class* cls; int32_t m_raw; int32_t m_made; int32_t m_level; int32_t m_peek; df_tup_int32_t_int32_t_9b933b67 m_size; }
   public readonly i32 made
   public i32 level property RW
   public i32 peek property R
   public static i32 count property R -> s_prp_Gauge_count
+  public (i32 low,i32 high) size property R
   public fun i32 get_level() -> f_prp_Gauge_get_level
   public fun set_level(i32 value) -> f_prp_Gauge_set_level
   public fun i32 get_peek() -> f_prp_Gauge_get_peek
   public static fun i32 get_count() -> f_prp_Gauge_get_count
+  public fun (i32 low,i32 high) get_size() -> f_prp_Gauge_get_size
   public Gauge() -> f_prp_Gauge
 }
 ids -> df_libids_prp

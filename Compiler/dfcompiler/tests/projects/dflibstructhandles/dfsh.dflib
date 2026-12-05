@@ -1,0 +1,57 @@
+DFLIB {
+ compiler: 0.0.317alpha
+ library: dfsh
+ namespace: tests.dfsh
+ runtime: arriter,ptrack,ptrarr,text
+ stdlib: StringIterator
+ source: dfbind
+ convention: cdecl
+ binpath: libs
+ LibName, win-*, static: dfsh.lib
+ LibName, linux-*, static: libdfsh.a
+ hidden-native: dfsh_files_big_is_max
+ hidden-native: dfsh_files_fd
+ hidden-native: dfsh_info_device
+ hidden-native: dfsh_info_surface
+ hidden-native: dfsh_items
+ hidden-native: dfsh_names
+ hidden-native: dfsh_sum_devices
+}
+namespace tests.dfsh
+handle Surface u64
+handle Device addr
+handle Fd i32 invalid -1
+handle Big u64 invalid -1
+handle Owned addr
+public struct<fixed> Info {
+  i32 sType = 7,
+  Surface surface,
+  Device device,
+  u32 count
+}
+public struct<fixed> Item {
+  u32 id,
+  r32 weight
+}
+public struct<fixed> Files {
+  Fd fd,
+  Big big,
+  u32 flags
+}
+public fun u64 infoSurface(Info info) -> f_dfsh_infoSurface
+public fun i64 infoDevice(Info info) -> f_dfsh_infoDevice
+public fun ->arr<Item>, i32 allItems() -> f_dfsh_allItems error
+public fun ->arr<Item>, i32 someItems(u32 room) -> f_dfsh_someItems error
+public fun i64 sumDevices(arr<Device> devices) -> f_dfsh_sumDevices error
+public fun Device dfsh_device(i32 n) -> f_dfsh_dfx_dfsh_device
+public fun Device device(i32 n) -> f_dfsh_device
+public unsafe fun ->arr<pointer<u8>> names() -> f_dfsh_names error
+public fun i32 filesFd(Files f) -> f_dfsh_filesFd
+public fun bool bigIsMax(Files f) -> f_dfsh_bigIsMax
+public fun Owned dfsh_own() -> f_dfsh_dfx_dfsh_own
+public fun dfsh_free(Owned p) -> f_dfsh_dfx_dfsh_free
+public fun release([~Owned p]) -> f_dfsh_release
+public fun i32 dfsh_freed() -> f_dfsh_dfx_dfsh_freed
+ids -> df_libids_dfsh
+atLibStart -> df_libstart_dfsh
+atEnd -> df_libend_dfsh

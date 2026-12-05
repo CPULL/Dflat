@@ -1,5 +1,5 @@
 // GLFW - windows and input for gfx (draft 0.0.1, 2026-11-29)
-// The subset gfx needs: windows for Vulkan (no OpenGL context), the events, the keyboard, the typed text, the mouse, the gamepads,
+// The subset gfx needs: windows for Vulkan (no OpenGL context), the events, the keyboard, the typed text, the mouse, the gamepads, the monitors,
 // and the Vulkan surface of a window. Only gfx imports it: no GLFW type reaches a program (specs-gfx-input.md 8).
 // The values are the ones of glfw3.h 3.4.
 Name: glfw
@@ -160,6 +160,49 @@ native glfwGetFramebufferSize(GlfwWindow w, &*i32 width, &*i32 height)
 public fun i32 width, i32 height framebufferSize(GlfwWindow w) -> glfwGetFramebufferSize(w, =width, =height)
 native glfwGetWindowSize(GlfwWindow w, &*i32 width, &*i32 height)   // in screen coordinates, as the cursor position
 public fun i32 width, i32 height windowSize(GlfwWindow w) -> glfwGetWindowSize(w, =width, =height)
+native glfwSetWindowPos(GlfwWindow w, i32 x, i32 y)   // the top-left of the content area, in screen coordinates
+public fun setWindowPos(GlfwWindow w, i32 x, i32 y) -> glfwSetWindowPos(w, x, y)
+native glfwGetWindowPos(GlfwWindow w, &*i32 x, &*i32 y)
+public fun i32 x, i32 y windowPos(GlfwWindow w) -> glfwGetWindowPos(w, =x, =y)
+native glfwShowWindow(GlfwWindow w)   // a window made with GLFW_VISIBLE false
+public fun showWindow(GlfwWindow w) -> glfwShowWindow(w)
+
+// ---------------------------------------------------------------- monitors (init() first; GLFW owns them, a monitor ends when it is unplugged)
+
+// the current mode of a monitor (GLFWvidmode)
+public struct<fixed> GlfwVidMode { i32 width, i32 height, i32 redBits, i32 greenBits, i32 blueBits, i32 refreshRate }
+
+native *GlfwMonitor glfwGetMonitors(&*i32 count)
+public unsafe fun arr<GlfwMonitor> monitors getMonitors() -> {
+    i32 count = 0
+    var list = glfwGetMonitors(pointer.to(&count))
+    if list == null {
+      count = 0
+    }
+    monitors = arr<GlfwMonitor>[count]
+    for i in 0..count {
+      monitors[i] = list[i]
+    }
+  }
+native GlfwMonitor glfwGetPrimaryMonitor()   // null when there is none
+public fun GlfwMonitor m getPrimaryMonitor() -> m = glfwGetPrimaryMonitor()
+native *char glfwGetMonitorName(GlfwMonitor m)   // a text GLFW keeps: copied
+public unsafe fun string n monitorName(GlfwMonitor m) -> n = string(glfwGetMonitorName(m)!)
+native glfwGetMonitorPos(GlfwMonitor m, &*i32 x, &*i32 y)
+public fun i32 x, i32 y monitorPos(GlfwMonitor m) -> glfwGetMonitorPos(m, =x, =y)
+native glfwGetMonitorWorkarea(GlfwMonitor m, &*i32 x, &*i32 y, &*i32 width, &*i32 height)   // the area without the task bars
+public fun i32 x, i32 y, i32 width, i32 height monitorWorkarea(GlfwMonitor m) -> glfwGetMonitorWorkarea(m, =x, =y, =width, =height)
+native glfwGetMonitorContentScale(GlfwMonitor m, &*r32 x, &*r32 y)   // the DPI scale (1 at 96 dpi on Windows)
+public fun r32 x, r32 y monitorContentScale(GlfwMonitor m) -> glfwGetMonitorContentScale(m, =x, =y)
+native *GlfwVidMode glfwGetVideoMode(GlfwMonitor m)   // GLFW keeps it: copied
+public unsafe fun bool ok, GlfwVidMode mode videoMode(GlfwMonitor m) -> {
+    var current = glfwGetVideoMode(m)
+    mode = GlfwVidMode()
+    ok = current != null
+    if ok {
+      mode = current[0]
+    }
+  }
 
 // ---------------------------------------------------------------- events
 
@@ -204,9 +247,24 @@ public fun bool ok updateGamepadMappings(string mappings) -> ok = glfwUpdateGame
 native i32 glfwVulkanSupported()
 public fun bool s vulkanSupported() -> s = glfwVulkanSupported() == GLFW_TRUE
 
-// Open: the Vulkan types come from vulkan.dfbind (not written yet), and the two functions below need them:
-// - glfwGetRequiredInstanceExtensions(uint32_t* count) gives a const char** (an array of C texts kept by GLFW)
-// - glfwCreateWindowSurface(VkInstance instance, GLFWwindow* window, const VkAllocationCallbacks* allocator, VkSurfaceKHR* surface)
-//   gives a VkResult and the surface
-// native addr glfwGetRequiredInstanceExtensions(&*u32 count)
-// native i32 glfwCreateWindowSurface(VkInstance instance, GlfwWindow w, addr allocator, &VkSurfaceKHR surface)
+// The two functions that link a window to Vulkan. They use the plain types of the Vulkan handles, so this binding does not need
+// vulkan.dfbind: the caller gives its VkInstance as an addr and makes its VkSurfaceKHR from the u64, (VkSurfaceKHR)surface in unsafe code.
+
+// the instance extensions the windows need (VK_KHR_surface and the one of the OS), as C texts that GLFW keeps: pointer.to(names) is the
+// const char** of VkInstanceCreateInfo. Empty when Vulkan cannot be used (call init() first)
+native **byte glfwGetRequiredInstanceExtensions(&*u32 count)
+public unsafe fun arr<*byte> names requiredInstanceExtensions() -> {
+    u32 count = 0
+    var list = glfwGetRequiredInstanceExtensions(pointer.to(&count))
+    if list == null {
+      count = 0
+    }
+    names = arr<*byte>[count]
+    for i in 0..count {
+      names[i] = list[i]
+    }
+  }
+
+// the Vulkan surface of a window made with GLFW_CLIENT_API = GLFW_NO_API; gives a VkResult (0: VK_SUCCESS)
+native i32 glfwCreateWindowSurface(addr instance, GlfwWindow w, addr allocator, &*u64 surface)
+public fun i32 res, u64 surface createWindowSurface(addr instance, GlfwWindow w) -> res = glfwCreateWindowSurface(instance, w, null, =surface)

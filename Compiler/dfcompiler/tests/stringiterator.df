@@ -1,0 +1,108 @@
+// StringIterator (spec 4.6): text.getIterator(), next, pos, ended, peek, peekBack, skip, back, skipWhile, match, take, textFrom, moveTo;
+// the string is locked while the iterator is open; a block string is walked block by block
+import Root
+
+fun words(string text) {
+  StringIterator it = text.getIterator()
+  while !it.ended {
+    it.skipWhile((char c) { c == ' ' })
+    uns start = it.pos
+    it.skipWhile((char c) { c != ' ' })
+    if it.pos > start {
+      Console.log("[" + it.textFrom(start) + "]")
+    }
+  }
+}
+words("  hello wide   world ")
+
+string text = "a+=b..c // ok"
+StringIterator it = text.getIterator()
+var first = it.next()
+Console.log($"{first.value} {first.isValid} pos {it.pos} peek {it.peek()} {it.peek(1)} back {it.peekBack()}")
+Console.log($"match += {it.match("+=")} take {it.take("+=")} pos {it.pos} take x {it.take("x")}")
+it.skip(2)
+Console.log($"pos {it.pos} peek {it.peek()} peekBack(2) {it.peekBack(2)}")
+it.back(3)
+Console.log($"back to {it.pos}: {it.peek()}")
+it.moveTo(9)
+Console.log($"moveTo 9: {it.textFrom(7)}|{it.peek()} past end {(i32)it.peek(10)} before start {(i32)it.peekBack(20)}")
+it.moveTo(100)
+Console.log($"end {it.ended} {it.pos}")
+var last = it.next()
+Console.log($"after the end {last.isValid}")
+
+// characters of more than one byte
+string greek = "αβγ δ"
+StringIterator g = greek.getIterator()
+g.skip(2)
+Console.log($"{g.peek()} {g.peekBack()} {g.textFrom(0)} {g.pos}")
+
+// the string is locked while the iterator is open
+fun string change(&string s) {
+  StringIterator lock = s.getIterator()
+  s += "x"
+  return "changed"
+  catch ModifyingIteratedCollectionException ex {
+    return "locked"
+  }
+}
+string owned = "abc"
+Console.log(change(owned))
+owned += "d"
+Console.log(owned)
+
+// a block string (more than 4091 bytes): the walk crosses the blocks
+string big = ""
+for i in 0..3000 {
+  big += "ab"
+}
+big += "€end"
+StringIterator b = big.getIterator()
+b.skip(5999)
+Console.log($"{b.peek()} {b.peek(1)} {b.peekBack()}")
+b.skip(1)
+Console.log($"{b.textFrom(5998)} {b.pos} {big.len}")
+uns count = 0
+b.moveTo(0)
+while true {
+  var item = b.next()
+  if !item.isValid then break
+  count++
+}
+Console.log(count)
+b.moveTo(4500)
+b.back(4000)
+Console.log($"{b.pos} {b.peek()}")
+
+// every change in place is refused while the iterator is open
+fun string tryChange(i32 kind) {
+  string s = "  text  "
+  s += "!"
+  StringIterator lock = s.getIterator()
+  if kind == 0 then s.trim()
+  if kind == 1 then s[0] = 'x'
+  if kind == 2 then s.clear()
+  if kind == 3 then s.insert(1, "y")
+  if kind == 4 then s = s.toUpper()
+  return "changed"
+  catch ModifyingIteratedCollectionException ex {
+    return "locked"
+  }
+}
+for k in 0..5 {
+  Console.log(tryChange(k))
+}
+
+
+// an iterator over a temporary string, and one given back by a function
+fun ->StringIterator over(string prefix) {
+  string made = prefix + " made"
+  return made.getIterator()
+}
+string old = "second"
+StringIterator t = (old + "!").getIterator()
+t.skip(3)
+Console.log(t.textFrom(0))
+StringIterator given = over("text")
+given.moveTo(9)
+Console.log(given.textFrom(5))

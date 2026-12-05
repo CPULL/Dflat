@@ -1,0 +1,874 @@
+DFLIB {
+ compiler: 0.0.315alpha
+ library: vulkan
+ namespace: gfx.vulkan
+ runtime: ptrack
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ version: 1.4
+ binpath: .
+ LibName, win-*, dynamic: vulkan-1.lib, [vulkan-1.dll]
+ LibName, linux-*, dynamic: libvulkan.so.1
+ LibName, osx-*, dynamic: libvulkan.1.dylib
+ hidden-native: vkAcquireNextImageKHR
+ hidden-native: vkAllocateCommandBuffers
+ hidden-native: vkAllocateDescriptorSets
+ hidden-native: vkAllocateMemory
+ hidden-native: vkBeginCommandBuffer
+ hidden-native: vkCmdBeginRenderPass
+ hidden-native: vkCmdBindDescriptorSets
+ hidden-native: vkCmdBindVertexBuffers
+ hidden-native: vkCmdCopyBufferToImage
+ hidden-native: vkCmdPipelineBarrier
+ hidden-native: vkCmdSetScissor
+ hidden-native: vkCmdSetViewport
+ hidden-native: vkCreateBuffer
+ hidden-native: vkCreateCommandPool
+ hidden-native: vkCreateDescriptorPool
+ hidden-native: vkCreateDescriptorSetLayout
+ hidden-native: vkCreateDevice
+ hidden-native: vkCreateFence
+ hidden-native: vkCreateFramebuffer
+ hidden-native: vkCreateGraphicsPipelines
+ hidden-native: vkCreateImage
+ hidden-native: vkCreateImageView
+ hidden-native: vkCreateInstance
+ hidden-native: vkCreatePipelineLayout
+ hidden-native: vkCreateRenderPass
+ hidden-native: vkCreateSampler
+ hidden-native: vkCreateSemaphore
+ hidden-native: vkCreateShaderModule
+ hidden-native: vkCreateSwapchainKHR
+ hidden-native: vkEnumeratePhysicalDevices
+ hidden-native: vkFreeCommandBuffers
+ hidden-native: vkFreeDescriptorSets
+ hidden-native: vkGetBufferMemoryRequirements
+ hidden-native: vkGetImageMemoryRequirements
+ hidden-native: vkGetPhysicalDeviceMemoryProperties
+ hidden-native: vkGetPhysicalDeviceProperties
+ hidden-native: vkGetPhysicalDeviceQueueFamilyProperties
+ hidden-native: vkGetPhysicalDeviceSurfaceCapabilitiesKHR
+ hidden-native: vkGetPhysicalDeviceSurfaceFormatsKHR
+ hidden-native: vkGetPhysicalDeviceSurfaceSupportKHR
+ hidden-native: vkGetSwapchainImagesKHR
+ hidden-native: vkMapMemory
+ hidden-native: vkQueuePresentKHR
+ hidden-native: vkQueueSubmit
+ hidden-native: vkResetFences
+ hidden-native: vkUpdateDescriptorSets
+ hidden-native: vkWaitForFences
+}
+namespace gfx.vulkan
+handle VkInstance addr
+handle VkPhysicalDevice addr
+handle VkDevice addr
+handle VkQueue addr
+handle VkCommandBuffer addr
+handle VkSurfaceKHR u64
+handle VkSwapchainKHR u64
+handle VkImage u64
+handle VkImageView u64
+handle VkRenderPass u64
+handle VkFramebuffer u64
+handle VkCommandPool u64
+handle VkSemaphore u64
+handle VkFence u64
+handle VkBuffer u64
+handle VkDeviceMemory u64
+handle VkSampler u64
+handle VkDescriptorSetLayout u64
+handle VkDescriptorPool u64
+handle VkDescriptorSet u64
+handle VkShaderModule u64
+handle VkPipelineLayout u64
+handle VkPipeline u64
+public struct<fixed> VkExtent2D {
+  u32 width,
+  u32 height
+}
+public struct<fixed> VkExtent3D {
+  u32 width,
+  u32 height,
+  u32 depth
+}
+public struct<fixed> VkOffset2D {
+  i32 x,
+  i32 y
+}
+public struct<fixed> VkOffset3D {
+  i32 x,
+  i32 y,
+  i32 z
+}
+public struct<fixed> VkRect2D {
+  VkOffset2D offset,
+  VkExtent2D extent
+}
+public struct<fixed> VkComponentMapping {
+  u32 r,
+  u32 g,
+  u32 b,
+  u32 a
+}
+public struct<fixed> VkImageSubresourceRange {
+  u32 aspectMask,
+  u32 baseMipLevel,
+  u32 levelCount,
+  u32 baseArrayLayer,
+  u32 layerCount
+}
+public struct<fixed> VkImageSubresourceLayers {
+  u32 aspectMask,
+  u32 mipLevel,
+  u32 baseArrayLayer,
+  u32 layerCount
+}
+public struct<fixed> VkClearValue {
+  arr<r32>[4] color
+}
+public struct<fixed> VkApplicationInfo {
+  i32 sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
+  addr pNext,
+  pointer<u8> pApplicationName,
+  u32 applicationVersion,
+  pointer<u8> pEngineName,
+  u32 engineVersion,
+  u32 apiVersion
+}
+public struct<fixed> VkInstanceCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  pointer<VkApplicationInfo> pApplicationInfo,
+  u32 enabledLayerCount,
+  pointer<pointer<u8>> ppEnabledLayerNames,
+  u32 enabledExtensionCount,
+  pointer<pointer<u8>> ppEnabledExtensionNames
+}
+public struct<fixed> VkPhysicalDeviceProperties {
+  u32 apiVersion,
+  u32 driverVersion,
+  u32 vendorID,
+  u32 deviceID,
+  u32 deviceType,
+  arr<u8>[256] deviceName,
+  arr<u8>[16] pipelineCacheUUID,
+  arr<u64>[63] limits,
+  arr<u32>[5] sparseProperties
+}
+public struct<fixed> VkQueueFamilyProperties {
+  u32 queueFlags,
+  u32 queueCount,
+  u32 timestampValidBits,
+  VkExtent3D minImageTransferGranularity
+}
+public struct<fixed> VkSurfaceCapabilitiesKHR {
+  u32 minImageCount,
+  u32 maxImageCount,
+  VkExtent2D currentExtent,
+  VkExtent2D minImageExtent,
+  VkExtent2D maxImageExtent,
+  u32 maxImageArrayLayers,
+  u32 supportedTransforms,
+  u32 currentTransform,
+  u32 supportedCompositeAlpha,
+  u32 supportedUsageFlags
+}
+public struct<fixed> VkSurfaceFormatKHR {
+  u32 format,
+  u32 colorSpace
+}
+public struct<fixed> VkDeviceQueueCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 queueFamilyIndex,
+  u32 queueCount,
+  pointer<r32> pQueuePriorities
+}
+public struct<fixed> VkDeviceCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 queueCreateInfoCount,
+  pointer<VkDeviceQueueCreateInfo> pQueueCreateInfos,
+  u32 enabledLayerCount,
+  pointer<pointer<u8>> ppEnabledLayerNames,
+  u32 enabledExtensionCount,
+  pointer<pointer<u8>> ppEnabledExtensionNames,
+  addr pEnabledFeatures
+}
+public struct<fixed> VkSwapchainCreateInfoKHR {
+  i32 sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR,
+  addr pNext,
+  u32 flags,
+  VkSurfaceKHR surface,
+  u32 minImageCount,
+  u32 imageFormat,
+  u32 imageColorSpace,
+  VkExtent2D imageExtent,
+  u32 imageArrayLayers,
+  u32 imageUsage,
+  u32 imageSharingMode,
+  u32 queueFamilyIndexCount,
+  pointer<u32> pQueueFamilyIndices,
+  u32 preTransform,
+  u32 compositeAlpha,
+  u32 presentMode,
+  u32 clipped,
+  VkSwapchainKHR oldSwapchain
+}
+public struct<fixed> VkImageViewCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  VkImage image,
+  u32 viewType,
+  u32 format,
+  VkComponentMapping components,
+  VkImageSubresourceRange subresourceRange
+}
+public struct<fixed> VkAttachmentDescription {
+  u32 flags,
+  u32 format,
+  u32 samples,
+  u32 loadOp,
+  u32 storeOp,
+  u32 stencilLoadOp,
+  u32 stencilStoreOp,
+  u32 initialLayout,
+  u32 finalLayout
+}
+public struct<fixed> VkAttachmentReference {
+  u32 attachment,
+  u32 layout
+}
+public struct<fixed> VkSubpassDescription {
+  u32 flags,
+  u32 pipelineBindPoint,
+  u32 inputAttachmentCount,
+  pointer<VkAttachmentReference> pInputAttachments,
+  u32 colorAttachmentCount,
+  pointer<VkAttachmentReference> pColorAttachments,
+  pointer<VkAttachmentReference> pResolveAttachments,
+  pointer<VkAttachmentReference> pDepthStencilAttachment,
+  u32 preserveAttachmentCount,
+  pointer<u32> pPreserveAttachments
+}
+public struct<fixed> VkSubpassDependency {
+  u32 srcSubpass,
+  u32 dstSubpass,
+  u32 srcStageMask,
+  u32 dstStageMask,
+  u32 srcAccessMask,
+  u32 dstAccessMask,
+  u32 dependencyFlags
+}
+public struct<fixed> VkRenderPassCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 attachmentCount,
+  pointer<VkAttachmentDescription> pAttachments,
+  u32 subpassCount,
+  pointer<VkSubpassDescription> pSubpasses,
+  u32 dependencyCount,
+  pointer<VkSubpassDependency> pDependencies
+}
+public struct<fixed> VkFramebufferCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  VkRenderPass renderPass,
+  u32 attachmentCount,
+  pointer<VkImageView> pAttachments,
+  u32 width,
+  u32 height,
+  u32 layers
+}
+public struct<fixed> VkCommandPoolCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 queueFamilyIndex
+}
+public struct<fixed> VkCommandBufferAllocateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+  addr pNext,
+  VkCommandPool commandPool,
+  u32 level,
+  u32 commandBufferCount
+}
+public struct<fixed> VkCommandBufferBeginInfo {
+  i32 sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+  addr pNext,
+  u32 flags,
+  addr pInheritanceInfo
+}
+public struct<fixed> VkRenderPassBeginInfo {
+  i32 sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+  addr pNext,
+  VkRenderPass renderPass,
+  VkFramebuffer framebuffer,
+  VkRect2D renderArea,
+  u32 clearValueCount,
+  pointer<VkClearValue> pClearValues
+}
+public struct<fixed> VkSemaphoreCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+  addr pNext,
+  u32 flags
+}
+public struct<fixed> VkFenceCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+  addr pNext,
+  u32 flags
+}
+public struct<fixed> VkSubmitInfo {
+  i32 sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+  addr pNext,
+  u32 waitSemaphoreCount,
+  pointer<VkSemaphore> pWaitSemaphores,
+  pointer<u32> pWaitDstStageMask,
+  u32 commandBufferCount,
+  pointer<VkCommandBuffer> pCommandBuffers,
+  u32 signalSemaphoreCount,
+  pointer<VkSemaphore> pSignalSemaphores
+}
+public struct<fixed> VkPresentInfoKHR {
+  i32 sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
+  addr pNext,
+  u32 waitSemaphoreCount,
+  pointer<VkSemaphore> pWaitSemaphores,
+  u32 swapchainCount,
+  pointer<VkSwapchainKHR> pSwapchains,
+  pointer<u32> pImageIndices,
+  pointer<i32> pResults
+}
+public struct<fixed> VkMemoryRequirements {
+  u64 size,
+  u64 alignment,
+  u32 memoryTypeBits
+}
+public struct<fixed> VkPhysicalDeviceMemoryProperties {
+  u32 memoryTypeCount,
+  arr<u32>[64] memoryTypes,
+  u32 memoryHeapCount,
+  arr<u64>[32] memoryHeaps
+}
+public struct<fixed> VkMemoryAllocateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+  addr pNext,
+  u64 allocationSize,
+  u32 memoryTypeIndex
+}
+public struct<fixed> VkBufferCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u64 size,
+  u32 usage,
+  u32 sharingMode,
+  u32 queueFamilyIndexCount,
+  pointer<u32> pQueueFamilyIndices
+}
+public struct<fixed> VkImageCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 imageType,
+  u32 format,
+  VkExtent3D extent,
+  u32 mipLevels,
+  u32 arrayLayers,
+  u32 samples,
+  u32 tiling,
+  u32 usage,
+  u32 sharingMode,
+  u32 queueFamilyIndexCount,
+  pointer<u32> pQueueFamilyIndices,
+  u32 initialLayout
+}
+public struct<fixed> VkSamplerCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 magFilter,
+  u32 minFilter,
+  u32 mipmapMode,
+  u32 addressModeU,
+  u32 addressModeV,
+  u32 addressModeW,
+  r32 mipLodBias,
+  u32 anisotropyEnable,
+  r32 maxAnisotropy,
+  u32 compareEnable,
+  u32 compareOp,
+  r32 minLod,
+  r32 maxLod,
+  u32 borderColor,
+  u32 unnormalizedCoordinates
+}
+public struct<fixed> VkDescriptorSetLayoutBinding {
+  u32 binding,
+  u32 descriptorType,
+  u32 descriptorCount,
+  u32 stageFlags,
+  pointer<VkSampler> pImmutableSamplers
+}
+public struct<fixed> VkDescriptorSetLayoutCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 bindingCount,
+  pointer<VkDescriptorSetLayoutBinding> pBindings
+}
+public struct<fixed> VkDescriptorPoolSize {
+  u32 type,
+  u32 descriptorCount
+}
+public struct<fixed> VkDescriptorPoolCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 maxSets,
+  u32 poolSizeCount,
+  pointer<VkDescriptorPoolSize> pPoolSizes
+}
+public struct<fixed> VkDescriptorSetAllocateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+  addr pNext,
+  VkDescriptorPool descriptorPool,
+  u32 descriptorSetCount,
+  pointer<VkDescriptorSetLayout> pSetLayouts
+}
+public struct<fixed> VkDescriptorImageInfo {
+  VkSampler sampler,
+  VkImageView imageView,
+  u32 imageLayout
+}
+public struct<fixed> VkWriteDescriptorSet {
+  i32 sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+  addr pNext,
+  VkDescriptorSet dstSet,
+  u32 dstBinding,
+  u32 dstArrayElement,
+  u32 descriptorCount,
+  u32 descriptorType,
+  pointer<VkDescriptorImageInfo> pImageInfo,
+  addr pBufferInfo,
+  addr pTexelBufferView
+}
+public struct<fixed> VkShaderModuleCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u64 codeSize,
+  pointer<u32> pCode
+}
+public struct<fixed> VkPipelineLayoutCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 setLayoutCount,
+  pointer<VkDescriptorSetLayout> pSetLayouts,
+  u32 pushConstantRangeCount,
+  addr pPushConstantRanges
+}
+public struct<fixed> VkPipelineShaderStageCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 stage,
+  VkShaderModule shader,
+  pointer<u8> pName,
+  addr pSpecializationInfo
+}
+public struct<fixed> VkVertexInputBindingDescription {
+  u32 binding,
+  u32 stride,
+  u32 inputRate
+}
+public struct<fixed> VkVertexInputAttributeDescription {
+  u32 location,
+  u32 binding,
+  u32 format,
+  u32 offset
+}
+public struct<fixed> VkPipelineVertexInputStateCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 vertexBindingDescriptionCount,
+  pointer<VkVertexInputBindingDescription> pVertexBindingDescriptions,
+  u32 vertexAttributeDescriptionCount,
+  pointer<VkVertexInputAttributeDescription> pVertexAttributeDescriptions
+}
+public struct<fixed> VkPipelineInputAssemblyStateCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 topology,
+  u32 primitiveRestartEnable
+}
+public struct<fixed> VkViewport {
+  r32 x,
+  r32 y,
+  r32 width,
+  r32 height,
+  r32 minDepth,
+  r32 maxDepth
+}
+public struct<fixed> VkPipelineViewportStateCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 viewportCount,
+  pointer<VkViewport> pViewports,
+  u32 scissorCount,
+  pointer<VkRect2D> pScissors
+}
+public struct<fixed> VkPipelineRasterizationStateCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 depthClampEnable,
+  u32 rasterizerDiscardEnable,
+  u32 polygonMode,
+  u32 cullMode,
+  u32 frontFace,
+  u32 depthBiasEnable,
+  r32 depthBiasConstantFactor,
+  r32 depthBiasClamp,
+  r32 depthBiasSlopeFactor,
+  r32 lineWidth
+}
+public struct<fixed> VkPipelineMultisampleStateCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 rasterizationSamples,
+  u32 sampleShadingEnable,
+  r32 minSampleShading,
+  pointer<u32> pSampleMask,
+  u32 alphaToCoverageEnable,
+  u32 alphaToOneEnable
+}
+public struct<fixed> VkPipelineColorBlendAttachmentState {
+  u32 blendEnable,
+  u32 srcColorBlendFactor,
+  u32 dstColorBlendFactor,
+  u32 colorBlendOp,
+  u32 srcAlphaBlendFactor,
+  u32 dstAlphaBlendFactor,
+  u32 alphaBlendOp,
+  u32 colorWriteMask
+}
+public struct<fixed> VkPipelineColorBlendStateCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 logicOpEnable,
+  u32 logicOp,
+  u32 attachmentCount,
+  pointer<VkPipelineColorBlendAttachmentState> pAttachments,
+  arr<r32>[4] blendConstants
+}
+public struct<fixed> VkPipelineDynamicStateCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 dynamicStateCount,
+  pointer<u32> pDynamicStates
+}
+public struct<fixed> VkGraphicsPipelineCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+  addr pNext,
+  u32 flags,
+  u32 stageCount,
+  pointer<VkPipelineShaderStageCreateInfo> pStages,
+  pointer<VkPipelineVertexInputStateCreateInfo> pVertexInputState,
+  pointer<VkPipelineInputAssemblyStateCreateInfo> pInputAssemblyState,
+  addr pTessellationState,
+  pointer<VkPipelineViewportStateCreateInfo> pViewportState,
+  pointer<VkPipelineRasterizationStateCreateInfo> pRasterizationState,
+  pointer<VkPipelineMultisampleStateCreateInfo> pMultisampleState,
+  addr pDepthStencilState,
+  pointer<VkPipelineColorBlendStateCreateInfo> pColorBlendState,
+  pointer<VkPipelineDynamicStateCreateInfo> pDynamicState,
+  VkPipelineLayout layout,
+  VkRenderPass renderPass,
+  u32 subpass,
+  VkPipeline basePipelineHandle,
+  i32 basePipelineIndex
+}
+public struct<fixed> VkImageMemoryBarrier {
+  i32 sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+  addr pNext,
+  u32 srcAccessMask,
+  u32 dstAccessMask,
+  u32 oldLayout,
+  u32 newLayout,
+  u32 srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+  u32 dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+  VkImage image,
+  VkImageSubresourceRange subresourceRange
+}
+public struct<fixed> VkBufferImageCopy {
+  u64 bufferOffset,
+  u32 bufferRowLength,
+  u32 bufferImageHeight,
+  VkImageSubresourceLayers imageSubresource,
+  VkOffset3D imageOffset,
+  VkExtent3D imageExtent
+}
+public const i32 VK_SUCCESS = 0
+public const i32 VK_NOT_READY = 1
+public const i32 VK_TIMEOUT = 2
+public const i32 VK_INCOMPLETE = 5
+public const i32 VK_SUBOPTIMAL_KHR = 1000001003
+public const i32 VK_ERROR_OUT_OF_HOST_MEMORY = -1
+public const i32 VK_ERROR_OUT_OF_DEVICE_MEMORY = -2
+public const i32 VK_ERROR_INITIALIZATION_FAILED = -3
+public const i32 VK_ERROR_DEVICE_LOST = -4
+public const i32 VK_ERROR_LAYER_NOT_PRESENT = -6
+public const i32 VK_ERROR_EXTENSION_NOT_PRESENT = -7
+public const i32 VK_ERROR_INCOMPATIBLE_DRIVER = -9
+public const i32 VK_ERROR_FRAGMENTED_POOL = -12
+public const i32 VK_ERROR_OUT_OF_POOL_MEMORY = -1000069000
+public const i32 VK_ERROR_SURFACE_LOST_KHR = -1000000000
+public const i32 VK_ERROR_OUT_OF_DATE_KHR = -1000001004
+public const u32 VK_API_VERSION_1_1 = 4198400
+public const u32 VK_TRUE = 1
+public const u32 VK_FALSE = 0
+public const u64 VK_WHOLE_SIZE = 18446744073709551615
+public const u64 VK_NO_TIMEOUT = 18446744073709551615
+public const u32 VK_SUBPASS_EXTERNAL = 4294967295
+public const u32 VK_UNDEFINED_EXTENT = 4294967295
+public const i32 VK_STRUCTURE_TYPE_APPLICATION_INFO = 0
+public const i32 VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO = 1
+public const i32 VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO = 2
+public const i32 VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO = 3
+public const i32 VK_STRUCTURE_TYPE_SUBMIT_INFO = 4
+public const i32 VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO = 5
+public const i32 VK_STRUCTURE_TYPE_FENCE_CREATE_INFO = 8
+public const i32 VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO = 9
+public const i32 VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO = 12
+public const i32 VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO = 14
+public const i32 VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO = 15
+public const i32 VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO = 16
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO = 18
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO = 19
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO = 20
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO = 22
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO = 23
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO = 24
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO = 26
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO = 27
+public const i32 VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO = 28
+public const i32 VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO = 30
+public const i32 VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO = 31
+public const i32 VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO = 32
+public const i32 VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO = 33
+public const i32 VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO = 34
+public const i32 VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET = 35
+public const i32 VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO = 37
+public const i32 VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO = 38
+public const i32 VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO = 39
+public const i32 VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO = 40
+public const i32 VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO = 42
+public const i32 VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO = 43
+public const i32 VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR = 1000001000
+public const i32 VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 1000001001
+public const i32 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER = 45
+public const u32 VK_FORMAT_UNDEFINED = 0
+public const u32 VK_FORMAT_R8G8B8A8_UNORM = 37
+public const u32 VK_FORMAT_B8G8R8A8_UNORM = 44
+public const u32 VK_FORMAT_R32G32_SFLOAT = 103
+public const u32 VK_FORMAT_R32G32B32A32_SFLOAT = 109
+public const u32 VK_COLOR_SPACE_SRGB_NONLINEAR_KHR = 0
+public const u32 VK_PHYSICAL_DEVICE_TYPE_OTHER = 0
+public const u32 VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU = 1
+public const u32 VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU = 2
+public const u32 VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU = 3
+public const u32 VK_PHYSICAL_DEVICE_TYPE_CPU = 4
+public const u32 VK_QUEUE_GRAPHICS_BIT = 1
+public const u32 VK_QUEUE_COMPUTE_BIT = 2
+public const u32 VK_QUEUE_TRANSFER_BIT = 4
+public const u32 VK_COMMAND_POOL_CREATE_TRANSIENT_BIT = 1
+public const u32 VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT = 2
+public const u32 VK_COMMAND_BUFFER_LEVEL_PRIMARY = 0
+public const u32 VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT = 1
+public const u32 VK_SUBPASS_CONTENTS_INLINE = 0
+public const u32 VK_FENCE_CREATE_SIGNALED_BIT = 1
+public const u32 VK_IMAGE_USAGE_TRANSFER_SRC_BIT = 1
+public const u32 VK_IMAGE_USAGE_TRANSFER_DST_BIT = 2
+public const u32 VK_IMAGE_USAGE_SAMPLED_BIT = 4
+public const u32 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT = 16
+public const u32 VK_SHARING_MODE_EXCLUSIVE = 0
+public const u32 VK_IMAGE_VIEW_TYPE_2D = 1
+public const u32 VK_IMAGE_ASPECT_COLOR_BIT = 1
+public const u32 VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR = 1
+public const u32 VK_PRESENT_MODE_IMMEDIATE_KHR = 0
+public const u32 VK_PRESENT_MODE_MAILBOX_KHR = 1
+public const u32 VK_PRESENT_MODE_FIFO_KHR = 2
+public const u32 VK_SAMPLE_COUNT_1_BIT = 1
+public const u32 VK_ATTACHMENT_LOAD_OP_LOAD = 0
+public const u32 VK_ATTACHMENT_LOAD_OP_CLEAR = 1
+public const u32 VK_ATTACHMENT_LOAD_OP_DONT_CARE = 2
+public const u32 VK_ATTACHMENT_STORE_OP_STORE = 0
+public const u32 VK_ATTACHMENT_STORE_OP_DONT_CARE = 1
+public const u32 VK_IMAGE_LAYOUT_UNDEFINED = 0
+public const u32 VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL = 2
+public const u32 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL = 5
+public const u32 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL = 7
+public const u32 VK_IMAGE_LAYOUT_PRESENT_SRC_KHR = 1000001002
+public const u32 VK_PIPELINE_BIND_POINT_GRAPHICS = 0
+public const u32 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT = 1
+public const u32 VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT = 128
+public const u32 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT = 1024
+public const u32 VK_PIPELINE_STAGE_TRANSFER_BIT = 4096
+public const u32 VK_ACCESS_SHADER_READ_BIT = 32
+public const u32 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT = 256
+public const u32 VK_ACCESS_TRANSFER_WRITE_BIT = 4096
+public const u32 VK_QUEUE_FAMILY_IGNORED = 4294967295
+public const u32 VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 1
+public const u32 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT = 128
+public const u32 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT = 1
+public const u32 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = 2
+public const u32 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = 4
+public const u32 VK_IMAGE_TYPE_2D = 1
+public const u32 VK_IMAGE_TILING_OPTIMAL = 0
+public const u32 VK_FILTER_NEAREST = 0
+public const u32 VK_FILTER_LINEAR = 1
+public const u32 VK_SAMPLER_MIPMAP_MODE_NEAREST = 0
+public const u32 VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE = 2
+public const u32 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER = 1
+public const u32 VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT = 1
+public const u32 VK_SHADER_STAGE_VERTEX_BIT = 1
+public const u32 VK_SHADER_STAGE_FRAGMENT_BIT = 16
+public const u32 VK_VERTEX_INPUT_RATE_VERTEX = 0
+public const u32 VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3
+public const u32 VK_POLYGON_MODE_FILL = 0
+public const u32 VK_CULL_MODE_NONE = 0
+public const u32 VK_FRONT_FACE_COUNTER_CLOCKWISE = 0
+public const u32 VK_FRONT_FACE_CLOCKWISE = 1
+public const u32 VK_BLEND_FACTOR_ZERO = 0
+public const u32 VK_BLEND_FACTOR_ONE = 1
+public const u32 VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA = 7
+public const u32 VK_BLEND_OP_ADD = 0
+public const u32 VK_COLOR_COMPONENT_RGBA = 15
+public const u32 VK_DYNAMIC_STATE_VIEWPORT = 0
+public const u32 VK_DYNAMIC_STATE_SCISSOR = 1
+public fun VkInstance, i32 createInstance(VkInstanceCreateInfo info) -> f_vulkan_createInstance
+public fun vkDestroyInstance(VkInstance instance, addr allocator) -> f_vulkan_dfx_vkDestroyInstance
+public fun destroyInstance(VkInstance instance) -> f_vulkan_destroyInstance
+public fun ->arr<VkPhysicalDevice> physicalDevices(VkInstance instance) -> f_vulkan_physicalDevices
+public fun VkPhysicalDeviceProperties physicalDeviceProperties(VkPhysicalDevice gpu) -> f_vulkan_physicalDeviceProperties error
+public fun ->arr<VkQueueFamilyProperties> queueFamilies(VkPhysicalDevice gpu) -> f_vulkan_queueFamilies
+public fun vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, addr allocator) -> f_vulkan_dfx_vkDestroySurfaceKHR
+public fun destroySurface(VkInstance instance, VkSurfaceKHR surface) -> f_vulkan_destroySurface
+public fun bool surfaceSupport(VkPhysicalDevice gpu, u32 family, VkSurfaceKHR surface) -> f_vulkan_surfaceSupport
+public fun VkSurfaceCapabilitiesKHR, i32 surfaceCapabilities(VkPhysicalDevice gpu, VkSurfaceKHR surface) -> f_vulkan_surfaceCapabilities error
+public fun ->arr<VkSurfaceFormatKHR> surfaceFormats(VkPhysicalDevice gpu, VkSurfaceKHR surface) -> f_vulkan_surfaceFormats
+public fun VkDevice, i32 createDevice(VkPhysicalDevice gpu, VkDeviceCreateInfo info) -> f_vulkan_createDevice
+public fun vkDestroyDevice(VkDevice device, addr allocator) -> f_vulkan_dfx_vkDestroyDevice
+public fun destroyDevice(VkDevice device) -> f_vulkan_destroyDevice
+public fun VkQueue deviceQueue(VkDevice device, u32 family, u32 index) -> f_vulkan_deviceQueue
+public fun i32 vkDeviceWaitIdle(VkDevice device) -> f_vulkan_dfx_vkDeviceWaitIdle
+public fun i32 deviceWaitIdle(VkDevice device) -> f_vulkan_deviceWaitIdle
+public fun VkSwapchainKHR, i32 createSwapchain(VkDevice device, VkSwapchainCreateInfoKHR info) -> f_vulkan_createSwapchain
+public fun vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain, addr allocator) -> f_vulkan_dfx_vkDestroySwapchainKHR
+public fun destroySwapchain(VkDevice device, VkSwapchainKHR swapchain) -> f_vulkan_destroySwapchain
+public fun ->arr<VkImage> swapchainImages(VkDevice device, VkSwapchainKHR swapchain) -> f_vulkan_swapchainImages
+public fun u32, i32 acquireNextImage(VkDevice device, VkSwapchainKHR swapchain, VkSemaphore ready) -> f_vulkan_acquireNextImage
+public fun VkImageView, i32 createImageView(VkDevice device, VkImageViewCreateInfo info) -> f_vulkan_createImageView
+public fun vkDestroyImageView(VkDevice device, VkImageView view, addr allocator) -> f_vulkan_dfx_vkDestroyImageView
+public fun destroyImageView(VkDevice device, VkImageView view) -> f_vulkan_destroyImageView
+public fun VkRenderPass, i32 createRenderPass(VkDevice device, VkRenderPassCreateInfo info) -> f_vulkan_createRenderPass
+public fun vkDestroyRenderPass(VkDevice device, VkRenderPass pass, addr allocator) -> f_vulkan_dfx_vkDestroyRenderPass
+public fun destroyRenderPass(VkDevice device, VkRenderPass pass) -> f_vulkan_destroyRenderPass
+public fun VkFramebuffer, i32 createFramebuffer(VkDevice device, VkFramebufferCreateInfo info) -> f_vulkan_createFramebuffer
+public fun vkDestroyFramebuffer(VkDevice device, VkFramebuffer framebuffer, addr allocator) -> f_vulkan_dfx_vkDestroyFramebuffer
+public fun destroyFramebuffer(VkDevice device, VkFramebuffer framebuffer) -> f_vulkan_destroyFramebuffer
+public fun VkCommandPool, i32 createCommandPool(VkDevice device, VkCommandPoolCreateInfo info) -> f_vulkan_createCommandPool
+public fun vkDestroyCommandPool(VkDevice device, VkCommandPool pool, addr allocator) -> f_vulkan_dfx_vkDestroyCommandPool
+public fun destroyCommandPool(VkDevice device, VkCommandPool pool) -> f_vulkan_destroyCommandPool
+public fun ->arr<VkCommandBuffer>, i32 allocateCommandBuffers(VkDevice device, VkCommandBufferAllocateInfo info) -> f_vulkan_allocateCommandBuffers
+public fun freeCommandBuffers(VkDevice device, VkCommandPool pool, arr<VkCommandBuffer> buffers) -> f_vulkan_freeCommandBuffers
+public fun i32 beginCommandBuffer(VkCommandBuffer cmd, VkCommandBufferBeginInfo info) -> f_vulkan_beginCommandBuffer
+public fun i32 vkEndCommandBuffer(VkCommandBuffer cmd) -> f_vulkan_dfx_vkEndCommandBuffer
+public fun i32 endCommandBuffer(VkCommandBuffer cmd) -> f_vulkan_endCommandBuffer
+public fun i32 vkResetCommandBuffer(VkCommandBuffer cmd, u32 flags) -> f_vulkan_dfx_vkResetCommandBuffer
+public fun i32 resetCommandBuffer(VkCommandBuffer cmd) -> f_vulkan_resetCommandBuffer
+public fun cmdBeginRenderPass(VkCommandBuffer cmd, VkRenderPassBeginInfo info) -> f_vulkan_cmdBeginRenderPass
+public fun vkCmdEndRenderPass(VkCommandBuffer cmd) -> f_vulkan_dfx_vkCmdEndRenderPass
+public fun cmdEndRenderPass(VkCommandBuffer cmd) -> f_vulkan_cmdEndRenderPass
+public fun VkSemaphore, i32 createSemaphore(VkDevice device) -> f_vulkan_createSemaphore error
+public fun vkDestroySemaphore(VkDevice device, VkSemaphore semaphore, addr allocator) -> f_vulkan_dfx_vkDestroySemaphore
+public fun destroySemaphore(VkDevice device, VkSemaphore semaphore) -> f_vulkan_destroySemaphore
+public fun VkFence, i32 createFence(VkDevice device, bool signaled) -> f_vulkan_createFence error
+public fun vkDestroyFence(VkDevice device, VkFence fence, addr allocator) -> f_vulkan_dfx_vkDestroyFence
+public fun destroyFence(VkDevice device, VkFence fence) -> f_vulkan_destroyFence
+public fun i32 waitForFence(VkDevice device, VkFence fence) -> f_vulkan_waitForFence
+public fun i32 resetFence(VkDevice device, VkFence fence) -> f_vulkan_resetFence
+public fun i32 vkGetFenceStatus(VkDevice device, VkFence fence) -> f_vulkan_dfx_vkGetFenceStatus
+public fun i32 fenceStatus(VkDevice device, VkFence fence) -> f_vulkan_fenceStatus
+public fun i32 queueSubmit(VkQueue queue, VkSubmitInfo submit, VkFence fence) -> f_vulkan_queueSubmit
+public fun i32 vkQueueWaitIdle(VkQueue queue) -> f_vulkan_dfx_vkQueueWaitIdle
+public fun i32 queueWaitIdle(VkQueue queue) -> f_vulkan_queueWaitIdle
+public fun i32 queuePresent(VkQueue queue, VkPresentInfoKHR info) -> f_vulkan_queuePresent
+public fun VkPhysicalDeviceMemoryProperties memoryProperties(VkPhysicalDevice gpu) -> f_vulkan_memoryProperties error
+public fun VkDeviceMemory, i32 allocateMemory(VkDevice device, VkMemoryAllocateInfo info) -> f_vulkan_allocateMemory
+public fun vkFreeMemory(VkDevice device, VkDeviceMemory memory, addr allocator) -> f_vulkan_dfx_vkFreeMemory
+public fun freeMemory(VkDevice device, VkDeviceMemory memory) -> f_vulkan_freeMemory
+public fun u64, i32 mapMemory(VkDevice device, VkDeviceMemory memory) -> f_vulkan_mapMemory
+public fun vkUnmapMemory(VkDevice device, VkDeviceMemory memory) -> f_vulkan_dfx_vkUnmapMemory
+public fun unmapMemory(VkDevice device, VkDeviceMemory memory) -> f_vulkan_unmapMemory
+public fun VkBuffer, i32 createBuffer(VkDevice device, VkBufferCreateInfo info) -> f_vulkan_createBuffer
+public fun vkDestroyBuffer(VkDevice device, VkBuffer buffer, addr allocator) -> f_vulkan_dfx_vkDestroyBuffer
+public fun destroyBuffer(VkDevice device, VkBuffer buffer) -> f_vulkan_destroyBuffer
+public fun VkMemoryRequirements bufferMemoryRequirements(VkDevice device, VkBuffer buffer) -> f_vulkan_bufferMemoryRequirements error
+public fun i32 vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory, u64 offset) -> f_vulkan_dfx_vkBindBufferMemory
+public fun i32 bindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory) -> f_vulkan_bindBufferMemory
+public fun VkImage, i32 createImage(VkDevice device, VkImageCreateInfo info) -> f_vulkan_createImage
+public fun vkDestroyImage(VkDevice device, VkImage image, addr allocator) -> f_vulkan_dfx_vkDestroyImage
+public fun destroyImage(VkDevice device, VkImage image) -> f_vulkan_destroyImage
+public fun VkMemoryRequirements imageMemoryRequirements(VkDevice device, VkImage image) -> f_vulkan_imageMemoryRequirements error
+public fun i32 vkBindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory, u64 offset) -> f_vulkan_dfx_vkBindImageMemory
+public fun i32 bindImageMemory(VkDevice device, VkImage image, VkDeviceMemory memory) -> f_vulkan_bindImageMemory
+public fun VkSampler, i32 createSampler(VkDevice device, VkSamplerCreateInfo info) -> f_vulkan_createSampler
+public fun vkDestroySampler(VkDevice device, VkSampler sampler, addr allocator) -> f_vulkan_dfx_vkDestroySampler
+public fun destroySampler(VkDevice device, VkSampler sampler) -> f_vulkan_destroySampler
+public fun VkDescriptorSetLayout, i32 createDescriptorSetLayout(VkDevice device, VkDescriptorSetLayoutCreateInfo info) -> f_vulkan_createDescriptorSetLayout
+public fun vkDestroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout, addr allocator) -> f_vulkan_dfx_vkDestroyDescriptorSetLayout
+public fun destroyDescriptorSetLayout(VkDevice device, VkDescriptorSetLayout layout) -> f_vulkan_destroyDescriptorSetLayout
+public fun VkDescriptorPool, i32 createDescriptorPool(VkDevice device, VkDescriptorPoolCreateInfo info) -> f_vulkan_createDescriptorPool
+public fun vkDestroyDescriptorPool(VkDevice device, VkDescriptorPool pool, addr allocator) -> f_vulkan_dfx_vkDestroyDescriptorPool
+public fun destroyDescriptorPool(VkDevice device, VkDescriptorPool pool) -> f_vulkan_destroyDescriptorPool
+public unsafe fun VkDescriptorSet, i32 allocateDescriptorSet(VkDevice device, VkDescriptorPool pool, VkDescriptorSetLayout layout) -> f_vulkan_allocateDescriptorSet error
+public fun i32 freeDescriptorSet(VkDevice device, VkDescriptorPool pool, VkDescriptorSet set) -> f_vulkan_freeDescriptorSet
+public fun updateDescriptorSet(VkDevice device, VkWriteDescriptorSet write) -> f_vulkan_updateDescriptorSet
+public unsafe fun VkShaderModule, i32 createShaderModule(VkDevice device, arr<u32> code) -> f_vulkan_createShaderModule error
+public fun vkDestroyShaderModule(VkDevice device, VkShaderModule shader, addr allocator) -> f_vulkan_dfx_vkDestroyShaderModule
+public fun destroyShaderModule(VkDevice device, VkShaderModule shader) -> f_vulkan_destroyShaderModule
+public fun VkPipelineLayout, i32 createPipelineLayout(VkDevice device, VkPipelineLayoutCreateInfo info) -> f_vulkan_createPipelineLayout
+public fun vkDestroyPipelineLayout(VkDevice device, VkPipelineLayout layout, addr allocator) -> f_vulkan_dfx_vkDestroyPipelineLayout
+public fun destroyPipelineLayout(VkDevice device, VkPipelineLayout layout) -> f_vulkan_destroyPipelineLayout
+public fun VkPipeline, i32 createGraphicsPipeline(VkDevice device, VkGraphicsPipelineCreateInfo info) -> f_vulkan_createGraphicsPipeline
+public fun vkDestroyPipeline(VkDevice device, VkPipeline pipeline, addr allocator) -> f_vulkan_dfx_vkDestroyPipeline
+public fun destroyPipeline(VkDevice device, VkPipeline pipeline) -> f_vulkan_destroyPipeline
+public fun vkCmdBindPipeline(VkCommandBuffer cmd, u32 bindPoint, VkPipeline pipeline) -> f_vulkan_dfx_vkCmdBindPipeline
+public fun cmdBindPipeline(VkCommandBuffer cmd, VkPipeline pipeline) -> f_vulkan_cmdBindPipeline
+public fun cmdBindVertexBuffer(VkCommandBuffer cmd, VkBuffer buffer, u64 offset) -> f_vulkan_cmdBindVertexBuffer
+public fun cmdSetViewport(VkCommandBuffer cmd, VkViewport viewport) -> f_vulkan_cmdSetViewport
+public fun cmdSetScissor(VkCommandBuffer cmd, VkRect2D scissor) -> f_vulkan_cmdSetScissor
+public fun cmdBindDescriptorSet(VkCommandBuffer cmd, VkPipelineLayout layout, VkDescriptorSet set) -> f_vulkan_cmdBindDescriptorSet
+public fun vkCmdDraw(VkCommandBuffer cmd, u32 vertexCount, u32 instanceCount, u32 firstVertex, u32 firstInstance) -> f_vulkan_dfx_vkCmdDraw
+public fun cmdDraw(VkCommandBuffer cmd, u32 vertexCount, u32 firstVertex) -> f_vulkan_cmdDraw
+public fun cmdImageBarrier(VkCommandBuffer cmd, u32 srcStages, u32 dstStages, VkImageMemoryBarrier barrier) -> f_vulkan_cmdImageBarrier
+public fun cmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer buffer, VkImage image, u32 layout, VkBufferImageCopy region) -> f_vulkan_cmdCopyBufferToImage
+ids -> df_libids_vulkan
+atLibStart -> df_libstart_vulkan
+atEnd -> df_libend_vulkan

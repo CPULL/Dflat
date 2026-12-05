@@ -1,0 +1,18 @@
+DFLIB {
+ compiler: 0.0.317alpha
+ library: hv
+ namespace: hv
+ runtime: arriter,ptrack,ptrarr,text
+ stdlib: StringIterator,vec<Surface>,vecIterator<Surface>
+ requires: dfsh
+}
+namespace hv
+class Surfaces -> df_cls_hv__Surfaces {
+  layout-win-x64: { const df_class* cls; c_vec__Surface* m_items; }
+  public fun add(u64 n) -> f_hv_Surfaces_add error
+  public fun u64 count() -> f_hv_Surfaces_count error
+  public Surfaces() -> f_hv_Surfaces error
+}
+ids -> df_libids_hv
+atLibStart -> df_libstart_hv
+atEnd -> df_libend_hv

@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.309alpha
+ compiler: 0.0.317alpha
  library: dfcalcd
  namespace: tests.dfcalcd
  runtime: ptrack

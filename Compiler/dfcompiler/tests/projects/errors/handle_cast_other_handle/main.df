@@ -1,0 +1,7 @@
+// each handle is its own type: no cast from one handle to another (spec 22)
+namespace app
+import lib dfsh
+unsafe {
+  Device d = device(1)
+  Surface s = (Surface)d
+}

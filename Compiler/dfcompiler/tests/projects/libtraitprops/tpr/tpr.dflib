@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.308alpha
+ compiler: 0.0.317alpha
  library: tpr
  namespace: tpr
- runtime: map,ptrack
- stdlib: map<u64, i32>,mapIterator<u64, i32>,mapKeys<u64, i32>,mapValues<u64, i32>
+ runtime: map,ptrack,text
+ stdlib: StringIterator,map<u64, i32>,mapIterator<u64, i32>,mapKeys<u64, i32>,mapValues<u64, i32>
 }
 namespace tpr
 class Store -> df_cls_tpr__Store {

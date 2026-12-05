@@ -35,7 +35,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $testsFolder = Split-Path -Parent $MyInvocation.MyCommand.Path
 $project = Split-Path -Parent $testsFolder
-$compiler = Join-Path $project 'bin\Debug\net10.0\dfcompiler.exe'
+$onWindows = [System.IO.Path]::DirectorySeparatorChar -eq '\'   # Windows PowerShell 5.1 has no $IsWindows
+$compiler = Join-Path $project $(if ($onWindows) { 'bin/Debug/net10.0/dfcompiler.exe' } else { 'bin/Debug/net10.0/dfcompiler' })
 
 if ($Build) {
   & dotnet build $project -nologo -v q
@@ -50,10 +51,10 @@ if (-not (Test-Path $compiler)) {
 # slowed each other down when many ran together); the compilers get it through DFLAT_CC (a --cc option or a project's cc still win)
 $clang = $env:DFLAT_CC
 if (-not $clang) {
-  $onPath = Get-Command clang.exe -ErrorAction SilentlyContinue
+  $onPath = Get-Command $(if ($onWindows) { 'clang.exe' } else { 'clang' }) -ErrorAction SilentlyContinue
   if ($onPath) { $clang = $onPath.Source }
 }
-if (-not $clang) {
+if (-not $clang -and $onWindows) {
   foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
     if (-not $root) { continue }
     $vs = Join-Path $root 'Microsoft Visual Studio'
@@ -173,7 +174,7 @@ function Read-ErrorProject($run, [string]$folder) {
   $lines = @()
   foreach ($line in ($all -split "`r?`n")) {
     # the compiler versions (the one of a library interface, the one of the compiler) are masked: they change with every build
-    if ($line -match 'error: ') { $lines += (($line.Replace($folder + '\', '').Replace($folder, '').Replace('\', '/')).Trim() -replace '\d+\.\d+\.\d+alpha', '<version>') }
+    if ($line -match 'error: ') { $lines += (($line.Replace($folder + [System.IO.Path]::DirectorySeparatorChar, '').Replace($folder, '').Replace('\', '/')).Trim() -replace '\d+\.\d+\.\d+alpha', '<version>') }
   }
   if ($lines.Count -eq 0) { return @{ Ok = $false; Text = 'NO ERROR (the project compiled)' } }
   return @{ Ok = $true; Text = ($lines -join "`n") }
@@ -297,25 +298,25 @@ foreach ($test in $programs) {
   $firstLine = Get-Content -LiteralPath $test.FullName -TotalCount 1
   $extra = if ($firstLine -match '^//\s*options:\s*(.+)$') { ' ' + $Matches[1].Trim() } else { '' }
   [void]$all.Add(@{ Name = $test.BaseName; Path = $test.FullName; Option = $extra.Trim() + ' --run'; Kind = 'program'
-    Expected = (Join-Path $testsFolder ('expected\' + $test.BaseName + '.txt')) })
+    Expected = (Join-Path $testsFolder ('expected/' + $test.BaseName + '.txt')) })
 }
 foreach ($test in $errorPrograms) {
   [void]$all.Add(@{ Name = 'errors/' + $test.BaseName; Path = $test.FullName; Option = '--emit-c'; Kind = 'error'
-    Expected = (Join-Path $testsFolder ('errors\expected\' + $test.BaseName + '.txt')) })
+    Expected = (Join-Path $testsFolder ('errors/expected/' + $test.BaseName + '.txt')) })
 }
 foreach ($test in $projects) {
   [void]$all.Add(@{ Name = 'projects/' + $test.Name; Path = $test.FullName; Option = '--run'; Kind = 'program'
-    Expected = (Join-Path $projectsFolder ('expected\' + $test.Name + '.txt')) })
+    Expected = (Join-Path $projectsFolder ('expected/' + $test.Name + '.txt')) })
 }
 foreach ($test in $libraries) {
   # a library built with embed-binaries gives a .dfpack: its expected text is <name>.dfpack.txt
   $packedLibrary = @(Get-ChildItem $test.FullName -Filter '*.dsprj' | Where-Object { (Get-Content $_.FullName) -match '^\s*embed-binaries\s*=\s*true' }).Count -gt 0
   [void]$all.Add(@{ Name = 'libraries/' + $test.Name; Path = $test.FullName; Option = ''; Kind = 'library'
-    Expected = (Join-Path $librariesFolder ('expected\' + $test.Name + $(if ($packedLibrary) { '.dfpack.txt' } else { '.dflib' }))) })
+    Expected = (Join-Path $librariesFolder ('expected/' + $test.Name + $(if ($packedLibrary) { '.dfpack.txt' } else { '.dflib' }))) })
 }
 foreach ($test in $errorProjects) {
   [void]$all.Add(@{ Name = 'projects/errors/' + $test.Name; Path = $test.FullName; Option = '--emit-c'; Kind = 'errorProject'
-    Expected = (Join-Path $projectsFolder ('errors\expected\' + $test.Name + '.txt')) })
+    Expected = (Join-Path $projectsFolder ('errors/expected/' + $test.Name + '.txt')) })
 }
 
 # the libraries of the libdirs folders of the projects (spec 15.8, 22): a program links a compiled library, so every included folder with a lib.df is built

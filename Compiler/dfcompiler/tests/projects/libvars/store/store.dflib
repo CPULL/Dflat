@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.308alpha
+ compiler: 0.0.317alpha
  library: store
  namespace: libs.store
- runtime: arriter,ptrack
- stdlib: vec<string>,vecIterator<string>
+ runtime: arriter,ptrack,text
+ stdlib: StringIterator,vec<string>,vecIterator<string>
 }
 namespace libs.store
 public string label -> g_store_label

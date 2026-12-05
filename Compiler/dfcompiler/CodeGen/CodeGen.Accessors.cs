@@ -13,6 +13,12 @@ public sealed partial class CodeGen {
   static string GetterName(string property) => "get_" + property.Replace(".", "__");
   static string SetterName(string property) => "set_" + property.Replace(".", "__");
 
+  // get_size of a compiled library (spec 15.8): the .dfi lists the accessors as plain functions next to the property (property R); it is
+  // an accessor as in the library, so it returns no exception part there either
+  bool IsImportedAccessor(ClassInfo owner, Node member) =>
+    member.Children.Any(child => child.Kind == "Imported") && member.Text is string name && (name.StartsWith("get_") || name.StartsWith("set_"))
+    && FindField(owner, name[4..].Replace("__", ".")) is { HasAccessors: true };
+
   void LowerAccessors(Node program) {
     GiveReplacedTraitPropertiesAccessors(program);
     foreach (var type in program.Children.Where(statement => statement.Kind is "Class" or "Trait")) {

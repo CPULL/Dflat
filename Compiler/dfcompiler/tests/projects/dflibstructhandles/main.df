@@ -1,0 +1,56 @@
+// handles in struct<fixed> fields (null is their invalid value), (T)x of a handle in unsafe code, null and pointers to a struct pointer
+// parameter, arrays of addr handles, an arr<*byte> from a binding
+namespace app
+import Root
+import lib dfsh
+
+Surface s = null
+pointer<&u64> written = (pointer<&u64>)pointer.to(&s)   // C writes a handle through its plain type (glfwCreateWindowSurface)
+unsafe {
+  written[0] = 42
+}
+Device d = device(5)
+Info info = Info(surface: s, device: d, count: 1)
+Console.log($"sType {info.sType}, surface {infoSurface(info)}, device {infoDevice(info)}")
+Info copy = info
+Console.log($"copy: {copy.surface == s} {copy.device == d}")
+Info empty = Info()
+Console.log($"empty: {empty.surface == null} {empty.device == null}")
+
+arr<Item> items, i32 res = allItems()
+Console.log($"items {items.len} ({res}): {items[0].id} {items[1].weight} {items[2].id}")
+arr<Item> two, i32 incomplete = someItems(2)
+Console.log($"two {two.len} ({incomplete}): {two[1].id}")
+
+arr<Device> devices = [device(1), device(20), d]
+Console.log($"devices {sumDevices(devices)}")
+
+unsafe {
+  arr<*byte> found = names()
+  addr second = [addr]found[1]
+  Console.log($"names {found.len}: {string(second!)}")
+}
+
+// (T)x in unsafe code: a handle from the value it is made of (spec 22)
+unsafe {
+  u64 raw = 77
+  Surface cast = (Surface)raw
+  addr plain = d                         // a handle is used where its type is expected
+  Device fromAddr = (Device)plain
+  Surface zero = (Surface)(u64)0
+  Console.log($"cast: {infoSurface(Info(surface: cast))} {fromAddr == d} {zero == null}")
+}
+
+// a handle field whose null is -1 starts as null, in a new struct and in a new array of structs
+Files files = Files()
+Console.log($"files: fd {filesFd(files)}, null {files.fd == null}, big all ones {bigIsMax(files)}, flags {files.flags}")
+Files named = Files(flags: 3)
+Console.log($"named: fd {filesFd(named)}, big null {named.big == null}")
+arr<Files> many = arr<Files>[2]
+Console.log($"array: {many[1].fd == null} {bigIsMax(many[0])}")
+unsafe {
+  Files opened = Files(fd: (Fd)4)
+  u64 allOnes = 0xFFFFFFFFFFFFFFFF
+  Big ones = (Big)allOnes
+  Console.log($"opened: fd {filesFd(opened)}, null {opened.fd == null}, all ones is null {ones == null}")
+}

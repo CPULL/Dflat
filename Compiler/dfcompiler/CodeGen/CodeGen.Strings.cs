@@ -347,7 +347,7 @@ public sealed partial class CodeGen {
       return true;
     }
     var value = ExprOf(call, scope);
-    sb.Append($"{pad}df_str_take({slot}, {flag}, {value.Code});\n");
+    sb.Append($"{pad}{CheckRaise($"df_str_take({slot}, {flag}, {value.Code})", "void")};\n");   // a held string raises (spec 4.6)
     return true;
   }
 
@@ -379,7 +379,7 @@ public sealed partial class CodeGen {
       "append" => $"df_str_append({slot}, {flag}, {codes[0]})",
       _ => $"df_str_splice_in({slot}, {flag}, 0, 0, {codes[0]})"
     };
-    return prefix == "" ? edit : $"({{ {prefix}{edit}; }})";
+    return CheckRaise(prefix == "" ? edit : $"({{ {prefix}{edit}; }})", "void");   // a held string raises (spec 4.6)
   }
 
   // x = x.trim(): x takes the result in place. Null when the assignment is not that.
@@ -392,7 +392,7 @@ public sealed partial class CodeGen {
       return direct;
     }
     var value = ExprOf(valueNode, scope);
-    return $"df_str_take({slot}, {flag}, {value.Code})";
+    return CheckRaise($"df_str_take({slot}, {flag}, {value.Code})", "void");
   }
 
   // s += x, always in place
@@ -401,7 +401,7 @@ public sealed partial class CodeGen {
       return null;
     }
     var value = ExprOf(valueNode, scope);
-    return $"df_str_append({slot}, {flag}, {StrReadOf(value, at)})";
+    return CheckRaise($"df_str_append({slot}, {flag}, {StrReadOf(value, at)})", "void");
   }
 
   // s.clear() and s.shrink(): only on a string place, always in place. Null when the call is not one of them.
@@ -417,7 +417,7 @@ public sealed partial class CodeGen {
       throw Error($"{member.Text}() takes no arguments", call);
     }
     var (slot, flag) = StrPlace(receiver, scope, call)!.Value;
-    return member.Text == "clear" ? $"df_str_clear({slot}, {flag})" : $"df_str_shrink({slot})";
+    return CheckRaise(member.Text == "clear" ? $"df_str_clear({slot}, {flag})" : $"df_str_shrink({slot})", "void");
   }
 
   // text[pos] = c

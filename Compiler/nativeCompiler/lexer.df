@@ -1,0 +1,579 @@
+// The lexer of the compiler: the text of a source file (after the preprocessor) as tokens.
+// A port of dfcompiler/Parser/Lexer.cs: the same rules and the same error messages.
+namespace dflat.compiler
+
+import Root
+
+public enum TokenKind { Ident, Keyword, Int, Real, String, InterpString, Char, Label, Op, Newline, Eof }
+
+public class Token(TokenKind kind, string text, i32 line, i32 col) {
+  public TokenKind kind
+  public string text
+  public i32 line
+  public i32 col
+
+  // an operator or a keyword with this text
+  unrestricted fun bool isText(string t) {
+    return (kind == TokenKind.Op || kind == TokenKind.Keyword) && text == t
+  }
+
+  // "   3:5    Ident        name": the line of the --tokens dump
+  unrestricted fun ->string show() {
+    string shown = text
+    if kind == TokenKind.Newline then shown = "\\n"
+    if kind == TokenKind.Eof then shown = "<eof>"
+    return line.toStr().padLeft(4) + ":" + col.toStr().padRight(4) + " " + kind.toStr().padRight(12) + " " + shown
+  }
+}
+
+// an error of the source: the message and where it is
+public class LexException(i32 srcLine, i32 srcCol) : Exception {
+  public i32 srcLine
+  public i32 srcCol
+}
+
+public class Lexer {
+  static hset<string> keywords = [
+    "fun", "class", "trait", "enum", "alias", "as", "namespace", "import",
+    "public", "internal", "atrium", "const", "static", "asparent", "unrestricted",
+    "if", "then", "else", "while", "for", "in", "step", "switch", "default",
+    "jump", "break", "continue", "return", "throw", "catch", "atEnd", "enforce",
+    "is", "true", "false", "null"
+  ]
+
+  // Longest first. ">>" and ">>=" are not tokens: the parser joins adjacent '>'
+  // so that generics like list<list<i32>> close correctly.
+  static arr<string> ops = [
+    "..=", "...", "??=", "<<=",
+    "->", "_=", "==", "!=", "<=", ">=", "&&", "||", "^^", "++", "--",
+    "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", "?.", "??", "..",
+    "+", "-", "*", "/", "%", "&", "|", "^", "!", "~", "@", "_", "=", "<", ">",
+    "(", ")", "{", "}", "[", "]", ",", ";", ":", ".", "?"
+  ]
+
+  // the source and the position in it (spec 4.6): each step reads only the char it passes
+  string src
+  StringIterator it
+  vec<Token> tokens = []
+  i32 line = 1
+  i32 col = 1
+
+  // firstLine: for code inside an interpolated string, the line of the string
+  public Lexer(string source, i32 firstLine) {
+    src = source
+    it = src.getIterator()
+    line = firstLine
+  }
+
+  // the char at the position, '\0' at the end
+  fun char cur() {
+    return it.peek()
+  }
+
+  fun char at(uns n) {
+    return it.peek(n)
+  }
+
+  fun advance() {
+    if cur() == '\n' {
+      line++
+      col = 1
+    } else {
+      col++
+    }
+    it.skip()
+  }
+
+  // the text of the source from start to the current position
+  fun ->string slice(uns start) {
+    return it.textFrom(start)
+  }
+
+  public fun ->arr<Token> tokenize() {
+    while !it.ended {
+      char c = cur()
+      if c == '\n' {
+        addNewline()
+        advance()
+        continue
+      }
+      if c.isWhiteSpace() {
+        advance()
+        continue
+      }
+      if c == '/' && at(1) == '/' {
+        while !it.ended && cur() != '\n' {
+          advance()
+        }
+        continue
+      }
+      if c == '/' && at(1) == '*' {
+        skipBlockComment()
+        continue
+      }
+
+      i32 l = line
+      i32 cl = col
+      uns start = it.pos
+
+      if c.isLetter() {
+        while cur().isLetterOrDigit() || cur() == '_' {
+          advance()
+        }
+        string word = slice(start)
+        if keywords.has(word) {
+          add(TokenKind.Keyword, word, l, cl)
+        } else {
+          add(TokenKind.Ident, word, l, cl)
+        }
+        continue
+      }
+      if c.isDigit() {
+        lexNumber(l, cl, false)
+        continue
+      }
+      // ".9" is the real 0.9 where no operand ends before the dot; after one, "t.0" is a tuple item (spec 1.3, 3.2)
+      if c == '.' && at(1).isDigit() && !endsOperand() {
+        lexNumber(l, cl, true)
+        continue
+      }
+      if c == '$' && at(1) == '"' {
+        lexInterpolated(l, cl)
+        continue
+      }
+      if c == '"' {
+        lexQuoted('"', TokenKind.String, l, cl)
+        continue
+      }
+      if c == '\'' {
+        lexQuoted('\'', TokenKind.Char, l, cl)
+        continue
+      }
+      if c == '`' {
+        lexRaw(l, cl)
+        continue
+      }
+      if c == '#' {
+        lexLabel(l, cl)
+        continue
+      }
+      lexOp(l, cl)
+    }
+    addNewline()
+    tokens.add(Token(TokenKind.Eof, "", line, col))
+    arr<Token> done = tokens.transformTo<arr>()
+    return ->done
+  }
+
+  fun add(TokenKind kind, string text, i32 l, i32 c) {
+    tokens.add(Token(kind, text, l, c))
+  }
+
+  // the kind and the text of the token n places from the end (1 = the last one)
+  fun TokenKind kindFromEnd(uns n) {
+    return tokens[tokens.len - n].kind
+  }
+
+  fun bool textFromEnd(uns n, string t) {
+    return tokens[tokens.len - n].text == t
+  }
+
+  // JavaScript-style: a line break ends a statement only after a token that can end one.
+  fun addNewline() {
+    if tokens.len == 0 then return
+    // "f is atEnd." and "x is done." end the statement with their dot
+    bool finalizer = tokens[tokens.len - 1].isText(".") && tokens.len > 2 &&
+      (kindFromEnd(2) == TokenKind.Keyword && textFromEnd(2, "atEnd") ||
+        kindFromEnd(2) == TokenKind.Ident && textFromEnd(2, "done") && kindFromEnd(3) == TokenKind.Keyword && textFromEnd(3, "is"))
+    if kindFromEnd(1) != TokenKind.Newline && (endsStatement(tokens[tokens.len - 1]) || finalizer) {
+      tokens.add(Token(TokenKind.Newline, "\n", line, col))
+    }
+  }
+
+  fun bool endsStatement(Token t) {
+    TokenKind k = t.kind
+    if k == TokenKind.Ident || k == TokenKind.Int || k == TokenKind.Real || k == TokenKind.String ||
+        k == TokenKind.InterpString || k == TokenKind.Char || k == TokenKind.Label {
+      return true
+    }
+    string s = t.text
+    if k == TokenKind.Keyword {
+      return s == "return" || s == "break" || s == "continue" || s == "default" || s == "true" || s == "false" || s == "null"
+    }
+    if k == TokenKind.Op {
+      return s == ")" || s == "]" || s == "}" || s == "++" || s == "--" || s == "!"
+    }
+    return false
+  }
+
+  fun skipBlockComment() {
+    i32 l = line
+    i32 c = col
+    advance()
+    advance()
+    bool sawNewline = false
+    while !(cur() == '*' && at(1) == '/') {
+      if it.ended then throw LexException("unterminated comment", l, c)
+      if cur() == '\n' then sawNewline = true
+      advance()
+    }
+    advance()
+    advance()
+    if sawNewline then addNewline()
+  }
+
+  // ---------------------------------------------------------------- numbers
+
+  // a digit of base 2, 10 or 16
+  fun bool isDigitOf(char d, i32 radix) {
+    if radix == 2 then return d == '0' || d == '1'
+    if radix == 16 then return d.isHexDigit()
+    return d.isDigit()
+  }
+
+  // digits with '_' separators: '_' must sit between two digits
+  fun readDigits(i32 radix) {
+    while true {
+      if isDigitOf(cur(), radix) {
+        advance()
+      } else if cur() == '_' && isDigitOf(at(1), radix) && it.pos > 0 && isDigitOf(it.peekBack(), radix) {
+        advance()
+      } else {
+        return
+      }
+    }
+  }
+
+  // the token before a '.' ends an operand: the '.' is a member, never the start of a real
+  fun bool endsOperand() {
+    if tokens.len == 0 then return false
+    TokenKind k = kindFromEnd(1)
+    string s = tokens[tokens.len - 1].text
+    if k == TokenKind.Ident || k == TokenKind.Int || k == TokenKind.Real || k == TokenKind.String || k == TokenKind.InterpString || k == TokenKind.Char {
+      return true
+    }
+    if k == TokenKind.Keyword then return s == "this" || s == "base" || s == "null" || s == "true" || s == "false"
+    if k == TokenKind.Op then return s == ")" || s == "]" || s == "}"
+    return false
+  }
+
+  fun lexNumber(i32 l, i32 c, bool leadingDot) {
+    uns start = it.pos
+
+    if leadingDot {
+      advance()
+      readDigits(10)
+      lexRealRest(start, TokenKind.Real, l, c, "0")
+      return
+    }
+
+    if cur() == '0' && (at(1) == 'x' || at(1) == 'X') {
+      advance()
+      advance()
+      if !cur().isHexDigit() then throw LexException("invalid hex number", l, c)
+      readDigits(16)
+      readSuffix("u", l, c)
+      add(TokenKind.Int, slice(start), l, c)
+      return
+    }
+
+    // "0b101" is binary; "0b" alone is zero with the byte suffix
+    if cur() == '0' && (at(1) == 'b' || at(1) == 'B') && isDigitOf(at(2), 2) {
+      advance()
+      advance()
+      readDigits(2)
+      readSuffix("u", l, c)
+      add(TokenKind.Int, slice(start), l, c)
+      return
+    }
+
+    readDigits(10)
+    // t.0.1: after a member '.' the number is a tuple item, never a real; the next '.' is another member (spec 3.2)
+    if tokens.len > 0 && kindFromEnd(1) == TokenKind.Op && textFromEnd(1, ".") {
+      add(TokenKind.Int, slice(start), l, c)
+      return
+    }
+    TokenKind kind = TokenKind.Int
+    // "0..10" is a range, "1.5" is a real
+    if cur() == '.' && at(1).isDigit() {
+      kind = TokenKind.Real
+      advance()
+      readDigits(10)
+    }
+    lexRealRest(start, kind, l, c, "")
+  }
+
+  // after the digits (and the decimals): the check of "0.", the exponent, the suffix; prefix "0" writes ".9" as 0.9
+  fun lexRealRest(uns start, TokenKind startKind, i32 l, i32 c, string prefix) {
+    TokenKind kind = startKind
+    // "0." is not a real: a real needs a digit after the dot (spec 1.3); "5.toStr()" and "0..10" go on
+    if cur() == '.' && at(1) != '.' && !at(1).isLetter() && at(1) != '_' {
+      throw LexException("a real needs a digit after the dot: " + slice(start) + ".0 (spec 1.3)", l, c)
+    }
+    bool exp = cur() == 'e' || cur() == 'E'
+    bool expDigits = at(1).isDigit() || ((at(1) == '+' || at(1) == '-') && at(2).isDigit())
+    if exp && expDigits {
+      kind = TokenKind.Real
+      advance()
+      if cur() == '+' || cur() == '-' then advance()
+      readDigits(10)
+    }
+
+    if kind == TokenKind.Real {
+      readSuffix("f", l, c)
+    } else if (cur() == 'f' || cur() == 'F') && !at(1).isLetterOrDigit() {
+      // f on an integer literal makes it a real: 2f
+      advance()
+      kind = TokenKind.Real
+    } else {
+      readSuffix("ulbs", l, c)
+    }
+    add(kind, prefix + slice(start), l, c)
+  }
+
+  // Suffix letters (case-insensitive), each at most once, at most two.
+  fun readSuffix(string allowed, i32 l, i32 c) {
+    string seen = ""
+    while cur().isLetter() {
+      char s = cur().toLower()
+      if allowed.indexOf(s) < 0 || seen.indexOf(s) >= 0 || seen.len == 2 {
+        if at(1).isLetterOrDigit() || at(1) == '_' {
+          throw LexException("a name must start with a letter, not a digit (spec 1.1)", l, c)   // 9lives
+        }
+        throw LexException("invalid number suffix '" + cur() + "'", line, col)
+      }
+      seen += s
+      advance()
+    }
+    if cur() == '_' || cur().isDigit() then throw LexException("invalid character in number", line, col)
+    // l (64), s (16) and b (8) are sizes: at most one of them
+    i32 sizes = 0
+    if seen.indexOf('l') >= 0 then sizes++
+    if seen.indexOf('s') >= 0 then sizes++
+    if seen.indexOf('b') >= 0 then sizes++
+    if sizes > 1 then throw LexException("conflicting number suffixes", l, c)
+  }
+
+  // ---------------------------------------------------------------- strings
+
+  // Validates one escape starting at '\'.
+  fun readEscape(i32 l, i32 c, bool interpolated) {
+    advance()   // backslash
+    char e = cur()
+    if e == 'n' || e == 'r' || e == 't' || e == '\\' || e == '\'' || e == '"' || e == '0' {
+      advance()
+      return
+    }
+    if e == '{' || e == '}' {
+      if !interpolated then throw LexException("'\\" + e + "' is only valid in interpolated strings", line, col)
+      advance()
+      return
+    }
+    if e == 'u' {
+      advance()
+      readCodePoint(16, l, c)
+      return
+    }
+    if e == '#' {
+      advance()
+      readCodePoint(10, l, c)
+      return
+    }
+    throw LexException("unknown escape '\\" + e + "'", line, col)
+  }
+
+  fun readCodePoint(i32 radix, i32 l, i32 c) {
+    if cur() != '{' {
+      if radix == 16 then throw LexException("code point escape is \\u{hex}", line, col)
+      throw LexException("code point escape is \\#{decimal}", line, col)
+    }
+    advance()
+    uns start = it.pos
+    while isDigitOf(cur(), radix) {
+      advance()
+    }
+    if cur() != '}' || it.pos == start then throw LexException("malformed code point escape", line, col)
+    // the value, or out of range when it does not fit in 64 bits
+    i64 value = 0
+    bool overflow = false
+    string digits = it.textFrom(start)
+    for ch in digits {
+      i64 d = hexValue(ch)
+      if value > (i64.MAX - d) / radix {
+        overflow = true
+      } else {
+        value = value * radix + d
+      }
+    }
+    advance()
+    if overflow then throw LexException("code point out of range", l, c)
+    if value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF) then throw LexException("invalid Unicode code point", l, c)
+  }
+
+  fun i64 hexValue(char d) {
+    if d >= '0' && d <= '9' then return (i64)d - (i64)'0'
+    if d >= 'a' && d <= 'f' then return (i64)d - (i64)'a' + 10
+    return (i64)d - (i64)'A' + 10
+  }
+
+  fun lexQuoted(char quote, TokenKind kind, i32 l, i32 c) {
+    uns start = it.pos
+    advance()
+    i32 chars = 0
+    while cur() != quote {
+      if it.ended || cur() == '\n' {
+        if kind == TokenKind.String then throw LexException("unterminated string", l, c)
+        throw LexException("unterminated char", l, c)
+      }
+      if cur() == '\\' {
+        readEscape(l, c, false)
+      } else {
+        advance()
+      }
+      chars++
+    }
+    advance()
+    if kind == TokenKind.Char && chars != 1 {
+      if chars == 0 then throw LexException("empty char literal", l, c)
+      throw LexException("char literal holds one character", l, c)
+    }
+    add(kind, slice(start), l, c)
+  }
+
+  // `text`: a raw string (spec 1.4): nothing inside is an escape, `` is one backtick, a line break is \n (a \r of the source is dropped). It becomes the
+  // token of the ordinary string with the same text ("..." with \\, \" and the control characters escaped), so the rest reads it as usual
+  fun lexRaw(i32 l, i32 c) {
+    advance()   // `
+    string text = "\""
+    while true {
+      if it.ended then throw LexException("unterminated raw string", l, c)
+      char current = cur()
+      if current == '`' {
+        if at(1) != '`' {
+          advance()
+          break
+        }
+        advance()   // `` is one backtick
+      }
+      if current == '\r' {
+        advance()   // a line break is \n, whatever the line ends of the file (spec 1.4)
+        continue
+      }
+      if current == '\\' {
+        text += "\\\\"
+      } else if current == '"' {
+        text += "\\\""
+      } else if current == '\n' {
+        text += "\\n"
+      } else if current == '\t' {
+        text += "\\t"
+      } else if current < ' ' {
+        text += "\\u{" + hex((u32)current) + "}"
+      } else {
+        text += current
+      }
+      advance()
+    }
+    text += '"'
+    add(TokenKind.String, text, l, c)
+  }
+
+  // the value in upper case hex digits, no leading zeros
+  fun ->string hex(u32 number) {
+    u32 value = number
+    string digits = "0123456789ABCDEF"
+    string text = ""
+    while true {
+      text = digits[value % 16] + text
+      value = value / 16
+      if value == 0 then return text
+    }
+    return text
+  }
+
+  // $"text {expr:spec} text": braces nest, and quotes inside braces are nested strings
+  fun lexInterpolated(i32 l, i32 c) {
+    uns start = it.pos
+    advance()   // $
+    advance()   // "
+    i32 depth = 0
+    while true {
+      if it.ended || cur() == '\n' then throw LexException("unterminated interpolated string", l, c)
+      char ch = cur()
+      if ch == '\\' {
+        readEscape(l, c, true)
+        continue
+      }
+      if depth == 0 && ch == '"' {
+        advance()
+        break
+      }
+      if depth > 0 && (ch == '"' || ch == '\'') {
+        skipNested(ch, l, c)
+        continue
+      }
+      if ch == '{' {
+        depth++
+      } else if ch == '}' {
+        if depth == 0 then throw LexException("unmatched '}' in interpolated string (use \\})", line, col)
+        depth--
+      }
+      advance()
+    }
+    if depth != 0 then throw LexException("unclosed '{' in interpolated string", l, c)
+    add(TokenKind.InterpString, slice(start), l, c)
+  }
+
+  fun skipNested(char quote, i32 l, i32 c) {
+    advance()
+    while cur() != quote {
+      if it.ended || cur() == '\n' then throw LexException("unterminated string inside interpolation", l, c)
+      if cur() == '\\' then advance()
+      advance()
+    }
+    advance()
+  }
+
+  // ---------------------------------------------------------------- labels and operators
+
+  fun bool isLabelChar(char ch) {
+    return ch.isLetterOrDigit() || ch == '_' || ch == '-' || ch == '+' || ch == '!' || ch == '?' || ch == '$' || ch == '%'
+  }
+
+  // #name#: letters, digits, _ - + ! ? $ %, at least one letter
+  fun lexLabel(i32 l, i32 c) {
+    advance()
+    uns start = it.pos
+    bool hasLetter = false
+    while !it.ended && isLabelChar(cur()) {
+      if cur().isLetter() then hasLetter = true
+      advance()
+    }
+    string name = slice(start)
+    if cur() != '#' || name.len == 0 then throw LexException("labels are written #name# (letters, digits, _ - + ! ? $ %)", l, c)
+    if !hasLetter then throw LexException("a label needs at least one letter", l, c)
+    advance()
+    add(TokenKind.Label, name, l, c)
+  }
+
+  // the source has op at the current position
+  fun bool atOp(string op) {
+    for i in 0..op.len {
+      if at(i) != op[i] then return false
+    }
+    return true
+  }
+
+  fun lexOp(i32 l, i32 c) {
+    for op in ops {
+      if atOp(op) {
+        for i in 0..op.len {
+          advance()
+        }
+        add(TokenKind.Op, op, l, c)
+        return
+      }
+    }
+    throw LexException("unexpected character '" + cur() + "'", l, c)
+  }
+}

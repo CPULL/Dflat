@@ -110,7 +110,7 @@ public sealed partial class CodeGen {
       } else if (IsPointer(p.Type)) {
         // only the cursor crosses (spec 12.1); a **T read-only is T* const* (the const goes after a pointed type that is itself a pointer)
         cParams.Add(IsWritablePointer(p.Type) ? CType(PointedType(p.Type)) + "*"
-          : IsCPtr(PointedType(p.Type)) ? CType(PointedType(p.Type)) + " const*" : "const " + CType(PointedType(p.Type)) + "*");
+          : IsCPtr(PointedType(p.Type)) || CType(PointedType(p.Type)).EndsWith('*') ? CType(PointedType(p.Type)) + " const*" : "const " + CType(PointedType(p.Type)) + "*");   // also an addr handle (VkCommandBuffer)
       } else if (p.Pointer != 0) {
         cParams.Add((p.Pointer == 1 ? "const " : "") + CType(p.Type) + "*");
       } else if (p.Ref == 2) {

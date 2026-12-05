@@ -855,6 +855,7 @@ static df_sv* df_io_segments(df_string text, uint64_t* count) {
       if (i > start) {
         parts[n].p = path.p + start;
         parts[n].len = i - start;
+        parts[n].chars = 0;   /* not known */
         n++;
       }
       start = i + 1;

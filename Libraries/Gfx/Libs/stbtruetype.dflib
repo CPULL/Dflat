@@ -1,0 +1,44 @@
+DFLIB {
+ compiler: 0.0.315alpha
+ library: stbtruetype
+ namespace: gfx.stbtt
+ runtime: arriter,ptrack
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ version: 1.28
+ binpath: .
+ LibName, win-*, static: stbtruetype.lib
+ LibName, linux-*, static: libstbtruetype.a
+ hidden-native: stbtt_FindGlyphIndex
+ hidden-native: stbtt_GetFontNameString
+ hidden-native: stbtt_GetFontOffsetForIndex
+ hidden-native: stbtt_GetFontVMetrics
+ hidden-native: stbtt_GetGlyphBitmapBox
+ hidden-native: stbtt_GetGlyphHMetrics
+ hidden-native: stbtt_InitFont
+ hidden-native: stbtt_MakeGlyphBitmap
+ hidden-native: stbtt_ScaleForPixelHeight
+}
+namespace gfx.stbtt
+public struct<fixed> StbttFontInfo {
+  arr<u64>[21] opaque
+}
+public const i32 STBTT_PLATFORM_ID_MAC = 1
+public const i32 STBTT_PLATFORM_ID_MICROSOFT = 3
+public const i32 STBTT_MAC_EID_ROMAN = 0
+public const i32 STBTT_MAC_LANG_ENGLISH = 0
+public const i32 STBTT_MS_EID_UNICODE_BMP = 1
+public const i32 STBTT_MS_LANG_ENGLISH = 1033
+public const i32 STBTT_NAME_FAMILY = 1
+public unsafe fun StbttFontInfo, bool initFont(arr<u8> ttf) -> f_stbtruetype_initFont error
+public fun r32 scaleForPixelHeight(StbttFontInfo info, r32 pixels) -> f_stbtruetype_scaleForPixelHeight
+public fun i32, i32, i32 fontVMetrics(StbttFontInfo info) -> f_stbtruetype_fontVMetrics
+public fun i32 findGlyphIndex(StbttFontInfo info, i32 codepoint) -> f_stbtruetype_findGlyphIndex
+public fun i32, i32 glyphHMetrics(StbttFontInfo info, i32 glyph) -> f_stbtruetype_glyphHMetrics
+public fun i32, i32, i32, i32 glyphBitmapBox(StbttFontInfo info, i32 glyph, r32 scale) -> f_stbtruetype_glyphBitmapBox
+public fun makeGlyphBitmap(StbttFontInfo info, &arr<u8> pixels, u64 offset, i32 width, i32 height, i32 stride, r32 scale, i32 glyph) -> f_stbtruetype_makeGlyphBitmap error
+public unsafe fun ->arr<u8> fontNameString(StbttFontInfo info, i32 platform, i32 encoding, i32 language, i32 nameId) -> f_stbtruetype_fontNameString error
+ids -> df_libids_stbtruetype
+atLibStart -> df_libstart_stbtruetype
+atEnd -> df_libend_stbtruetype

@@ -270,8 +270,31 @@ sealed partial class SourceLoader {
         }
       }
     }
+    VisitRequiredDeclarations(multiFile);
 
     return Finish(multiFile);
+  }
+
+  // vec<VkBuffer> in the stdlib line of a library: the program writes that copy for it (spec 15.8), so it needs the declarations of the
+  // libraries the library requires (VkBuffer of vulkan) even when it does not import them. They are read, not imported: CheckLibraryImported
+  // still refuses an import of their namespaces without import lib
+  void VisitRequiredDeclarations(bool multiFile) {
+    var done = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    var queue = new Queue<CompiledLibrary>(CompiledLibraries.Where(library => library.Stdlib.Any(part => part.Contains('<'))));
+    while (queue.Count > 0) {
+      var library = queue.Dequeue();
+      foreach (var (required, _, _) in library.Requires) {
+        if (!done.Add(required) || CompiledLibraries.FirstOrDefault(other => string.Equals(other.Name, required, StringComparison.OrdinalIgnoreCase)) is not CompiledLibrary found) {
+          continue;
+        }
+        string ns = found.Namespace.ToLowerInvariant();
+        // its root namespace and the ones below it (a compiled Dflat library has one part per namespace)
+        foreach (var file in libraryFiles.Concat(compiledFiles).Where(entry => entry.Key == ns || entry.Key.StartsWith(ns + ".")).Select(entry => entry.Value).ToList()) {
+          Visit(file, multiFile);
+        }
+        queue.Enqueue(found);
+      }
+    }
   }
 
   // the binding of a C library built into a library (spec 22): its .dfbind is the root file; its folder is where the .dflib goes

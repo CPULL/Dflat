@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.309alpha
+ compiler: 0.0.317alpha
  library: dfhandles
  namespace: tests.dfhandles
- runtime: ptrack
- stdlib: 
+ runtime: ptrack,text
+ stdlib: StringIterator
  source: dfbind
  convention: cdecl
  binpath: libs
@@ -34,10 +34,10 @@ public fun dfh_file_close(Fd f) -> f_dfhandles_dfx_dfh_file_close
 public fun shut([~Fd f]) -> f_dfhandles_shut
 public fun i32 dfh_files_closed() -> f_dfhandles_dfx_dfh_files_closed
 public fun Res, i32 openWith(i32 id) -> f_dfhandles_openWith
-public fun ->arr<Dev> devices() -> f_dfhandles_devices
+public fun ->arr<Dev> devices() -> f_dfhandles_devices error
 public fun i32 dfh_dev_id(Dev d) -> f_dfhandles_dfx_dfh_dev_id
-public fun ->arr<Cmd> cmds(Dev d, i32 n) -> f_dfhandles_cmds
-public fun i32 freeCmds(Dev d, arr<Cmd> list) -> f_dfhandles_freeCmds
+public fun ->arr<Cmd> cmds(Dev d, i32 n) -> f_dfhandles_cmds error
+public fun i32 freeCmds(Dev d, arr<Cmd> list) -> f_dfhandles_freeCmds error
 public fun dfh_destroy(Dev d, Cmd c) -> f_dfhandles_dfx_dfh_destroy
 public fun i32 dfh_cmds_freed() -> f_dfhandles_dfx_dfh_cmds_freed
 ids -> df_libids_dfhandles

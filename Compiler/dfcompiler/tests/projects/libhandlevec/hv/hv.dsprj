@@ -1,0 +1,3 @@
+; a Dflat library over the dfsh binding of dflibstructhandles
+name=hv
+libdirs=../../dflibstructhandles

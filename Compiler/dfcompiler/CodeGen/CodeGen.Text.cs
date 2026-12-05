@@ -332,6 +332,9 @@ public sealed partial class CodeGen {
   }
 
   Expr? TryReceiverCall(Expr receiver, string name, List<Node> args, Scope scope, Node at) {
+    if (receiver.Type == "string" && name == "getIterator") {
+      return StringIteratorOf(receiver, args, at);   // spec 4.6
+    }
     if (FunctionalMembers.Contains(name) && IndexCollectionElem(receiver.Type) != null && at.Line < LibraryLine) {
       return FunctionalCall(receiver, name, args, null, scope, at);   // filter, map, reduce (spec 6.6)
     }
@@ -546,12 +549,12 @@ public sealed partial class CodeGen {
       }
     }
     // vec<T> (spec 6.8) is a generic class written in Dflat, with the collection traits (CodeGen.Vec.cs)
-    if (!userTypes.Contains("vec") && !userTypes.Contains("list") && !userTypes.Contains("map") && Mentions(program, node => node.Text is "vec" or "list" or "map" or "bmap" or "hmap" or "hset" or "View" or "getIterator" or "IndexIterator" or "SetIterator" or "IndexCollection" or "MapCollection" or "SetCollection" or "Iterator"
+    if (!userTypes.Contains("vec") && !userTypes.Contains("list") && !userTypes.Contains("map") && Mentions(program, node => node.Text is "vec" or "list" or "map" or "bmap" or "hmap" or "hset" or "View" or "getIterator" or "StringIterator" or "IndexIterator" or "SetIterator" or "IndexCollection" or "MapCollection" or "SetCollection" or "Iterator"
           || (node.Kind == "Type" && node.Text is "set" or "bset")
           || (node.Kind == "Index" && node.Children.Count > 1 && node.Children[1].Kind == "Range"))) {
       // its lines are numbered from LibraryLine so that no warning of this code is shown (Warn) and the errors can be told apart
       // UNS_NONE is the largest uns of the target ("not found"); VEC_DOUBLE_LIMIT is the block size up to which a vec doubles (spec 6.8.2)
-      string prelude = (VecPrelude + HmapPrelude).Replace("UNS_NONE", NativeUns == "u32" ? "4294967295" : "18446744073709551615")
+      string prelude = (VecPrelude + HmapPrelude + StringIteratorPrelude).Replace("UNS_NONE", NativeUns == "u32" ? "4294967295" : "18446744073709551615")
         .Replace("VEC_DOUBLE_LIMIT", VecDoubleGrowLimit.ToString())
         .Replace("VEC_GROW_EXTRA", VecGrowExtra.ToString())
         .Replace("VEC_GROW_STEP", VecGrowStep.ToString());

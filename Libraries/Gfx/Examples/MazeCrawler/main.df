@@ -18,9 +18,6 @@ class Game {
 		u32 winWidth = 1920 - 64
 		u32 winHeight = 1080 - 64
 		
-		win = ctx.createWindow("MazeCrawler", winWidth, winHeight, ResizeMode.Fit)
-		win.background = Color(0, 0, 0, 1)
-		vp = win.createViewport2D()
 		
 		// pacman.bin: raw RGBA8 sRGB pixel data, 64x64, premultiplied alpha
 		File pacmanFile = File("pacman.bin")
@@ -64,6 +61,37 @@ class Game {
 		win.close()
 	}
 }
-Game g = Game()
-g.init()
-g.loop()
+
+class Main {
+	GfxCtx ctx = GfxCtx()
+	Window win
+	Viewport2D vp                    // the game owns what it shows: a viewport or a sprite that ends leaves the screen
+	Sprite pacman
+
+	public fun init() {
+		arr<Screen> screens = getScreens()
+		Console.log(screens.len)
+		u32 w = 1920
+		u32 h = 1080
+		for s in screens {
+			if s.primary {
+				w = s.width
+				h = s.height
+				break
+			}
+		}
+		w = (u32)(w * 0.9)
+		h = (u32)(h * 0.9)
+		win = ctx.createWindow("MazeCrawler", w, h, ResizeMode.Fit)
+		win.background = Color(0, 0, 0, 1)
+		vp = win.createViewport2D()
+
+		Root.Time.sleep(2000)
+		win.close()
+	}
+
+
+}
+
+Main m = Main()
+m.init()

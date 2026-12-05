@@ -1,0 +1,25 @@
+[hello]
+[wide]
+[world]
+a true pos 1 peek + = back a
+match += true take true pos 3 take x false
+pos 5 peek . peekBack(2) b
+back to 2: =
+moveTo 9:  /|/ past end 0 before start 0
+end true 13
+after the end false
+γ β αβ 2
+locked
+abcd
+b € a
+ab 6000 6004
+6004
+500 a
+locked
+locked
+locked
+locked
+locked
+sec
+made
+---- exit code 0 ----

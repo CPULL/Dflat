@@ -1,8 +1,8 @@
 DFLIB {
- compiler: 0.0.308alpha
+ compiler: 0.0.315alpha
  library: glfw
  namespace: gfx.glfw
- runtime: ptrack,text
+ runtime: arriter,ptrack,ptrarr,text
  stdlib: 
  source: dfbind
  convention: cdecl
@@ -15,11 +15,20 @@ DFLIB {
  LibName, osx-*, static: libglfw3.a
  LibName, osx-*, dynamic: libglfw.3.dylib
  hidden-native: glfwCreateWindow
+ hidden-native: glfwCreateWindowSurface
  hidden-native: glfwGetCursorPos
  hidden-native: glfwGetFramebufferSize
  hidden-native: glfwGetGamepadName
  hidden-native: glfwGetGamepadState
+ hidden-native: glfwGetMonitorContentScale
+ hidden-native: glfwGetMonitorName
+ hidden-native: glfwGetMonitorPos
+ hidden-native: glfwGetMonitorWorkarea
+ hidden-native: glfwGetMonitors
+ hidden-native: glfwGetRequiredInstanceExtensions
  hidden-native: glfwGetVersionString
+ hidden-native: glfwGetVideoMode
+ hidden-native: glfwGetWindowPos
  hidden-native: glfwGetWindowSize
  hidden-native: glfwSetWindowTitle
  hidden-native: glfwUpdateGamepadMappings
@@ -47,6 +56,14 @@ public enum GlfwGamepadAxis { LeftX: 0, LeftY: 1, RightX: 2, RightY: 3, LeftTrig
 public struct<fixed> GlfwGamepadState {
   arr<u8>[15] buttons,
   arr<r32>[6] axes
+}
+public struct<fixed> GlfwVidMode {
+  i32 width,
+  i32 height,
+  i32 redBits,
+  i32 greenBits,
+  i32 blueBits,
+  i32 refreshRate
 }
 public const i32 GLFW_TRUE = 1
 public const i32 GLFW_FALSE = 0
@@ -104,6 +121,19 @@ public fun glfwSetWindowSize(GlfwWindow w, i32 width, i32 height) -> f_glfw_dfx_
 public fun setWindowSize(GlfwWindow w, i32 width, i32 height) -> f_glfw_setWindowSize
 public fun i32, i32 framebufferSize(GlfwWindow w) -> f_glfw_framebufferSize
 public fun i32, i32 windowSize(GlfwWindow w) -> f_glfw_windowSize
+public fun glfwSetWindowPos(GlfwWindow w, i32 x, i32 y) -> f_glfw_dfx_glfwSetWindowPos
+public fun setWindowPos(GlfwWindow w, i32 x, i32 y) -> f_glfw_setWindowPos
+public fun i32, i32 windowPos(GlfwWindow w) -> f_glfw_windowPos
+public fun glfwShowWindow(GlfwWindow w) -> f_glfw_dfx_glfwShowWindow
+public fun showWindow(GlfwWindow w) -> f_glfw_showWindow
+public unsafe fun ->arr<GlfwMonitor> getMonitors() -> f_glfw_getMonitors error
+public fun GlfwMonitor glfwGetPrimaryMonitor() -> f_glfw_dfx_glfwGetPrimaryMonitor
+public fun GlfwMonitor getPrimaryMonitor() -> f_glfw_getPrimaryMonitor
+public unsafe fun ->string monitorName(GlfwMonitor m) -> f_glfw_monitorName
+public fun i32, i32 monitorPos(GlfwMonitor m) -> f_glfw_monitorPos
+public fun i32, i32, i32, i32 monitorWorkarea(GlfwMonitor m) -> f_glfw_monitorWorkarea
+public fun r32, r32 monitorContentScale(GlfwMonitor m) -> f_glfw_monitorContentScale
+public unsafe fun bool, GlfwVidMode videoMode(GlfwMonitor m) -> f_glfw_videoMode error
 public fun glfwPollEvents() -> f_glfw_dfx_glfwPollEvents
 public fun glfwWaitEventsTimeout(r64 seconds) -> f_glfw_dfx_glfwWaitEventsTimeout
 public fun waitEventsTimeout(r64 seconds) -> f_glfw_waitEventsTimeout
@@ -126,6 +156,8 @@ public fun bool, GlfwGamepadState gamepadState(i32 jid) -> f_glfw_gamepadState e
 public fun bool updateGamepadMappings(string mappings) -> f_glfw_updateGamepadMappings
 public fun i32 glfwVulkanSupported() -> f_glfw_dfx_glfwVulkanSupported
 public fun bool vulkanSupported() -> f_glfw_vulkanSupported
+public unsafe fun ->arr<pointer<u8>> requiredInstanceExtensions() -> f_glfw_requiredInstanceExtensions error
+public fun i32, u64 createWindowSurface(addr instance, GlfwWindow w) -> f_glfw_createWindowSurface
 ids -> df_libids_glfw
 atLibStart -> df_libstart_glfw
 atEnd -> df_libend_glfw

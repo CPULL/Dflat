@@ -808,7 +808,7 @@ public sealed partial class CodeGen {
       // in place (spec 4.1)
       var target = LValue(arg, scope);
       var (slot, flag) = StrPlace(arg, scope, at)!.Value;
-      return new Expr(Need("text", $"df_str_take({slot}, {flag}, df_str_shuffle({target.Code}))"), "void");
+      return new Expr(CheckRaise(Need("text", $"df_str_take({slot}, {flag}, df_str_shuffle({target.Code}))"), "void"), "void");
     }
     throw Error($"shuffle works on arrays and strings, not {value.Type}", at);
   }

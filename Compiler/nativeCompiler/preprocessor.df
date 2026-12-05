@@ -1,0 +1,570 @@
+// The preprocessor (spec 19.1): it runs before the lexer and builds the code that is compiled. Every line it removes, and every
+// directive, becomes an empty line, so the line numbers do not change.
+// A port of dfcompiler/Parser/Preprocessor.cs and PpVariables.cs: the same rules and the same error messages.
+namespace dflat.compiler
+
+import Root
+
+// the kind of a preprocessor value: a number, a bool or a word (the name of an enum value, such as linux, or a text)
+public enum PpType { Number, Bool, Word }
+
+public class PpValue(PpType type, i64 number, bool flag, string word) {
+  public PpType type
+  public i64 number
+  public bool flag
+  public string word
+
+  unrestricted fun bool sameAs(PpValue other) {
+    if type != other.type then return false
+    if type == PpType.Number then return number == other.number
+    if type == PpType.Bool then return flag == other.flag
+    return word == other.word
+  }
+
+  unrestricted fun ->PpValue copy() {
+    return PpValue(type, number, flag, word)
+  }
+}
+
+fun ->PpValue ppNumber(i64 n) {
+  return PpValue(PpType.Number, n, false, "")
+}
+
+fun ->PpValue ppBool(bool b) {
+  return PpValue(PpType.Bool, 0, b, "")
+}
+
+fun ->PpValue ppWord(string w) {
+  return PpValue(PpType.Word, 0, false, w)
+}
+
+// a variable of the compiler; words: the values it can take when it is a word of a fixed list (os, cpu...), else empty
+public class PpVariable(->PpValue value, arr<string> words) {
+  public PpValue value
+  public arr<string> words
+}
+
+// the variables the compiler gives to the preprocessor (spec 19.1, Compiler_Options.md)
+public class PpVariables {
+  static arr<string> osNames = ["windows", "linux", "osx"]
+  static arr<string> cpuNames = [
+    "x86", "x64", "arm32", "armeb", "arm64", "arm64be", "arm64_32", "riscv32", "riscv64", "ppc32", "ppc64", "ppc64le",
+    "mips", "mipsel", "mips64", "mips64el", "sparc", "sparcel", "sparcv9", "avr", "m68k"
+  ]
+  static arr<i32> cpuBits = [32, 64, 32, 32, 64, 64, 64, 32, 64, 32, 64, 64, 32, 32, 64, 64, 32, 32, 64, 8, 32]
+  static arr<string> cpuEndian = [
+    "little", "little", "little", "big", "little", "big", "little", "little", "little", "big", "big", "little",
+    "big", "little", "big", "little", "big", "little", "big", "little", "big"
+  ]
+
+  static fun ->arr<string> copyOf(arr<string> words) {
+    vec<string> copy = []
+    for w in words {
+      copy.add(w)
+    }
+    return copy.transformTo<arr>()
+  }
+
+  public static fun ->hmap<string, PpVariable> build(string os, string cpu, i32 intBits, string buildKind, i32 optLevel,
+      string optMode, string languageVersion, i32 realBits) {
+    uns index = cpuNames.indexOf(cpu)
+    if index >= cpuNames.len then throw LexException("unknown cpu " + cpu, 0, 1)
+    i32 bits = cpuBits[index]
+    vec<string> arch = []
+    for o in osNames {
+      for c in cpuNames {
+        arch.add(o + "_" + c)
+      }
+    }
+    arr<string> parts = languageVersion.split(".")
+    arr<i64> version = [0, 0, 0]
+    for i in 0..3 {
+      if i < parts.len {
+        i64 n = 0
+        if i64.tryParse(parts[i], &n) then version[i] = n
+      }
+    }
+    i32 real = realBits
+    if real <= 0 {
+      real = 32
+      if bits >= 64 then real = 64
+    }
+    hmap<string, PpVariable> v = []
+    v["os"] = PpVariable(ppWord(os), copyOf(osNames))
+    v["cpu"] = PpVariable(ppWord(cpu), copyOf(cpuNames))
+    v["arch"] = PpVariable(ppWord(os + "_" + cpu), arch.transformTo<arr>())
+    v["bits"] = PpVariable(ppNumber(bits), [])
+    v["int"] = PpVariable(ppNumber(intBits), [])
+    v["uns"] = PpVariable(ppNumber(intBits), [])
+    v["real"] = PpVariable(ppNumber(real), [])
+    v["endian"] = PpVariable(ppWord(cpuEndian[index]), ["little", "big"])
+    v["build"] = PpVariable(ppWord(buildKind), ["debug", "release"])
+    v["exceptions"] = PpVariable(ppWord("on"), ["on", "off"])
+    v["ram"] = PpVariable(ppNumber(4 * 1024 * 1024 * 1024), [])
+    v["version"] = PpVariable(ppWord(languageVersion), [])
+    v["version.major"] = PpVariable(ppNumber(version[0]), [])
+    v["version.minor"] = PpVariable(ppNumber(version[1]), [])
+    v["version.build"] = PpVariable(ppNumber(version[2]), [])
+    v["coptlev"] = PpVariable(ppNumber(optLevel), [])
+    v["coptmode"] = PpVariable(ppWord(optMode), ["size", "speed"])
+    return ->v
+  }
+}
+
+// an ##if block
+class PpBlock(bool parentActive, bool taken, bool active, i32 line) {
+  public bool parentActive
+  public bool taken
+  public bool active
+  public bool seenElse = false
+  public i32 line
+}
+
+enum PpTok { Word, Text, Open, Close, And, Or, Not, Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual, End }
+
+class PpToken(PpTok kind, string text) {
+  public PpTok kind
+  public string text
+}
+
+public class Preprocessor {
+  hmap<string, PpVariable> predefined
+  hset<string> locked = []                  // defined by the project file: they cannot be redefined
+  hmap<string, PpValue> defined = []
+  vec<PpBlock> blocks = []
+  vec<i32> regions = []
+  i32 currentLine = 0
+
+  // where the end of the line leaves the source: inside a raw string `...` or a block comment /* ... */
+  bool inRaw = false
+  bool inBlockComment = false
+
+  // the tokens of the condition being read, and the position in them
+  vec<PpToken> toks = []
+  i32 tpos = 0
+  // the name of the predefined variable the last operand read, "" for anything else
+  string operandVar = ""
+
+  // "(line): warning L3: message"
+  public vec<string> warnings = []
+
+  // predefined: the variables of the compiler (they cannot be redefined)
+  public Preprocessor(->hmap<string, PpVariable> predefinedVariables) {
+    predefined = ->predefinedVariables
+  }
+
+  // a variable of the project file (CompilerVar)
+  public fun defineFromProject(string name, PpValue value) {
+    checkName(name, 0)
+    defined[name] = value.copy()
+    locked.add(name)
+  }
+
+  fun bool active() {
+    return blocks.len == 0 || blocks[blocks.len - 1].active
+  }
+
+  // the name of a variable: not a predefined one, not a value of a predefined one, not true / false
+  fun checkName(string name, i32 l) {
+    if !isName(name) then throw LexException("'" + name + "' is not a valid variable name", l, 1)
+    if predefined.hasKey(name) then throw LexException("the variable " + name + " is predefined and cannot be redefined", l, 1)
+    if name == "true" || name == "false" then throw LexException("the variable " + name + " cannot be used: it is a bool value", l, 1)
+    for variable, info in predefined {
+      if info.words.has(name) {
+        throw LexException("the variable " + name + " cannot be used: it matches one value of " + variable, l, 1)
+      }
+    }
+    if locked.has(name) then throw LexException("the variable " + name + " cannot be redefined: it is defined in the project file", l, 1)
+  }
+
+  // [A-Za-z_][A-Za-z0-9_]*
+  fun bool isName(string name) {
+    if name.len == 0 then return false
+    uns i = 0
+    for c in name {
+      bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+      if !letter && (i == 0 || c < '0' || c > '9') then return false
+      i++
+    }
+    return true
+  }
+
+  // follows the raw strings of one line: the backticks outside the strings "...", $"..." (with their braces), the chars and the comments
+  fun scanRaw(string text) {
+    uns i = 0
+    uns n = text.len
+    while i < n {
+      char c = text[i]
+      if inRaw {
+        if c == '`' {
+          if i + 1 < n && text[i + 1] == '`' {
+            i += 2
+            continue
+          }
+          inRaw = false
+        }
+        i++
+      } else if inBlockComment {
+        if c == '*' && i + 1 < n && text[i + 1] == '/' {
+          inBlockComment = false
+          i++
+        }
+        i++
+      } else if c == '/' && i + 1 < n && text[i + 1] == '/' {
+        return
+      } else if c == '/' && i + 1 < n && text[i + 1] == '*' {
+        inBlockComment = true
+        i += 2
+      } else if c == '`' {
+        inRaw = true
+        i++
+      } else if c == '"' || c == '\'' {
+        i = skipQuoted(text, i, c == '"' && i > 0 && text[i - 1] == '$')
+      } else {
+        i++
+      }
+    }
+  }
+
+  // the position after a string, an interpolated string (its braces can hold nested strings) or a char that starts at open
+  fun uns skipQuoted(string text, uns open, bool interpolated) {
+    char quote = text[open]
+    i32 depth = 0
+    uns i = open + 1
+    uns n = text.len
+    while i < n {
+      char c = text[i]
+      if c == '\\' {
+        i += 2
+        continue
+      }
+      if interpolated && c == '{' {
+        depth++
+      } else if interpolated && c == '}' && depth > 0 {
+        depth--
+      } else if depth > 0 && c == '"' {
+        i = skipQuoted(text, i, i > 0 && text[i - 1] == '$')
+        continue
+      } else if depth == 0 && c == quote {
+        return i + 1
+      }
+      i++
+    }
+    return i
+  }
+
+  public fun ->string process(string source) {
+    arr<string> lines = source.split("\n")
+    string output = ""
+    uns count = lines.len
+    for index in 0..count {
+      currentLine++
+      string text = lines[index]
+      bool carriage = text.endsWith("\r")
+      if carriage then text = text.substr(0, text.len - 1)
+      bool insideRaw = inRaw
+      if active() {
+        scanRaw(text)   // a line that starts inside a raw string is text of the string, never a directive (spec 1.4)
+      }
+      if !insideRaw && text.startsWith("##") {
+        directive(text)                               // a directive is an empty line
+      } else if active() {
+        output += text                                // a removed line is an empty line
+      }
+      if carriage then output += "\r"
+      if index < count - 1 then output += "\n"
+    }
+    if blocks.len > 0 then throw LexException("##if without ##endif", blocks[blocks.len - 1].line, 1)
+    for regionLine in regions {
+      warnings.add("(" + regionLine + "): warning L3: ##region without ##endregion")
+    }
+    return ->output
+  }
+
+  // ---------------------------------------------------------------- directives
+
+  fun directive(string text) {
+    uns end = 2
+    while end < text.len && text[end].isLetter() {
+      end++
+    }
+    string keyword = text.substr(2, end - 2)
+    string rest = text.substr(end, text.len - end)
+    if rest.len > 0 && !rest[0].isWhiteSpace() {
+      throw LexException("unknown directive ##" + keyword + rest.split(" ")[0], currentLine, 1)
+    }
+    rest = rest.trim()
+    if rest.indexOf('#') >= 0 then throw LexException("'#' is not allowed in directive text", currentLine, 1)
+    if keyword == "define" {
+      if active() then define(rest)
+    } else if keyword == "if" {
+      bool parent = active()
+      bool condition = parent && condition(rest)
+      blocks.add(PpBlock(parent, condition, parent && condition, currentLine))
+    } else if keyword == "elseif" {
+      blockFor("##elseif")
+      &PpBlock block = blocks[blocks.len - 1]
+      if block.seenElse then throw LexException("##elseif after ##else", currentLine, 1)
+      if !block.parentActive || block.taken {
+        block.active = false
+      } else {
+        bool condition = condition(rest)
+        block.active = condition
+        block.taken = condition
+      }
+    } else if keyword == "else" {
+      blockFor("##else")
+      &PpBlock block = blocks[blocks.len - 1]
+      if block.seenElse then throw LexException("##else twice in the same ##if", currentLine, 1)
+      block.seenElse = true
+      block.active = block.parentActive && !block.taken
+      block.taken = true
+    } else if keyword == "endif" {
+      blockFor("##endif")
+      blocks.removeAt(blocks.len - 1)
+    } else if keyword == "region" {
+      regions.add(currentLine)
+    } else if keyword == "endregion" {
+      if regions.len == 0 {
+        warnings.add("(" + currentLine + "): warning L3: ##endregion without ##region")
+      } else {
+        regions.removeAt(regions.len - 1)
+      }
+    } else if keyword == "emiterror" {
+      if active() then throw LexException(unquote(rest), currentLine, 1)
+    } else if keyword == "emitwarning" {
+      if active() then warnings.add("(" + currentLine + "): warning: " + unquote(rest))
+    } else {
+      throw LexException("unknown directive ##" + keyword, currentLine, 1)
+    }
+  }
+
+  fun blockFor(string name) {
+    if blocks.len == 0 then throw LexException(name + " without ##if", currentLine, 1)
+  }
+
+  fun ->string unquote(string text) {
+    if text.len >= 2 && text[0] == '"' && text[text.len - 1] == '"' then return text.substr(1, text.len - 2)
+    return text.substr(0, text.len)
+  }
+
+  // ##define name = value   (a value, or a condition that gives a bool)
+  fun define(string text) {
+    int found = text.indexOf('=')
+    if found < 0 then throw LexException("##define needs a variable and a value: ##define name = value", currentLine, 1)
+    uns equal = (uns)found
+    string name = text.substr(0, equal).trim()
+    checkName(name, currentLine)
+    tokenize(text.substr(equal + 1, text.len - equal - 1))
+    if toks.len == 2 && (toks[0].kind == PpTok.Word || toks[0].kind == PpTok.Text) {
+      defined[name] = operand(toks[0].kind, toks[0].text, "", true)   // a lone value: a number, a bool, a word or the value of a variable
+      return
+    }
+    PpValue value = expression()
+    expectEnd()
+    defined[name] = ->value
+  }
+
+  // ---------------------------------------------------------------- conditions
+
+  fun bool condition(string text) {
+    tokenize(text)
+    PpValue value = expression()
+    expectEnd()
+    if value.type != PpType.Bool {
+      throw LexException("a condition must be a bool: compare the variable with a value, or use a bool variable", currentLine, 1)
+    }
+    return value.flag
+  }
+
+  fun PpTok peekKind() {
+    return toks[tpos].kind
+  }
+
+  fun expectEnd() {
+    if peekKind() != PpTok.End then throw LexException("unexpected '" + toks[tpos].text + "' in the condition", currentLine, 1)
+  }
+
+  fun addTok(PpTok kind, string text) {
+    toks.add(PpToken(kind, text))
+  }
+
+  fun bool two(string text, uns i, char a, char b) {
+    return i + 1 < text.len && text[i] == a && text[i + 1] == b
+  }
+
+  fun tokenize(string text) {
+    toks.truncate(0)
+    tpos = 0
+    uns i = 0
+    uns n = text.len
+    while i < n {
+      char c = text[i]
+      if c.isWhiteSpace() {
+        i++
+      } else if c == '(' {
+        addTok(PpTok.Open, "(")
+        i++
+      } else if c == ')' {
+        addTok(PpTok.Close, ")")
+        i++
+      } else if c == '"' {
+        int close = text.indexOf('"', i + 1)
+        if close < 0 then throw LexException("a text between quotes is not closed", currentLine, 1)
+        uns at = (uns)close
+        addTok(PpTok.Text, text.substr(i + 1, at - i - 1))
+        i = at + 1
+      } else if two(text, i, '&', '&') {
+        addTok(PpTok.And, "&&")
+        i += 2
+      } else if two(text, i, '|', '|') {
+        addTok(PpTok.Or, "||")
+        i += 2
+      } else if two(text, i, '=', '=') {
+        addTok(PpTok.Equal, "==")
+        i += 2
+      } else if two(text, i, '!', '=') {
+        addTok(PpTok.NotEqual, "!=")
+        i += 2
+      } else if two(text, i, '<', '=') {
+        addTok(PpTok.LessEqual, "<=")
+        i += 2
+      } else if two(text, i, '>', '=') {
+        addTok(PpTok.GreaterEqual, ">=")
+        i += 2
+      } else if c == '<' {
+        addTok(PpTok.Less, "<")
+        i++
+      } else if c == '>' {
+        addTok(PpTok.Greater, ">")
+        i++
+      } else if c == '!' {
+        addTok(PpTok.Not, "!")
+        i++
+      } else if c.isLetterOrDigit() || c == '_' || c == '.' {
+        uns start = i
+        while i < n && (text[i].isLetterOrDigit() || text[i] == '_' || text[i] == '.') {
+          i++
+        }
+        addTok(PpTok.Word, text.substr(start, i - start))
+      } else {
+        throw LexException("unexpected character '" + c + "' in the condition", currentLine, 1)
+      }
+    }
+    addTok(PpTok.End, "")
+  }
+
+  // comparisons joined by && and ||: the same precedence, from left to right (spec 19.1)
+  fun ->PpValue expression() {
+    PpValue left = comparison()
+    while peekKind() == PpTok.And || peekKind() == PpTok.Or {
+      PpTok op = peekKind()
+      string opText = toks[tpos].text
+      tpos++
+      PpValue right = comparison()
+      if left.type != PpType.Bool || right.type != PpType.Bool then throw LexException("'" + opText + "' joins bool values", currentLine, 1)
+      bool result = left.flag || right.flag
+      if op == PpTok.And then result = left.flag && right.flag
+      left = ppBool(result)
+    }
+    return ->left
+  }
+
+  fun bool isComparison(PpTok k) {
+    return k == PpTok.Equal || k == PpTok.NotEqual || k == PpTok.Less || k == PpTok.LessEqual || k == PpTok.Greater ||
+      k == PpTok.GreaterEqual
+  }
+
+  fun ->PpValue comparison() {
+    if peekKind() == PpTok.Open {
+      tpos++
+      PpValue inner = expression()
+      if peekKind() != PpTok.Close then throw LexException("')' expected in the condition", currentLine, 1)
+      tpos++
+      return ->inner
+    }
+    if peekKind() == PpTok.Not {
+      tpos++
+      PpTok kind = peekKind()
+      string text = toks[tpos].text
+      tpos++
+      if kind != PpTok.Word then throw LexException("'!' goes before a bool variable", currentLine, 1)
+      PpValue value = operand(kind, text, "", false)
+      if value.type != PpType.Bool then throw LexException("'!' works only on a bool variable: for '" + text + "' use !=", currentLine, 1)
+      return ppBool(!value.flag)
+    }
+    PpTok firstKind = peekKind()
+    string firstText = toks[tpos].text
+    tpos++
+    if firstKind != PpTok.Word && firstKind != PpTok.Text then throw LexException("unexpected '" + firstText + "' in the condition", currentLine, 1)
+    PpValue left = operand(firstKind, firstText, "", false)
+    string variable = operandVar
+    if !isComparison(peekKind()) then return ->left
+    PpTok op = peekKind()
+    string opText = toks[tpos].text
+    tpos++
+    PpTok secondKind = peekKind()
+    string secondText = toks[tpos].text
+    tpos++
+    if secondKind != PpTok.Word && secondKind != PpTok.Text then throw LexException("a value expected after '" + opText + "'", currentLine, 1)
+    PpValue right = operand(secondKind, secondText, variable, true)
+    if op == PpTok.Equal || op == PpTok.NotEqual {
+      bool same = left.sameAs(right)
+      if op == PpTok.Equal then return ppBool(same)
+      return ppBool(!same)
+    }
+    if left.type != PpType.Number || right.type != PpType.Number {
+      throw LexException("'" + opText + "' works only on numbers: strings and enum values have no order", currentLine, 1)
+    }
+    if op == PpTok.Less then return ppBool(left.number < right.number)
+    if op == PpTok.LessEqual then return ppBool(left.number <= right.number)
+    if op == PpTok.Greater then return ppBool(left.number > right.number)
+    return ppBool(left.number >= right.number)
+  }
+
+  // a word or a text: the value of a variable, a number, true / false, or (when a word is allowed) the word itself.
+  // against: the predefined variable on the left of the comparison, to check the word against its list of values
+  fun ->PpValue operand(PpTok kind, string word, string against, bool wordAllowed) {
+    operandVar = ""
+    if kind == PpTok.Text then return ppWord(word)
+    if predefined.hasKey(word) {
+      operandVar = word
+      return predefined[word].value.copy()
+    }
+    if defined.hasKey(word) then return defined[word].copy()
+    if word == "true" || word == "false" then return ppBool(word == "true")
+    // a number: digits, then kb, mb or gb
+    uns digits = 0
+    while digits < word.len && word[digits] >= '0' && word[digits] <= '9' {
+      digits++
+    }
+    if digits > 0 {
+      string suffix = word.substr(digits, word.len - digits).toLower()
+      i64 factor = 0
+      if suffix == "" then factor = 1
+      if suffix == "kb" then factor = 1024
+      if suffix == "mb" then factor = 1024 * 1024
+      if suffix == "gb" then factor = 1024 * 1024 * 1024
+      if factor > 0 {
+        i64 amount = 0
+        if !i64.tryParse(word.substr(0, digits), &amount) || amount > 9223372036854775807 / factor {
+          throw LexException("'" + word + "' is too big", currentLine, 1)
+        }
+        return ppNumber(amount * factor)
+      }
+    }
+    if !wordAllowed then throw LexException("unknown variable '" + word + "'", currentLine, 1)
+    if against != "" {
+      arr<string> words = predefined[against].words
+      if words.len > 0 && !words.has(word) {
+        string list = ""
+        for w in words {
+          if list.len > 0 then list += ", "
+          list += w
+        }
+        throw LexException("'" + word + "' is not a value of that variable (its values: " + list + ")", currentLine, 1)
+      }
+    }
+    return ppWord(word)
+  }
+}

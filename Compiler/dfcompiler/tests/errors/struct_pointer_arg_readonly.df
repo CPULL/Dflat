@@ -1,0 +1,4 @@
+struct<fixed> Vec2 { r32 x, r32 y }
+extern fun vec_fill(&*Vec2 v)
+arr<Vec2> items = arr<Vec2>[2]
+vec_fill(pointer.to(items))

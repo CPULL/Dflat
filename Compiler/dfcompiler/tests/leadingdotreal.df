@@ -1,0 +1,18 @@
+// a real may leave out the digit before the dot: .9 is 0.9 (spec 1.3); after an operand the dot is a member (t.0, spec 3.2)
+import Root
+
+fun u32 scaled(i32 w) {
+  return (u32)(w * .9)
+}
+
+r64 x = .5
+r32 y = .5f
+Console.log($"{x} {y} {.75 + 1} {-.5} {.5e2} {.1_5}")
+Console.log(scaled(1000))
+(i32, i32) t = (3, 4)
+Console.log($"{t.0} {t.1}")
+arr<r64> values = [.25, .5, 1.0]
+Console.log(values)
+for i in 0..2 {
+  Console.log(i)
+}

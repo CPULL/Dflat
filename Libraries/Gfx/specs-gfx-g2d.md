@@ -5,7 +5,7 @@ Section numbers are those of the whole library: a reference such as (3.5) is the
 
 The 2D viewport is `Viewport2D` ([2.4](specs-gfx-core.md#24-viewports)); its nodes implement `Node2D` ([3.1](specs-gfx-core.md#31-node-traits)).
 
-- Sprites, framed sprites and labels are plain objects owned by the program ([1.5](specs-gfx-core.md#15-objects)): created by the viewport or by a parent node, written freely, gone from the screen when they end
+- Sprites, multi sprites and labels are plain objects owned by the program ([1.5](specs-gfx-core.md#15-objects)): created by the viewport or by a parent node, written freely, gone from the screen when they end
 
 - 2D units are logical pixels: the pixels of the base size of the window, the size given to `createWindow`. The resize mode of the window scales them to the screen ([2.2](specs-gfx-core.md#22-window))
 - Colors: a 2D viewport blends in sRGB space by default, as the painting tools do; `linearBlending` on `Viewport2D` makes it blend in linear space ([2.5](specs-gfx-core.md#25-textures))
@@ -108,9 +108,14 @@ public class Sprite : Node2D {
   public Texture texture { W: ... }            // the texture it draws: kept alive on the native side while used (1.5)
 }
 
-public class FramedSprite : Node2D {
-  public Texture texture { W: ... }
-  public texel { r32 uvWidth, r32 uvHeight }   // UV coordinates 0.5, 0.5 will produce 4 frames
+public class SpriteSheet {                     // the images of a sprite: a texture and its frames, made by GfxCtx.loadSheet
+  public readonly Texture texture              // owned by the sheet
+  public readonly u32 frameCount
+  public fun Rect frame(u32 i)                 // in pixels of the texture
+}
+
+public class MultiSprite : Node2D {            // shows one frame of its sheet
+  public SpriteSheet sheet { W: ... }          // kept alive on the native side while used (1.5)
   public u32 frame
 }
 ```
@@ -126,21 +131,31 @@ for i = 0..maze.len {
 ```
 - The fields come from `Node2D` (`pos`, `rotation`, `scale`, `pivot`, `zindex`, `tint`, `visible`) and are properties: a write is given to the native sprite at once, a read gives the value back
 - Open: reading `texture` back (the program owns the texture objects, so the native side cannot give one back)
-- Sprite is only the plain sprite. The sprite sheet is a separate thing: `FramedSprite` only picks a frame (it does not animate: playback is not here), the frame count comes from the texture size divided by texel
-- `FramedSprite` is the chosen name (SpriteSheet would read as the texture, MultiSprite as several sprites)
+- Sprite is only the plain sprite: one texture. A sprite with several images is a `MultiSprite`, which shows one frame of a `SpriteSheet`; many MultiSprites can share one sheet
+- `loadSheet(texture, frameWidth, frameHeight, spacing, margin)` cuts the texture in a grid: the frames are numbered left to right, then top to bottom; `margin` is the empty border around the texture, `spacing` the gap between frames. `loadSheet(texture, frames)` takes rectangles of any size and place
+- A MultiSprite is as large as its frame, in pixels; a `frame` past the last draws nothing
+- No animation here: the program sets `frame`
 - A background is just a sprite, shapes are drawn in a canvas and shown by a sprite
 
 ### 3.3 2D Labels
 ```
+public enum TextAlign { Left, Center, Right }
+
 public class Label : Node2D {
   public string text
   public Font font { W: ... }                  // kept alive on the native side while used (1.5)
+  public TextAlign align                       // Left
+  public r32 width                             // 0: no wrapping
+  public readonly (r32 width, r32 height) size   // the box of the text as it is laid out
 }
 ```
 - A label is its own Node2D; the color is the `tint`
-- `pos` is the top-left of the first line; `\n` starts a new line; a character the font does not have is drawn as `?` (left out when the font has no `?`)
+- `pos` is the top-left of the box of the label; `\n` starts a new line; a character the font does not have is drawn as `?` (left out when the font has no `?`)
+- With `width` above 0 the lines wrap: a line breaks at the last space that fits, and that space is not drawn; a word wider than `width` breaks between characters. With `width` 0 only `\n` breaks
+- Each line is aligned inside `width`, or inside the widest line when `width` is 0
+- `size` is in the units of the label, before `scale`: its width is `width` when set, otherwise the widest line; its height is the lines times ascent + descent, with the line gap between them. There is no height limit: the text grows downward
 - Font size is defined by the font; `scale` can tweak it (scaling an atlas blurs or pixelates at large factors)
-- Open: alignment, wrapping or a maximum width
+- Open: vertical alignment and a height limit (clip, or an ellipsis), kerning
 
 ### 3.6 Draw order (zindex)
 - `zindex` is absolute: it is not relative to the parent, so a child can be drawn below its parent
@@ -148,4 +163,4 @@ public class Label : Node2D {
 
 # Open items
 - Canvas class and its parameters, the readback, batching
-- Sprite sheet (FramedSprite stands in for now), Label alignment and wrapping
+- Sprite sheets: a pivot per frame (trimmed atlases), frame names

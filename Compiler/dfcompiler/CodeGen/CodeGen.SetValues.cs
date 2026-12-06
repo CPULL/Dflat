@@ -276,6 +276,10 @@ public sealed partial class CodeGen {
       cases.Append(code != null ? $"case {index + 1}u: {result} = {code}; break; " : $"case {index + 1}u: {{ {incompatible} break; }} ");
     }
     warnings.RemoveRange(warningsBefore, warnings.Count - warningsBefore);   // one warning for the line, below
+    if (NoLostPrecisionWarning) {
+      // --nolostprecisionwarning: a member read as a smaller number does not warn; a change of sign and a char still do (spec 3.5.1)
+      saturating.RemoveAll(member => member != "char" && Bits(toBase) < Bits(member));
+    }
     if (saturating.Count > 0) {
       Warn($"a value of the set {DisplayName(e.Type)} read as {DisplayName(to)}: {string.Join(", ", saturating.Select(DisplayName))} can saturate (spec 11.3.6.1)", at, 3);
     }

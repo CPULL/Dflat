@@ -1,0 +1,3652 @@
+// The parser of the compiler: the tokens of a source file as a syntax tree (Node).
+// A port of dfcompiler/Parser/Parser.cs, a hand-written recursive descent parser: the same tree and the same error messages.
+namespace dflat.compiler
+
+import Root
+
+// the modifiers read before a declaration: their words and where the first one is
+class ModList {
+  public vec<string> words = []
+  public i32 line = 0
+  public i32 col = 0
+}
+
+public class Parser {
+  static hset<string> builtinTypes = [
+    "i8", "i16", "i32", "i64", "i128", "i256",
+    "u8", "u16", "u32", "u64", "u128", "u256",
+    "r16", "r32", "r64", "r128", "int", "uns", "real",
+    "dec", "bool", "char", "byte", "date", "clock", "lapse", "string",
+    "vec", "list", "map", "hmap", "dfoot"
+  ]
+
+  // ">>=" is handled separately (lexed as '>' '>=')
+  static hset<string> assignOps = ["=", "_=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", "??="]
+
+  static hset<string> modifiers = ["public", "internal", "atrium", "const", "static", "asparent", "unrestricted"]
+
+  // Rust-style precedence, lowest first (levelHas): || ^^ && comparisons | ^ & shifts + - * / %. "..", "??" and "? { }" sit below these.
+  static i32 levelCount = 10
+  static i32 comparisonLevel = 3
+
+  arr<Token> toks
+  i32 last = 0          // the index of the last token, the Eof
+  i32 pos = 0
+  bool classMember = false   // the statement being read is a member of a class or trait body
+  bool noBrace = false       // true while parsing if/while/for/switch headers: '{' starts the block
+  bool noAngle = false       // true while parsing a value inside <...>: '>' closes the list
+  bool switchSubject = false // the value of a switch is being read
+  // the value after timeout (enforce p timeout n, @T() timeout n, wait t timeout n): a time, never a wait, so a variable named wait
+  // stays a name there (enforce timeout wait player.bump(2))
+  bool inTimeout = false
+
+  // a .dflib (spec 22): native declarations, named results and the -> mappings of the wrapper functions are allowed
+  public bool dflibMode = false
+  // the interface of a library (.dflib, spec 15.8, 22): the handles, the conventions of the callback types and the [~T name] parameters
+  // of a built binding are written in it
+  public bool interfaceMode = false
+
+  public Parser(->arr<Token> tokens) {
+    toks = ->tokens
+    last = (i32)toks.len - 1
+  }
+
+  fun bool bindingSyntax() {
+    return dflibMode || interfaceMode
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  fun Token peek() {
+    return toks[pos]
+  }
+
+  fun Token peekAt(i32 n) {
+    i32 at = pos + n
+    if at > last then at = last
+    return toks[at]
+  }
+
+  fun Token next() {
+    i32 at = pos
+    if pos < last then pos++
+    return toks[at]
+  }
+
+  // the same as next, when the token is not needed
+  fun skip() {
+    if pos < last then pos++
+  }
+
+  // the line and the column of the current token
+  fun i32 cl() {
+    return toks[pos].line
+  }
+
+  fun i32 cc() {
+    return toks[pos].col
+  }
+
+  fun bool isOp(string s) {
+    return toks[pos].kind == TokenKind.Op && toks[pos].text == s
+  }
+
+  fun bool isKw(string s) {
+    return toks[pos].kind == TokenKind.Keyword && toks[pos].text == s
+  }
+
+  // the current token is the word s, not a keyword
+  fun bool isIdent(string s) {
+    return toks[pos].kind == TokenKind.Ident && toks[pos].text == s
+  }
+
+  fun bool isNewline() {
+    return toks[pos].kind == TokenKind.Newline
+  }
+
+  fun bool atEof() {
+    return toks[pos].kind == TokenKind.Eof
+  }
+
+  // a name or a keyword
+  fun bool isWord(Token t) {
+    return t.kind == TokenKind.Ident || t.kind == TokenKind.Keyword
+  }
+
+  // the token n places ahead is '{', also after line breaks: Name followed by { on the next line, as a class or a function allows
+  fun bool braceAhead(i32 n) {
+    i32 at = n
+    while peekAt(at).kind == TokenKind.Newline {
+      at++
+    }
+    return peekAt(at).isText("{")
+  }
+
+  fun bool acceptOp(string s) {
+    if !isOp(s) then return false
+    skip()
+    return true
+  }
+
+  fun Token expectOp(string s) {
+    if !isOp(s) then throw SourceException("expected '" + s + "'" + found(), cl(), cc())
+    return next()
+  }
+
+  fun expect(string s) {
+    if !isOp(s) then throw SourceException("expected '" + s + "'" + found(), cl(), cc())
+    skip()
+  }
+
+  fun Token expectIdent() {
+    checkUnderscoreName()
+    if peek().kind != TokenKind.Ident then throw SourceException("expected identifier" + found(), cl(), cc())
+    return next()
+  }
+
+  // '_' touching a name: a name cannot start with '_' (spec 1.1). Before a type and a name it was the old weak marker, now % (spec 12)
+  fun checkUnderscoreName() {
+    if !isOp("_") || peekAt(1).kind != TokenKind.Ident || peekAt(1).line != cl() || peekAt(1).col != cc() + 1 then return
+    if peekAt(2).kind == TokenKind.Ident && peekAt(2).line == cl() {
+      throw SourceException("a weak reference is written with %: %" + peekAt(1).text + " " + peekAt(2).text + " (spec 12.7)", cl(), cc())
+    }
+    throw SourceException("a name cannot start with '_': _" + peekAt(1).text + " (spec 1.1)", cl(), cc())
+  }
+
+  // '%' touching a type that is followed by a name on the same line: the weak marker of %T name (spec 12)
+  fun bool isWeakMarker() {
+    return isOp("%") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() && peekAt(1).col == cc() + 1 &&
+      peekAt(2).kind == TokenKind.Ident && peekAt(2).line == cl()
+  }
+
+  // &@ or &% before a type: the read/write marker of &@T name and &%T name (spec 12.7)
+  fun bool isReadWriteMarker(string marker) {
+    return isOp("&") && peekAt(1).isText(marker) && peekAt(1).line == cl() && peekAt(1).col == cc() + 1 &&
+      peekAt(2).kind == TokenKind.Ident && peekAt(2).line == cl()
+  }
+
+  // the old markers ( & ), ( @ ), ( _ ), ( * ) written together are now &, &@, &%, &* (spec 13.1)
+  fun checkOldMarker() {
+    if !isOp("(") || !peekAt(2).isText(")") then return
+    string m = peekAt(1).text
+    string now = ""
+    if m == "&" {
+      now = "&"
+    } else if m == "@" {
+      now = "&@"
+    } else if m == "_" {
+      now = "&%"
+    } else if m == "*" {
+      now = "&*"
+    } else {
+      return
+    }
+    throw SourceException("(" + m + ") is now written " + now + " (spec 13.1)" + found(), cl(), cc())
+  }
+
+  // '@' touching a type: the counted marker of @T name (spec 12.7)
+  fun bool isCountedMarker() {
+    return isOp("@") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() && peekAt(1).col == cc() + 1
+  }
+
+  fun Token expectMember() {
+    TokenKind k = peek().kind
+    if k != TokenKind.Ident && k != TokenKind.Int && k != TokenKind.Keyword {   // libs.fun.counters.f(): a keyword segment of a path (spec 16)
+      throw SourceException("expected member name" + found(), cl(), cc())
+    }
+    return next()
+  }
+
+  fun skipNewlines() {
+    while isNewline() {
+      skip()
+    }
+  }
+
+  fun skipTerminators() {
+    while isNewline() || isOp(";") {
+      skip()
+    }
+  }
+
+  fun skipSeparators() {
+    while isNewline() || isOp(";") || isOp(",") {
+      skip()
+    }
+  }
+
+  // ", found 'x'": the end of the message of an error at the current token
+  fun ->string found() {
+    return ", found " + describe(peek())
+  }
+
+  fun ->string describe(Token t) {
+    if t.kind == TokenKind.Newline then return "end of line"
+    if t.kind == TokenKind.Eof then return "end of file"
+    return "'" + t.text + "'"
+  }
+
+  // '>' immediately followed by '>' or '>=' forms ">>" or ">>=", "" otherwise
+  fun ->string peekCompoundGt() {
+    if !isOp(">") then return ""
+    Token n = peekAt(1)
+    if n.kind != TokenKind.Op || n.line != cl() || n.col != cc() + 1 then return ""
+    if n.text == ">" then return ">>"
+    if n.text == ">=" then return ">>="
+    return ""
+  }
+
+  // the next token touches the previous one: *i32{count}
+  fun bool touching() {
+    if pos == 0 then return false
+    Token previous = toks[pos - 1]
+    return cl() == previous.line && cc() == previous.col + (i32)previous.text.len
+  }
+
+  // name<...>( ahead: a generic function name or a generic call
+  fun bool isGenericCallAhead(i32 offset) {
+    if peekAt(offset).kind != TokenKind.Ident || !peekAt(offset + 1).isText("<") then return false
+    i32 depth = 0
+    i32 index = pos + offset + 1
+    while index <= last {
+      Token token = toks[index]
+      if token.kind == TokenKind.Newline || token.kind == TokenKind.Eof || token.isText("{") || token.isText("}") || token.isText(";") {
+        return false
+      }
+      if token.isText("<") {
+        depth++
+      } else if token.isText(">") {
+        depth--
+        if depth == 0 then return index + 1 <= last && toks[index + 1].isText("(")
+      }
+      index++
+    }
+    return false
+  }
+
+  fun bool startsOperand(Token t) {
+    TokenKind k = t.kind
+    if k == TokenKind.Ident || k == TokenKind.Int || k == TokenKind.Real || k == TokenKind.String || k == TokenKind.InterpString ||
+        k == TokenKind.Char {
+      return true
+    }
+    string s = t.text
+    if k == TokenKind.Keyword then return s == "true" || s == "false" || s == "null"
+    if k == TokenKind.Op {
+      return s == "(" || s == "[" || s == "!" || s == "-" || s == "+" || s == "_" || s == "&" || s == "->" || s == "++" || s == "--"
+    }
+    return false
+  }
+
+  // After "(UserType)" or "[type]": stricter, so "(a)-b" stays a subtraction
+  fun bool startsCastOperand(Token t) {
+    TokenKind k = t.kind
+    if k == TokenKind.Ident || k == TokenKind.Int || k == TokenKind.Real || k == TokenKind.String || k == TokenKind.InterpString ||
+        k == TokenKind.Char {
+      return true
+    }
+    if k == TokenKind.Keyword then return t.text == "true" || t.text == "false" || t.text == "null"
+    if k == TokenKind.Op then return t.text == "("
+    return false
+  }
+
+  // a.b.c; a segment after a dot can be a keyword (libs.fun.counters, spec 16). namespacePath: the first one too (namespace, import, alias)
+  fun ->string parseQualifiedName(bool namespacePath) {
+    string name = ""
+    if namespacePath && peek().kind == TokenKind.Keyword {
+      name = next().text
+    } else {
+      name = expectIdent().text
+    }
+    while isOp(".") && isWord(peekAt(1)) {
+      skip()
+      name += "." + next().text
+    }
+    return name
+  }
+
+  // a node with one child
+  fun ->Node wrap(string kind, i32 line, ->Node child) {
+    Node n = Node(kind, line)
+    n.add(->child)
+    return ->n
+  }
+
+  // ---------------------------------------------------------------- program and statements
+
+  public fun ->Node parseProgram() {
+    Node root = Node("Program", cl())
+    skipTerminators()
+    while !atEof() {
+      Node statement = parseStatement("", false)
+      if statement.kind == "ImportGroup" {
+        for imp in statement.children {
+          root.share(imp)   // import a, b: the same as two lines
+        }
+      } else {
+        root.add(->statement)
+      }
+      skipTerminators()
+    }
+    root.checkFinalizers("")   // "f is atEnd." releases an object: a statement only, never part of an expression (spec 12.4)
+    return ->root
+  }
+
+  // readonly and replace are modifiers only before a declaration and extern only before fun, so they are not reserved words
+  // (spec 11.1, 11.1.4, 15.9): c.replace(i, v) is still a call
+  fun bool atModifier() {
+    Token p = peek()
+    Token p1 = peekAt(1)
+    if p.kind == TokenKind.Keyword then return modifiers.has(p.text)
+    if p.kind != TokenKind.Ident then return false
+    string w = p.text
+    if w == "replace" then return isWord(p1) || p1.isText("%") || p1.isText("@") || p1.isText("&")
+    if w == "readonly" || w == "readwrite" || w == "writeonly" then return isWord(p1) || p1.isText("%")
+    if w == "extern" then return p1.kind == TokenKind.Keyword && p1.text == "fun"
+    // global Cache cache = Cache(1) (spec 18.1): global is a modifier only before a type and a name, so it is not a reserved word
+    if w == "global" && isWord(p1) && p1.line == p.line && (peekAt(2).kind == TokenKind.Ident || peekAt(2).isText("<")) then return true
+    if isGlobalWithRefs() then return true
+    // mutex i32 counter = 0 timeout 1000 (spec 20.13): a modifier only before a type and a name
+    if w == "mutex" then return isWord(p1) && p1.line == p.line && (peekAt(2).kind == TokenKind.Ident || peekAt(2).isText("<"))
+    if w == "notclonable" then return p1.kind == TokenKind.Keyword && p1.text == "class"   // spec 11.1, 12.6
+    // unsafe fun f(), unsafe class Device (spec 12.1): a modifier only before a keyword, so it is not a reserved word
+    if w == "unsafe" then return p1.kind == TokenKind.Keyword
+    return false
+  }
+
+  fun ->ModList parseModifiers() {
+    ModList mods = ModList()
+    while atModifier() {
+      bool withRefs = isGlobalWithRefs()
+      if mods.words.len == 0 {
+        mods.line = cl()
+        mods.col = cc()
+      }
+      mods.words.add(next().text)
+      if withRefs {
+        mods.words.add(next().text)   // global@ Tree tree = Tree(): a global with references, the modifiers "global @" (spec 18.9)
+      }
+    }
+    return ->mods
+  }
+
+  // global@ Tree tree = Tree() (spec 18.9): the @ written right after global
+  fun bool isGlobalWithRefs() {
+    return isIdent("global") && peekAt(1).isText("@") && peekAt(1).line == cl() && peekAt(1).col == cc() + 6 &&
+      isWord(peekAt(2)) && (peekAt(3).kind == TokenKind.Ident || peekAt(3).isText("<"))
+  }
+
+  fun ->Node withMods(->Node node, ModList mods) {
+    Node n = ->node
+    if mods.words.len > 0 {
+      string text = ""
+      for w in mods.words {
+        if text.len > 0 then text += " "
+        text += w
+      }
+      n.addFirst(Node("Mods", mods.line, text))
+    }
+    return ->n
+  }
+
+  fun endStatement(bool caseBody) {
+    if isNewline() || isOp(";") || isOp("}") || atEof() then return
+    // File f = open() atEnd of f { ... }   |   File f = open() atEnd { ... } (parseStatement checks that a declaration comes before it)
+    if isKw("atEnd") && (peekAt(1).kind == TokenKind.Ident && peekAt(1).text == "of" || peekAt(1).isText("{")) then return
+    if caseBody && isOp(",") then return
+    checkUnderscoreName()
+    throw SourceException("expected end of statement" + found(), cl(), cc())
+  }
+
+  // ownerName: class or trait whose constructors may appear in this block, "" for none
+  // A "} atEnd { }" on the same line as the closing brace, or with the atEnd on the next line, belongs to what it follows: a function,
+  // a constructor, a class, or any other statement with a block (spec 14.2, forms 2 to 5). It becomes the last child, an AtEnd node with
+  // the text "trailing". After an atEnd block or a catch, and anywhere else, an atEnd that starts a line is a standalone block.
+  fun ->Node parseStatement(string ownerName, bool caseBody) {
+    Node statement = parseStatementCore(ownerName, caseBody)
+    // Some a = Some() atEnd { } is atEnd of a (spec 14.2), also after a declaration that ends with } and after a multiple declaration
+    bool atEndHere = isKw("atEnd") && peekAt(1).isText("{") && pos > 0 && cl() == toks[pos - 1].line
+    if atEndHere {
+      vec<string> declared = declaredNames(statement)
+      if declared.len > 0 {
+        Token at = next()
+        Node of = Node("AtEndOf", at.line, "decl")
+        for name in declared {
+          of.add(Node("Name", at.line, name))
+        }
+        of.add(parseBlock(""))
+        statement.add(->of)
+        return ->statement
+      }
+      if !toks[pos - 1].isText("}") {
+        throw SourceException("expected end of statement: an atEnd { } on the same line follows a declaration (atEnd of x) or a closing brace" + found(),
+          cl(), cc())
+      }
+    }
+    while pos > 0 && toks[pos - 1].isText("}") && statement.kind != "AtEnd" && statement.kind != "AtEndOf" && statement.kind != "Catch" &&
+        (isKw("atEnd") && peekAt(1).isText("{") || atEndOnNextLine()) {
+      if isNewline() {
+        skip()   // the atEnd on the line after the closing brace (spec 14.2)
+      }
+      Token t = next()
+      Node trailing = Node("AtEnd", t.line, "trailing")
+      trailing.add(parseBlock(""))
+      statement.add(->trailing)
+    }
+    return ->statement
+  }
+
+  // } then, on the next line, atEnd {
+  fun bool atEndOnNextLine() {
+    return isNewline() && peekAt(1).kind == TokenKind.Keyword && peekAt(1).text == "atEnd" && peekAt(2).isText("{") &&
+      peekAt(1).line == toks[pos - 1].line + 1
+  }
+
+  // the variables a statement declares: a declaration, or the declarations of a multiple assignment
+  fun ->vec<string> declaredNames(Node statement) {
+    vec<string> names = []
+    if statement.kind == "Decl" && statement.text != null {
+      names.add(statement.text ?? "")
+    } else if statement.kind == "MultiAssign" {
+      for target in statement.children[0].children {
+        if target.kind == "Decl" && target.text != null then names.add(target.text ?? "")
+      }
+    }
+    return ->names
+  }
+
+  fun ->Node parseStatementCore(string ownerName, bool caseBody) {
+    bool noOwner = ownerName == ""
+    classMember = !noOwner   // a field of a class can have accessor blocks (spec 11.1.4)
+    if noOwner && isIdent("replace") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() && peekAt(2).isText("=") {
+      // replace message = s + num (spec 11.1.1): a field of a parent set by a constructor; a word here, not a keyword
+      Token word = next()
+      Token field = next()
+      skip()
+      Node replaced = Node("ReplaceField", word.line, field.text)
+      replaced.add(parseExpr())
+      return ->replaced
+    }
+    if noOwner && isIdent("semaphore") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() &&
+        (peekAt(2).isText("=") || peekAt(2).kind == TokenKind.Newline || peekAt(2).kind == TokenKind.Eof || peekAt(2).isText("}") ||
+          peekAt(2).isText(";") || peekAt(2).kind == TokenKind.Ident && peekAt(2).text == "timeout") {
+      // semaphore pool = 12 timeout 1500 (spec 20.14): a word here, not a keyword
+      skip()
+      Token name = next()
+      Node sem = Node("Semaphore", name.line, name.text)
+      if acceptOp("=") {
+        sem.add(wrap("Init", name.line, parseExpr()))
+      }
+      if isIdent("timeout") {
+        Token word = next()
+        sem.add(wrap("Timeout", word.line, parseTimeoutOperand()))
+      }
+      endStatement(caseBody)
+      return ->sem
+    }
+    if isIdent("wait") && peekAt(1).line == cl() && peekAt(1).kind == TokenKind.Ident && peekAt(1).text == "on" &&
+        peekAt(2).kind == TokenKind.Ident {
+      // wait on ev [from x] as data [timeout t] { ... } (spec 20.4.7): the single-target form
+      i32 startLine = next().line
+      skip()   // on
+      return parseWaitStatement(startLine)
+    }
+    if isIdent("wait") && peekAt(1).kind == TokenKind.Newline && nextLineWord(1, "on") {
+      return parseWaitMulti(next().line)   // wait alone on its line, then the on branches (spec 20.2.1)
+    }
+    if isIdent("wait") && waitStatementAhead() {
+      return parseWaitStatement(next().line)   // wait t as res { ... } timeout 1000 { ... } (spec 20.2.1): on is optional with one waitable
+    }
+    if isIdent("wait") && peekAt(1).line == cl() &&
+        (peekAt(1).kind == TokenKind.Ident || peekAt(1).kind == TokenKind.Int || peekAt(1).kind == TokenKind.Real ||
+          peekAt(1).kind == TokenKind.String) && !peekAt(2).isText("=") {
+      // wait delay, wait t timeout 500 (spec 20.2): a wait, not the declaration of a variable delay of a type wait
+      i32 startLine = cl()
+      Node expr = parseExpr()
+      if expr.kind == "Wait" && expr.children.len > 0 && expr.children[0].kind != "Call" {
+        // wait t timeout 50 [{ ... }] catch E { ... }: the statement form; without a block its clauses are on the same line
+        Node withClauses = Node("WaitOn", startLine)
+        for c in expr.children {
+          withClauses.share(c)
+        }
+        uns before = withClauses.children.len
+        parseWaitClauses(withClauses, withClauses.lastKind() == "TimeoutBlock")
+        if withClauses.children.len > before then return ->withClauses
+      }
+      endStatement(caseBody)
+      return wrap("ExprStmt", startLine, ->expr)
+    }
+    if noOwner && isIdent("atLibStart") && peekAt(1).isText("{") {
+      i32 startLine = next().line
+      return wrap("AtLibStart", startLine, parseBlock(""))   // the startup code of a library, in lib.df (spec 15.8)
+    }
+    if noOwner && isIdent("atLibEnd") && peekAt(1).isText("{") {
+      i32 endLine = next().line
+      return wrap("AtLibEnd", endLine, parseBlock(""))   // the end code of a library, in lib.df (spec 14.2, 15.8)
+    }
+    if dflibMode && noOwner && (isIdent("native") ||
+        isOp("[") && peekAt(1).kind == TokenKind.Ident && peekAt(2).isText("]") && peekAt(3).kind == TokenKind.Ident && peekAt(3).text == "native") {
+      return parseNative()
+    }
+    if bindingSyntax() && noOwner && isIdent("handle") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() {
+      return parseHandle()
+    }
+    if dflibMode && noOwner && isTargetBlock() {
+      return parseTargetBlock()
+    }
+    if isIdent("unsafe") && (peekAt(1).kind == TokenKind.Newline || peekAt(1).kind == TokenKind.Eof) {
+      return Node("FileUnsafe", next().line)   // unsafe alone on a line of the file header: the whole file is unsafe (spec 16.2, 12.1)
+    }
+    if isIdent("unsafe") && peekAt(1).isText("{") {
+      i32 unsafeLine = next().line
+      return wrap("Unsafe", unsafeLine, parseBlock(ownerName))   // unsafe { ... } (spec 12.1)
+    }
+    ModList mods = parseModifiers()
+    if dflibMode && noOwner && isVariableMapping() {
+      return withMods(parseVariableMapping(), mods)
+    }
+    if isOp("_") && peekAt(2).kind == TokenKind.Ident && peekAt(2).line == cl() {
+      checkUnderscoreName()   // _Texture2D t: the old weak marker
+    }
+    if isKw("fun") && !isFunTypeDecl() then return withMods(parseFun(), mods)
+    if isKw("class") then return withMods(parseClass(), mods)
+    if isKw("trait") then return withMods(parseTrait(), mods)
+    if isKw("enum") then return withMods(parseEnum(), mods)
+    // bitfield32 Name { Flag: bitPosition, ... } (spec 3.1.1)
+    if peek().kind == TokenKind.Ident && (peek().text == "bitfield8" || peek().text == "bitfield16" || peek().text == "bitfield32" ||
+        peek().text == "bitfield64") && peekAt(1).kind == TokenKind.Ident {
+      return withMods(parseEnum(), mods)
+    }
+    // struct Name { fields, methods }, struct<fixed> Name { ... } (spec 11.1.5); struct is a keyword only here
+    if isIdent("struct") && (peekAt(1).kind == TokenKind.Ident || peekAt(1).isText("<")) {
+      return withMods(parseStruct(), mods)
+    }
+    // Generic Name { type, type, Set }: a named set of types (spec 11.3.6)
+    if isIdent("Generic") && peekAt(1).kind == TokenKind.Ident && braceAhead(2) {
+      return withMods(parseGenericSet(), mods)
+    }
+    if !noOwner && isIdent(ownerName) && peekAt(1).isText("(") {
+      return withMods(parseConstructor(), mods)
+    }
+    // pos { r32 x, r32 y }: a field group of a class (spec 11.1.4.1)
+    if !noOwner && peek().kind == TokenKind.Ident && braceAhead(1) {
+      return withMods(parseFieldGroup(), mods)
+    }
+    // placeholder Item (inside a trait)
+    if isIdent("placeholder") && peekAt(1).kind == TokenKind.Ident {
+      Token after = peekAt(2)
+      if after.kind == TokenKind.Newline || after.kind == TokenKind.Eof || after.isText(";") || after.isText("}") {
+        skip()
+        Token name = next()
+        endStatement(caseBody)
+        return withMods(Node("Placeholder", name.line, name.text), mods)
+      }
+    }
+    if mods.words.len > 0 {
+      Node decl = parseSimple(!caseBody)
+      if decl.kind != "Decl" then throw SourceException("modifiers can only be applied to declarations", mods.line, mods.col)
+      endStatement(caseBody)
+      return withMods(->decl, mods)
+    }
+    if isOp("{") then return parseBlockStatement()
+    if peek().kind == TokenKind.Label {
+      Token l = next()
+      return Node("Label", l.line, l.text)
+    }
+    if peek().kind == TokenKind.Keyword {
+      string k = peek().text
+      if k == "namespace" then return parseNamespace()
+      if k == "import" then return parseImport()
+      if k == "alias" then return parseAlias()
+      if k == "if" then return parseIf()
+      if k == "while" then return parseWhile()
+      if k == "for" then return parseFor()
+      if k == "switch" then return parseSwitch()
+      if k == "jump" then return parseJump(caseBody)
+      if k == "break" then return parseBreak(caseBody)
+      if k == "continue" then return parseContinue(caseBody)
+      if k == "return" then return parseReturn(caseBody)
+      if k == "throw" then return parseThrow(caseBody)
+      if k == "catch" then return parseCatch(false)
+      if k == "atEnd" {
+        if peekAt(1).kind == TokenKind.Ident && peekAt(1).text == "of" then return parseAtEndOf()
+        return parseAtEnd()
+      }
+      if k == "enforce" && peekAt(1).kind == TokenKind.Ident &&
+          (peekAt(2).isText(",") || braceAhead(2) || peekAt(2).kind == TokenKind.Ident && peekAt(2).text == "timeout" ||
+            peekAt(2).isText(".") && peekAt(3).kind == TokenKind.Ident && peekAt(3).text == "take" && peekAt(4).isText("(") && enforceTakeBlock()) {
+        return parseEnforce()
+      }
+      // otherwise enforce <expression> as a statement (spec 7.2.6): parseSimple reads it
+    }
+    if isIdent("wait") && (peekAt(1).line != cl() || peekAt(1).kind == TokenKind.Newline || peekAt(1).kind == TokenKind.Eof ||
+        peekAt(1).kind == TokenKind.Op && (peekAt(1).text == "}" || peekAt(1).text == ";")) {
+      // a bare wait (spec 20.8): a checkpoint, it does not stop
+      Node bare = Node("Wait", next().line)
+      endStatement(caseBody)
+      return ->bare
+    }
+    Node simple = parseSimple(!caseBody)
+    endStatement(caseBody)
+    return ->simple
+  }
+
+  // wait t as ..., wait t { ...: after wait, a name (a.b.c) and then as, from or { on the same line (spec 20.2.1)
+  fun bool waitStatementAhead() {
+    Token first = peekAt(1)
+    if first.line != cl() || first.kind != TokenKind.Ident || first.text == "on" then return false
+    i32 at = 1
+    while peekAt(at + 1).isText(".") && peekAt(at + 2).kind == TokenKind.Ident {
+      at += 2
+    }
+    if peekAt(at + 1).isText("(") {
+      // wait t.getCount() as n { }: a call where a waitable is named, an error of parseWaitTarget (spec 20.2.1)
+      i32 depth = 0
+      while true {
+        at++
+        Token token = peekAt(at)
+        if token.kind == TokenKind.Eof || token.line != cl() then return false
+        if token.isText("(") {
+          depth++
+        } else if token.isText(")") {
+          depth--
+        }
+        if depth <= 0 then break
+      }
+    }
+    Token after = peekAt(at + 1)
+    return after.line == cl() && (after.isText("{") || isWord(after) && (after.text == "as" || after.text == "from"))
+  }
+
+  // the first word on the next lines (after skip tokens of this line) is word
+  fun bool nextLineWord(i32 skipCount, string word) {
+    i32 save = pos
+    for i in 0..skipCount {
+      skip()
+    }
+    skipNewlines()
+    bool found = isWord(peek()) && peek().text == word
+    pos = save
+    return found
+  }
+
+  // timeout <operand> on the next line: the clause of a wait, not a statement that uses a variable named timeout
+  fun bool timeoutClauseOnNextLine() {
+    i32 save = pos
+    skipNewlines()
+    TokenKind k = peekAt(1).kind
+    bool found = isIdent("timeout") && peekAt(1).line == cl() && (k == TokenKind.Int || k == TokenKind.Real || k == TokenKind.Ident)
+    pos = save
+    return found
+  }
+
+  // the waitable of a branch: a variable or an object, never a call (spec 20.2.1)
+  fun ->Node parseWaitTarget() {
+    bool savedBrace = noBrace
+    noBrace = true
+    i32 atLine = cl()
+    i32 atCol = cc()
+    Node target = parseUnary()
+    noBrace = savedBrace
+    if target.kind == "Call" {
+      throw SourceException("a wait names a variable or an object, not a call: make the promise first, then wait on it (spec 20.2.1)", atLine, atCol)
+    }
+    return ->target
+  }
+
+  // wait, then on its own lines: on x [, y] [from z] [as v] { ... } ..., then the clauses (spec 20.2.1); the word wait is read
+  fun ->Node parseWaitMulti(i32 startLine) {
+    Node multi = Node("WaitMulti", startLine)
+    while nextLineWord(0, "on") {
+      skipNewlines()
+      Token on = next()
+      Node branch = Node("WaitBranch", on.line)
+      branch.add(parseWaitTarget())
+      while acceptOp(",") {
+        branch.add(parseWaitTarget())
+      }
+      if isWord(peek()) && peek().text == "from" {
+        Token word = next()
+        branch.add(wrap("From", word.line, parseWaitTarget()))
+      }
+      if isWord(peek()) && peek().text == "as" {
+        skip()
+        branch.text = expectIdent().text
+      }
+      branch.add(parseBlock(""))
+      multi.add(->branch)
+    }
+    parseWaitClauses(multi, true)
+    return ->multi
+  }
+
+  // the clauses of a wait (spec 20.2.1): timeout t [{ ... }], catch E [ex] [on x], atEnd, default; after a closing brace they can be on the
+  // next line (14.2)
+  fun parseWaitClauses(&Node wait, bool afterBraceStart) {
+    bool afterBrace = afterBraceStart
+    while true {
+      bool here = !isNewline()
+      if here && isIdent("timeout") || afterBrace && timeoutClauseOnNextLine() {
+        skipNewlines()
+        Token word = next()
+        bool savedBrace = noBrace
+        noBrace = true
+        wait.add(wrap("Timeout", word.line, parseTimeoutOperand()))
+        noBrace = savedBrace
+        afterBrace = isOp("{") && cl() == word.line
+        if afterBrace {
+          wait.add(wrap("TimeoutBlock", cl(), parseBlock("")))
+        }
+        continue
+      }
+      if (here || afterBrace) && peekEnforceClause() {
+        i32 save = pos
+        skipNewlines()
+        if peek().text == "null" || peek().text == "lockfail" {
+          pos = save
+          return
+        }
+        parseOneEnforceClause(&wait)
+        afterBrace = true
+        continue
+      }
+      return
+    }
+  }
+
+  // wait [on] x [from y] [as v] [{ ... }] [timeout t [{ ... }]] (spec 20.2.1); the word wait is read, on too
+  fun ->Node parseWaitStatement(i32 startLine) {
+    bool savedBrace = noBrace
+    Node waitOn = Node("WaitOn", startLine)
+    waitOn.add(parseWaitTarget())
+    if isWord(peek()) && peek().text == "from" {
+      Token word = next()
+      noBrace = true
+      waitOn.add(wrap("From", word.line, parseUnary()))
+      noBrace = savedBrace
+    }
+    if isWord(peek()) && peek().text == "as" {
+      skip()
+      waitOn.text = expectIdent().text
+    }
+    if isOp("{") {
+      waitOn.add(parseBlock(""))
+      if !isNewline() || timeoutClauseOnNextLine() {
+        skipNewlines()   // } then timeout ... on the next line belongs to the wait, as atEnd (spec 20.2.1, 14.2)
+      }
+    }
+    parseWaitClauses(&waitOn, waitOn.lastKind() == "Block")
+    return ->waitOn
+  }
+
+  fun ->Node parseBlock(string ownerName) {
+    skipNewlines()
+    Token open = expectOp("{")
+    Node block = Node("Block", open.line)
+    i32 openLine = open.line
+    i32 openCol = open.col
+    bool saved = noBrace
+    noBrace = false
+    skipTerminators()
+    while !isOp("}") {
+      if atEof() then throw SourceException("unclosed '{'", openLine, openCol)
+      block.add(parseStatement(ownerName, false))
+      skipTerminators()
+    }
+    skip()
+    noBrace = saved
+    return ->block
+  }
+
+  // { ... } or { ... } while cond
+  fun ->Node parseBlockStatement() {
+    Node block = parseBlock("")
+    if isKw("while") {
+      Token w = next()
+      Node node = Node("DoWhile", w.line)
+      node.add(->block)
+      node.add(parseCondition())
+      endStatement(false)
+      return ->node
+    }
+    return ->block
+  }
+
+  fun ->Node parseCondition() {
+    bool saved = noBrace
+    noBrace = true
+    Node e = parseExpr()
+    noBrace = saved
+    return ->e
+  }
+
+  fun bool peekElse() {
+    i32 save = pos
+    skipNewlines()
+    bool found = isKw("else")
+    pos = save
+    return found
+  }
+
+  fun bool acceptElse() {
+    if !peekElse() then return false
+    skipNewlines()
+    skip()
+    return true
+  }
+
+  // namespace a.b.c   |   namespace local
+  fun ->Node parseNamespace() {
+    i32 line = next().line
+    string name = parseQualifiedName(true)
+    endStatement(false)
+    if name == "local" then return Node("NamespaceLocal", line)
+    return Node("Namespace", line, name)
+  }
+
+  // [stdcall] native i32 MessageBoxW(Window owner, *u16 text) (spec 22): a C function of the library, no body; with no result type it returns
+  // nothing (native CoTaskMemFree(CoMem p)). It is a Fun with the modifier extern and a Native child (the calling convention, if written)
+  fun ->Node parseNative() {
+    string? convention = null
+    if acceptOp("[") {
+      convention = expectIdent().text
+      expect("]")
+    }
+    i32 wordLine = next().line
+    Node rets = Node("Returns", wordLine)
+    if !(peek().kind == TokenKind.Ident && peekAt(1).isText("(")) {
+      rets.add(parseType(false))
+    }
+    Token name = expectIdent()
+    Node node = Node("Fun", name.line, name.text)
+    node.add(Node("Mods", wordLine, "extern"))
+    if rets.children.len > 0 then node.add(->rets)
+    node.add(parseParams())
+    node.add(Node("NoBody", name.line))
+    node.add(Node("Native", wordLine, convention))
+    endStatement(false)
+    return ->node
+  }
+
+  // linux-x64, osx-arm64 { ... } | *-x64 { ... } | linux-* { ... } (spec 22): the items of some targets
+  fun bool isTargetBlock() {
+    return (peek().kind == TokenKind.Ident || isOp("*")) && peekAt(1).isText("-") && (peekAt(2).kind == TokenKind.Ident || peekAt(2).isText("*")) &&
+      peekAt(1).line == cl() && peekAt(2).line == cl()
+  }
+
+  fun ->Node parseTargetBlock() {
+    i32 startLine = cl()
+    string patterns = ""
+    while true {
+      string system = ""
+      if isOp("*") {
+        system = next().text
+      } else {
+        system = expectIdent().text
+      }
+      expect("-")
+      string cpu = ""
+      if isOp("*") {
+        cpu = next().text
+      } else {
+        cpu = expectIdent().text
+      }
+      if patterns.len > 0 then patterns += ","
+      patterns += system + "-" + cpu
+      if !acceptOp(",") then break
+    }
+    Node node = Node("TargetBlock", startLine, patterns)
+    node.add(parseBlock(""))
+    return ->node
+  }
+
+  // i32 total -> native i32 total | &i32 shared -> native i32 shared | i32 timezone -> _get_timezone(=timezone) (spec 22): a C variable
+  fun bool isVariableMapping() {
+    i32 at = 0
+    if isOp("&") then at = 1
+    return isWord(peekAt(at)) && peekAt(at + 1).kind == TokenKind.Ident && peekAt(at + 2).isText("->")
+  }
+
+  fun ->Node parseVariableMapping() {
+    bool writable = acceptOp("&")
+    Node type = parseType(false)
+    Token name = expectIdent()
+    Token arrow = expectOp("->")
+    i32 arrowLine = arrow.line
+    i32 arrowCol = arrow.col
+    Node node = Node("VarMapping", name.line, name.text)
+    node.add(->type)
+    if writable then node.add(Node("ReadWrite", name.line))
+    if isIdent("native") {
+      skip()
+      Node cType = parseType(false)
+      Token symbol = expectIdent()
+      Node nativeVar = Node("NativeVar", symbol.line, symbol.text)
+      nativeVar.add(->cType)
+      node.add(->nativeVar)
+      endStatement(false)
+      return ->node
+    }
+    if writable then throw SourceException("a variable read through a function is read-only: write it without & (spec 22)", arrowLine, arrowCol)
+    node.add(Node("Mapping", arrowLine))
+    if isOp("{") {
+      node.add(parseBlock(""))
+    } else {
+      node.add(wrap("Block", arrowLine, parseStatement("", false)))
+    }
+    return ->node
+  }
+
+  // handle Db addr | handle File i32 invalid -1 (spec 22): a C handle, a type of the program
+  fun ->Node parseHandle() {
+    i32 wordLine = next().line
+    Token name = expectIdent()
+    i32 nameLine = name.line
+    Node node = Node("Handle", nameLine, name.text)
+    node.add(Node("Mods", wordLine, "public"))
+    if isIdent("struct") && peekAt(1).isText("{") {
+      throw SourceException("a handle made of a struct (handle T struct { ... }) is not built yet (spec 22)" + found(), cl(), cc())
+    }
+    node.add(parseType(false))
+    if isIdent("invalid") && cl() == nameLine {
+      i32 invalidLine = next().line
+      node.add(wrap("Invalid", invalidLine, parseExpr()))
+    }
+    endStatement(false)
+    return ->node
+  }
+
+  // import lib zlib | import lib static zlib 2.0beta (spec 22): a C library, its .dflib and its binaries
+  fun ->Node parseImportLib(i32 tLine) {
+    skip()   // lib
+    Node node = Node("ImportLib", tLine)
+    if cl() == tLine && (isKw("static") || isIdent("dynamic")) && isWord(peekAt(1)) && peekAt(1).line == tLine {
+      i32 kindLine = cl()
+      node.add(Node("LibKind", kindLine, next().text))
+    }
+    node.text = expectIdent().text
+    string version = ""
+    while !isNewline() && !atEof() && !isOp(";") && cl() == tLine {
+      version += next().text   // 1.2.3, 2.0beta: the tokens as written, without spaces
+    }
+    if version.len > 0 then node.add(Node("LibVersion", tLine, version))
+    endStatement(false)
+    return ->node
+  }
+
+  // import a.b.c   |   import Root.Console   |   import gfx, Root.Math (spec 16.2): one Import node per path
+  fun ->Node parseImport() {
+    i32 tLine = next().line
+    if isIdent("lib") && peekAt(1).line == tLine && isWord(peekAt(1)) then return parseImportLib(tLine)
+    Node first = Node("Import", tLine, parseQualifiedName(true))
+    if !isOp(",") {
+      endStatement(false)
+      return ->first
+    }
+    Node group = Node("ImportGroup", tLine)
+    group.add(->first)
+    while acceptOp(",") {
+      group.add(Node("Import", tLine, parseQualifiedName(true)))
+    }
+    endStatement(false)
+    return ->group
+  }
+
+  // alias Root as r   |   alias u8 as byte8   |   alias Root.Console.Log as log
+  fun ->Node parseAlias() {
+    skip()
+    i32 startLine = cl()
+    // alias [stdcall] fun i64(Hwnd, u32) as WndProc (spec 22): a function type, the type of a callback; the convention only in a .dflib
+    if isKw("fun") || isOp("[") && peekAt(1).kind == TokenKind.Ident && peekAt(2).isText("]") {
+      string? convention = null
+      if acceptOp("[") {
+        Token conv = expectIdent()
+        if !bindingSyntax() then throw SourceException("a calling convention is written only in a .dfbind, on a native or a callback type (spec 22)", conv.line, conv.col)
+        convention = conv.text
+        expect("]")
+      }
+      if !isKw("fun") then throw SourceException("expected a function type after the calling convention: alias [stdcall] fun i32(i32) as Name (spec 22)" + found(), cl(), cc())
+      Node funType = parseType(false)
+      if !isKw("as") then throw SourceException("expected 'as' in alias" + found(), cl(), cc())
+      skip()
+      Token aliasName = expectIdent()
+      Node funAlias = Node("Alias", aliasName.line, aliasName.text)
+      funAlias.add(->funType)
+      if bindingSyntax() then funAlias.add(Node("Native", startLine, convention))   // the library convention fills it when none is written
+      endStatement(false)
+      return ->funAlias
+    }
+    i32 beforeOriginal = pos
+    string original = parseQualifiedName(false)
+    Node originalType = Node("Type", startLine, original)
+    if isOp("<") {
+      pos = beforeOriginal
+      originalType = parseType(false)   // alias Source<string> as SourceString: a copy of a generic (spec 16)
+    }
+    if !isKw("as") then throw SourceException("expected 'as' in alias" + found(), cl(), cc())
+    skip()
+    Token name = expectIdent()
+    Node node = Node("Alias", name.line, name.text)
+    node.add(->originalType)
+    endStatement(false)
+    return ->node
+  }
+
+  // if c { } else { }   |   if c then statement   (same line, no else)
+  fun ->Node parseIf() {
+    i32 tLine = next().line
+    Node cond = parseCondition()
+    if isKw("then") {
+      Token thenTok = next()
+      i32 thenLine = thenTok.line
+      i32 thenCol = thenTok.col
+      if cl() != thenLine || isNewline() || atEof() then throw SourceException("the statement after 'then' must be on the same line", thenLine, thenCol)
+      if isOp("{") then throw SourceException("'then' takes a single statement; use 'if cond { }' for blocks" + found(), cl(), cc())
+      Node body = parseStatement("", false)
+      if peekElse() then throw SourceException("'if ... then' cannot have 'else'; use braces", thenLine, thenCol)
+      Node ifThen = Node("IfThen", tLine)
+      ifThen.add(->cond)
+      ifThen.add(->body)
+      return ->ifThen
+    }
+    Node node = Node("If", tLine)
+    node.add(->cond)
+    node.add(parseBlock(""))
+    if acceptElse() {
+      Node els = Node("Else", tLine)
+      if isKw("if") {
+        els.add(parseIf())
+      } else {
+        els.add(parseBlock(""))
+      }
+      node.add(->els)
+    }
+    return ->node
+  }
+
+  fun ->Node parseWhile() {
+    Node node = Node("While", next().line)
+    node.add(parseCondition())
+    node.add(parseBlock(""))
+    return ->node
+  }
+
+  // for u8 i = 0..10 step i += 2 { }   |   for char c in s { }   |   for key in list.keys { }
+  fun ->Node parseFor() {
+    i32 tLine = next().line
+    Node node = Node("For", tLine)
+    bool saved = noBrace
+    noBrace = true
+    if peek().kind == TokenKind.Ident && (peekAt(1).isText("in") || peekAt(1).isText("=")) {
+      // for i = 0..10: the type comes from the ends of the range, as with var (spec 10)
+      Token n = next()
+      node.add(Node("Var", n.line, n.text))
+    } else if isOp("(") {
+      // for (string key, i32 value) in m: the items of each tuple go into separate variables (spec 6.4)
+      node.add(parseForDestructure(false, 0, true, null))
+    } else if isIdent("var") && peekAt(1).isText("(") {
+      // for var (key, value) in m: every variable takes its type from the item
+      i32 varLine = next().line
+      node.add(parseForDestructure(true, varLine, true, null))
+    } else if isIdent("var") && peekAt(1).kind == TokenKind.Ident && peekAt(2).isText(",") {
+      // for var key, value in m: the same without the parentheses
+      i32 varLine = next().line
+      node.add(parseForDestructure(true, varLine, false, null))
+    } else if peek().kind == TokenKind.Ident && peekAt(1).isText(",") {
+      // for key, value in m: names only, without the parentheses
+      node.add(parseForDestructure(false, 0, false, null))
+    } else {
+      checkOldMarker()
+      // for &Task task in tasks: a read/write borrow of each item (spec 6.4)
+      bool writable = isOp("&") && !peekAt(1).isText("@") && !peekAt(1).isText("%") && !peekAt(1).isText("*") && acceptOp("&")
+      bool counted = !writable && isCountedMarker()   // for @Dog dog in pack (spec 12.7): the same as for var dog in pack
+      if counted then skip()
+      Node type = parseType(true)
+      Token n = expectIdent()
+      string kind = "Var"
+      if writable then kind = "WritableVar"
+      Node loopVar = Node(kind, n.line, n.text)
+      loopVar.add(->type)
+      if !counted && isOp(",") {
+        // for i32 a, string b in c: several variables without the parentheses, as with several results (spec 6.4)
+        Node list = Node("Destructure", n.line)
+        list.add(->loopVar)
+        skip()
+        node.add(parseForDestructure(false, 0, false, ->list))
+      } else {
+        if counted then loopVar.add(Node("Counted", n.line))
+        node.add(->loopVar)
+      }
+    }
+    if isKw("in") {
+      i32 inLine = next().line
+      node.add(wrap("In", inLine, parseExpr()))
+    } else {
+      Token eq = expectOp("=")
+      node.add(wrap("From", eq.line, parseExpr()))
+      if isKw("step") {
+        i32 stepLine = next().line
+        node.add(wrap("Step", stepLine, parseSimple(false)))
+      }
+    }
+    noBrace = saved
+    node.add(parseBlock(""))
+    return ->node
+  }
+
+  // (type name, &type name, name, ...) of a for header: a Destructure node with one Var per name (WritableVar for &); a Var without a type
+  // takes the type var (sharedVar, the line of the word var) or none
+  fun ->Node parseForDestructure(bool sharedVar, i32 varLine, bool parens, ->Node started) {
+    Node list = ->started
+    if list == null {
+      i32 listLine = cl()
+      if parens then listLine = expectOp("(").line
+      list = Node("Destructure", listLine)
+    }
+    while true {
+      checkOldMarker()
+      bool writable = acceptOp("&")
+      Node type = null
+      if !(peek().kind == TokenKind.Ident && (peekAt(1).isText(",") || peekAt(1).isText(")") || !parens && peekAt(1).isText("in"))) {
+        if sharedVar then throw SourceException("for var (a, b): the names take their types from the items, so no type is written inside" + found(), cl(), cc())
+        type = parseType(true)
+      }
+      Token name = expectIdent()
+      string kind = "Var"
+      if writable then kind = "WritableVar"
+      Node item = Node(kind, name.line, name.text)
+      if type != null {
+        item.add(->type)
+      } else if sharedVar {
+        item.add(Node("Type", varLine, "var"))
+      }
+      list.add(->item)
+      if !acceptOp(",") then break
+    }
+    if parens then expect(")")
+    return ->list
+  }
+
+  // switch val { 1: a, 2: b \n 3, 4, 5: { ... } \n default: c }
+  fun ->Node parseSwitch() {
+    i32 tLine = next().line
+    bool savedSubject = switchSubject
+    switchSubject = true
+    Node subject = parseCondition()
+    switchSubject = savedSubject
+    if isKw("is") && peekAt(1).isText("?") then return parseTypeSwitchStatement(tLine, ->subject)
+    Node node = Node("Switch", tLine)
+    node.add(->subject)
+    skipNewlines()
+    Token open = expectOp("{")
+    i32 openLine = open.line
+    i32 openCol = open.col
+    bool saved = noBrace
+    noBrace = false
+    skipSeparators()
+    while !isOp("}") {
+      if atEof() then throw SourceException("unclosed switch", openLine, openCol)
+      Node c = Node("Case", cl())
+      if isKw("default") {
+        c.add(Node("Default", next().line))
+      } else {
+        c.add(parseExpr())
+        while acceptOp(",") {
+          skipNewlines()
+          c.add(parseExpr())
+        }
+      }
+      Token colon = expectOp(":")
+      i32 colonLine = colon.line
+      if isOp("{") {
+        c.add(parseBlock(""))
+      } else if cl() != colonLine {
+        c.add(parseCaseLines(colonLine, false))
+      } else {
+        c.add(parseStatement("", true))
+      }
+      node.add(->c)
+      skipSeparators()
+    }
+    skip()
+    noBrace = saved
+    return ->node
+  }
+
+  // switch value is ? { Type name: ..., Type, Type: { ... } \n default: ... } (spec 11.3.7): the bodies are the ones of switch
+  fun ->Node parseTypeSwitchStatement(i32 tLine, ->Node subject) {
+    skip()
+    skip()
+    Node node = Node("TypeSwitchStmt", tLine)
+    node.add(->subject)
+    Token open = expectOp("{")
+    i32 openLine = open.line
+    i32 openCol = open.col
+    bool saved = noBrace
+    noBrace = false
+    skipSeparators()
+    while !isOp("}") {
+      if atEof() then throw SourceException("unclosed switch", openLine, openCol)
+      Node arm = Node("Case", cl())
+      Node labels = Node("Values", cl())
+      while true {
+        if isKw("default") {
+          labels.add(Node("Default", next().line))
+        } else {
+          labels.add(parseType(false))
+        }
+        if peek().kind == TokenKind.Ident && peekAt(1).isText(":") {
+          arm.text = next().text   // Dog x: the object as that type
+        }
+        if !acceptOp(",") then break
+        skipNewlines()
+      }
+      Token colon = expectOp(":")
+      i32 colonLine = colon.line
+      arm.add(->labels)
+      if isOp("{") {
+        arm.add(parseBlock(""))
+      } else if cl() != colonLine {
+        arm.add(parseCaseLines(colonLine, true))
+      } else {
+        arm.add(parseStatement("", true))
+      }
+      node.add(->arm)
+      skipSeparators()
+    }
+    skip()
+    noBrace = saved
+    if node.children.len < 2 then throw SourceException("a type switch needs at least one case", openLine, openCol)
+    return ->node
+  }
+
+  // "default:", "Type name:" or "Type, Type, ...:" ahead
+  fun bool atTypeCaseLabel() {
+    if isKw("default") then return peekAt(1).isText(":")
+    i32 save = pos
+    bool saved = noBrace
+    bool found = false
+    {
+      while true {
+        Node type = parseType(false)
+        if peek().kind == TokenKind.Ident && peekAt(1).isText(":") then skip()
+        if !acceptOp(",") {
+          found = isOp(":")
+          break
+        }
+        skipNewlines()
+      }
+      catch SourceException { }
+    }
+    pos = save
+    noBrace = saved
+    return found
+  }
+
+  // case body on the following lines, up to the next case or the end of the switch
+  fun ->Node parseCaseLines(i32 colonLine, bool types) {
+    Node block = Node("Block", colonLine)
+    skipTerminators()
+    while !isOp("}") && !atEof() {
+      if types {
+        if atTypeCaseLabel() then break
+      } else {
+        if atCaseLabel() then break
+      }
+      block.add(parseStatement("", false))
+      skipTerminators()
+    }
+    return ->block
+  }
+
+  // "default:" or "value, value, ...:" ahead
+  fun bool atCaseLabel() {
+    if isKw("default") then return peekAt(1).isText(":")
+    i32 save = pos
+    bool saved = noBrace
+    bool found = false
+    {
+      Node first = parseExpr()
+      while acceptOp(",") {
+        skipNewlines()
+        Node more = parseExpr()
+      }
+      found = isOp(":")
+      catch SourceException { }
+    }
+    pos = save
+    noBrace = saved
+    return found
+  }
+
+  // jump name | jump #label# | jump default | jump <case value>
+  fun ->Node parseJump(bool caseBody) {
+    i32 tLine = next().line
+    Node node = Node("Jump", tLine)
+    if peek().kind == TokenKind.Label {
+      Token l = next()
+      node.add(Node("Label", l.line, l.text))
+    } else if isKw("default") {
+      node.add(Node("Default", next().line))
+    } else if peek().kind == TokenKind.Ident {
+      Token n = next()
+      node.add(Node("Target", n.line, n.text))
+    } else {
+      i32 valueLine = cl()
+      node.add(wrap("CaseValue", valueLine, parseUnary()))
+    }
+    endStatement(caseBody)
+    return ->node
+  }
+
+  // break | break Label | break #Label#
+  fun ->Node parseBreak(bool caseBody) {
+    i32 tLine = next().line
+    Node node = Node("Break", tLine)
+    if cl() == tLine && (peek().kind == TokenKind.Ident || peek().kind == TokenKind.Label) {
+      node.text = next().text
+    }
+    endStatement(caseBody)
+    return ->node
+  }
+
+  fun ->Node parseContinue(bool caseBody) {
+    i32 tLine = next().line
+    if cl() == tLine && (peek().kind == TokenKind.Ident || peek().kind == TokenKind.Label) {
+      throw SourceException("'continue' takes no label; use 'jump'" + found(), cl(), cc())
+    }
+    endStatement(caseBody)
+    return Node("Continue", tLine)
+  }
+
+  fun ->Node parseTimeoutOperand() {
+    bool saved = inTimeout
+    inTimeout = true
+    Node operand = parseUnary()
+    inTimeout = saved
+    return ->operand
+    catch all ex {
+      inTimeout = saved
+      throw ex
+    }
+  }
+
+  fun ->Node parseReturn(bool caseBody) {
+    Token t = next()
+    i32 tLine = t.line
+    string kind = "Return"
+    // return! val and return? val (spec 20.1): the mark is written against return; return !flag is a negation
+    if peek().kind == TokenKind.Op && (peek().text == "!" || peek().text == "?") && cl() == tLine && cc() == t.col + (i32)t.text.len {
+      if next().text == "!" {
+        kind = "ReturnHold"
+      } else {
+        kind = "ReturnPost"
+      }
+    }
+    Node node = Node(kind, tLine)
+    bool empty = isNewline() || isOp(";") || isOp("}") || atEof() || (caseBody && isOp(","))
+    if !empty {
+      node.add(parseExpr())
+      while !caseBody && acceptOp(",") {
+        node.add(parseExpr())
+      }
+    }
+    endStatement(caseBody)
+    return ->node
+  }
+
+  // throw Exception("msg")   |   throw Panic(3)
+  fun ->Node parseThrow(bool caseBody) {
+    i32 tLine = next().line
+    Node node = wrap("Throw", tLine, parseExpr())
+    endStatement(caseBody)
+    return ->node
+  }
+
+  fun bool onFollows() {
+    return isIdent("on") && peekAt(1).kind == TokenKind.Ident
+  }
+
+  // catch { }   |   catch Exception { }   |   catch OverflowException ex { }   |   catch all ex { }   |   catch my.lib.Err e { }
+  // in an enforce also: catch E [ex] on a, b { } (spec 7.2)
+  fun ->Node parseCatch(bool inEnforce) {
+    i32 tLine = next().line
+    Node node = Node("Catch", tLine)
+    if peek().kind == TokenKind.Ident {
+      i32 startLine = cl()
+      string first = parseQualifiedName(false)
+      if peek().kind == TokenKind.Ident && !onFollows() {
+        node.text = next().text
+        node.add(Node("Type", startLine, first))
+      } else {
+        if first.indexOf('.') >= 0 then throw SourceException("expected the exception variable name" + found(), cl(), cc())
+        node.text = first
+      }
+    }
+    if onFollows() {
+      if !inEnforce then throw SourceException("catch ... on is a clause of an enforce (spec 7.2): it lists the variables of the enforce" + found(), cl(), cc())
+      node.add(parseOnList())
+    }
+    node.add(parseBlock(""))
+    return ->node
+  }
+
+  fun ->Node parseAtEnd() {
+    i32 tLine = next().line
+    return wrap("AtEnd", tLine, parseBlock(""))
+  }
+
+  // atEnd of a, b { }: code tied to the listed variables (spec 14.2, form 1)
+  fun ->Node parseAtEndOf() {
+    i32 tLine = next().line
+    skip()   // of
+    Node node = Node("AtEndOf", tLine)
+    while true {
+      Token name = expectIdent()
+      node.add(Node("Name", name.line, name.text))
+      if !acceptOp(",") then break
+    }
+    node.add(parseBlock(""))
+    return ->node
+  }
+
+  // enforce a, b { } else { }   |   enforce a, b { } null [on a] { } lockfail [on b] { } atEnd { } catch E [ex] [on a, b] { } ... (spec 7.2)
+  // The clauses become children after the block: EnforceNull and EnforceLockFail (with an On child when they list variables), Catch,
+  // and AtEnd with the text "enforce". else is valid only alone.
+  // enforce pool.take(10) { (a semaphore, spec 20.14), not the enforce expression enforce list.take(3): a block follows the call
+  fun bool enforceTakeBlock() {
+    i32 depth = 0
+    i32 at = pos + 5   // past enforce name . take (
+    while at <= last {
+      Token t = toks[at]
+      if t.isText("(") {
+        depth++
+      } else if t.isText(")") {
+        if depth == 0 {
+          if at + 1 > last then return false
+          Token after = toks[at + 1]
+          return after.isText("{") || after.kind == TokenKind.Ident && after.text == "timeout" || after.isText(",")
+        }
+        depth--
+      } else if t.kind == TokenKind.Newline || t.kind == TokenKind.Eof {
+        return false
+      }
+      at++
+    }
+    return false
+  }
+
+  fun ->Node parseEnforce() {
+    i32 tLine = next().line
+    Node node = Node("Enforce", tLine)
+    while true {
+      Token n = expectIdent()
+      Node name = Node("Name", n.line, n.text)
+      if isOp(".") && peekAt(1).kind == TokenKind.Ident && peekAt(1).text == "take" && peekAt(2).isText("(") {
+        // enforce pool.take(10) { }: several permits of a semaphore (spec 20.14)
+        skip()
+        i32 takeLine = next().line
+        skip()
+        name.add(wrap("Take", takeLine, parseExpr()))
+        expect(")")
+      }
+      if isIdent("timeout") {
+        // enforce p timeout 500: the longest wait for the lock of p (spec 7.2.1)
+        i32 wordLine = next().line
+        bool savedBrace = noBrace
+        noBrace = true
+        name.add(wrap("Timeout", wordLine, parseTimeoutOperand()))
+        noBrace = savedBrace
+      }
+      node.add(->name)
+      if !acceptOp(",") then break
+    }
+    node.add(parseBlock(""))
+    if acceptElse() {
+      node.add(wrap("Else", tLine, parseBlock("")))
+    }
+    parseEnforceClauses(&node)
+    return ->node
+  }
+
+  // the clauses after an enforce block or an enforce expression (spec 7.2.1): EnforceNull, EnforceLockFail, Catch, AtEnd "enforce",
+  // EnforceDefault (at most one)
+  fun parseEnforceClauses(&Node node) {
+    bool hasElse = node.hasKind("Else")
+    while peekEnforceClause() {
+      skipNewlines()
+      if hasElse then throw SourceException("else is valid only when the enforce has no other clause (spec 7.2.1)" + found(), cl(), cc())
+      parseOneEnforceClause(&node)
+    }
+    if peekElse() then throw SourceException("else is valid only when the enforce has no other clause (spec 7.2.1)" + found(), cl(), cc())
+  }
+
+  fun parseOneEnforceClause(&Node node) {
+    if isKw("catch") {
+      node.add(parseCatch(true))
+      return
+    }
+    Token c = next()
+    i32 cLine = c.line
+    string word = c.text
+    if word == "default" {
+      if node.hasKind("EnforceDefault") then throw SourceException("an enforce has at most one default (spec 7.2.1)" + found(), cl(), cc())
+      node.add(wrap("EnforceDefault", cLine, parseBlock("")))
+    } else if word == "atEnd" {
+      Node atEndBlock = Node("AtEnd", cLine, "enforce")
+      atEndBlock.add(parseBlock(""))
+      node.add(->atEndBlock)
+    } else {
+      string kind = "EnforceLockFail"
+      if word == "null" then kind = "EnforceNull"
+      Node clause = Node(kind, cLine)
+      if isIdent("on") then clause.add(parseOnList())
+      clause.add(parseBlock(""))
+      node.add(->clause)
+    }
+  }
+
+  // the next token, past the line breaks, starts a clause of an enforce: null [on], lockfail [on], catch, atEnd {
+  fun bool peekEnforceClause() {
+    i32 at = pos
+    while toks[at].kind == TokenKind.Newline {
+      at++
+    }
+    Token first = toks[at]
+    i32 secondAt = at + 1
+    if secondAt > last then secondAt = last
+    Token second = toks[secondAt]
+    bool opensOrOn = second.isText("{") || second.kind == TokenKind.Ident && second.text == "on"
+    if first.kind == TokenKind.Keyword {
+      return first.text == "catch" || (first.text == "atEnd" || first.text == "default") && second.isText("{") || first.text == "null" && opensOrOn
+    }
+    return first.kind == TokenKind.Ident && first.text == "lockfail" && opensOrOn
+  }
+
+  // on a, b: the variables of an enforce that a clause is about
+  fun ->Node parseOnList() {
+    Node on = Node("On", next().line)
+    while true {
+      Token n = expectIdent()
+      on.add(Node("Name", n.line, n.text))
+      if !acceptOp(",") then break
+    }
+    return ->on
+  }
+
+  // Declaration, multiple assignment, assignment or expression
+  fun ->Node parseSimple(bool allowMulti) {
+    i32 startLine = cl()
+    i32 startCol = cc()
+    Node first = parseTarget()
+
+    // a, b = b, a   |   i32 id, string name = getUser()
+    if allowMulti && isOp(",") {
+      Node targets = Node("Targets", startLine)
+      targets.add(->first)
+      while acceptOp(",") {
+        targets.add(parseTarget())
+      }
+      Token eq = expectOp("=")
+      i32 eqLine = eq.line
+      skipNewlines()
+      Node values = Node("Values", eqLine)
+      values.add(parseExpr())
+      while acceptOp(",") {
+        skipNewlines()
+        values.add(parseExpr())
+      }
+      Node multi = Node("MultiAssign", eqLine)
+      multi.add(->targets)
+      multi.add(->values)
+      return ->multi
+    }
+
+    if first.kind == "Decl" {
+      if classMember && braceAhead(0) {
+        skipNewlines()   // the accessor block on the next line (spec 11.1.4)
+        parseAccessors(&first)
+      }
+      if isOp("_=") then throw SourceException("'_=' is removed: a weak reference is made by a weak variable, %Dog w = first (spec 12.7)" + found(), cl(), cc())
+      if isOp("=") {
+        i32 opLine = next().line
+        skipNewlines()
+        Node value = parseExpr()
+        if isIdent("timeout") && pos > 0 && cl() == toks[pos - 1].line && first.hasKind("Counted") && value.kind != "CountedOf" {
+          // &@Player p = Player() timeout 100: the default wait for the lock of the new object (spec 12.7), as @Player() timeout 100
+          i32 timeoutLine = next().line
+          Node counted = Node("CountedOf", timeoutLine)
+          counted.add(->value)
+          counted.add(wrap("Timeout", timeoutLine, parseTimeoutOperand()))
+          value = ->counted
+        }
+        first.add(wrap("Init", opLine, ->value))
+      }
+      if isIdent("timeout") && pos > 0 && cl() == toks[pos - 1].line {
+        // mutex i32 counter = 0 timeout 1000 (spec 20.13)
+        i32 timeoutLine = next().line
+        first.add(wrap("Timeout", timeoutLine, parseTimeoutOperand()))
+      }
+      return ->first
+    }
+
+    string opText = ""
+    if peekCompoundGt() == ">>=" {
+      opText = ">>="
+    } else if peek().kind == TokenKind.Op && assignOps.has(peek().text) {
+      opText = peek().text
+    }
+    if opText == "_=" then throw SourceException("'_=' is removed: a weak reference is assigned with =, w = %first (spec 12.7)" + found(), cl(), cc())
+    if opText != "" {
+      i32 opLine = next().line
+      if opText == ">>=" then skip()
+      skipNewlines()
+      Node assign = Node("Assign", opLine, opText)
+      assign.add(->first)
+      assign.add(parseExpr())
+      return ->assign
+    }
+
+    if first.kind == "Discard" then throw SourceException("'_' alone is only valid as an assignment target", startLine, startCol)
+    if first.kind == "Tuple" || first.kind == "List" || first.kind == "Map" || first.kind == "MapLit" {
+      // valid only as the single expression of a function body, its result (spec 13): the compiler decides
+      Node literal = Node("ExprStmt", startLine, "literal")
+      literal.add(->first)
+      return ->literal
+    }
+    return wrap("ExprStmt", startLine, ->first)
+  }
+
+  // One target: "_" (discard), "Type name" (new variable), or an expression
+  fun ->Node parseTarget() {
+    if isOp("_") && !startsOperand(peekAt(1)) then return Node("Discard", next().line)
+    Node decl = tryParseDecl()
+    if decl != null then return ->decl
+    return parseExpr()
+  }
+
+  // Speculative: "Type name" followed by '=', '_=', ',', or end of statement; null (nothing consumed) otherwise
+  fun ->Node tryParseDecl() {
+    // %Texture2D texture: a weak reference (spec 12); the '%' touches the type
+    checkOldMarker()
+    // &Dog dog: a read/write lend (a target of several results, bool here, &Dog dog = m.tryGet(k), spec 6.6, 13.1.1)
+    bool plainReadWrite = isOp("&") && peekAt(1).kind == TokenKind.Ident
+    bool readWrite = isReadWriteMarker("@") || isReadWriteMarker("%") || plainReadWrite   // &@Dog first, &%Dog watcher: read/write (spec 12.7)
+    bool weak = false
+    bool counted = false
+    if readWrite && !plainReadWrite {
+      weak = peekAt(1).isText("%")
+      counted = peekAt(1).isText("@")
+    } else {
+      weak = isWeakMarker()
+      counted = isCountedMarker()   // @Dog first: a counted object (spec 12.7)
+    }
+    bool startsType = weak || counted || plainReadWrite || peek().kind == TokenKind.Ident || isOp("(") || isOp("*") ||
+      isOp("&") && peekAt(1).isText("*") || isKw("fun")
+    if !startsType then return null
+    if isOp("(") {
+      i32 close = findMatchingParen(pos)
+      if close >= 0 && nextNonNewline(close + 1).isText("{") then return null   // (i32 a) { ... }(42): a lambda called where it is written (spec 13.3)
+    }
+    i32 save = pos
+    {
+      if readWrite then skip()
+      if weak || counted then skip()
+      Node type = parseType(true)
+      // arr<i32>[100] samples: the size or capacity on the declaration (spec 6.3)
+      Node size = null
+      if isOp("[") && type.kind == "Type" && type.children.len > 0 && isSizedType(type.text ?? "") {
+        i32 openLine = next().line
+        bool savedBrace = noBrace
+        noBrace = false
+        size = wrap("Size", openLine, parseExpr())
+        noBrace = savedBrace
+        expect("]")
+      }
+      if peek().kind == TokenKind.Ident {
+        Token name = peek()
+        Token after = peekAt(1)
+        bool ends = after.kind == TokenKind.Newline || after.kind == TokenKind.Eof || after.isText("=") || after.isText("_=") ||
+          after.isText(",") || after.isText(";") || after.isText("}") || classMember && after.isText("{")
+        // arr<*byte> names as persistent vulkanNames = ... (spec 12.1)
+        bool persistent = isWord(after) && after.text == "as" && peekAt(2).kind == TokenKind.Ident && peekAt(2).text == "persistent" &&
+          peekAt(3).kind == TokenKind.Ident && peekAt(3).line == name.line
+        if ends || persistent {
+          i32 nameLine = name.line
+          Node decl = Node("Decl", nameLine, name.text)
+          skip()
+          decl.add(->type)
+          if persistent {
+            skip()
+            skip()
+            Token id = next()
+            decl.add(Node("Persistent", id.line, id.text))
+          }
+          if weak then decl.add(Node("Weak", nameLine))
+          if counted then decl.add(Node("Counted", nameLine))
+          if readWrite then decl.add(Node("ReadWrite", nameLine))
+          if size != null then decl.add(->size)
+          return ->decl
+        }
+      }
+      catch SourceException { }   // not a declaration
+    }
+    pos = save
+    return null
+  }
+
+  // the collections that take a size or a capacity on a declaration (arr<i32>[100] samples)
+  fun bool isSizedType(string name) {
+    return name == "arr" || name == "vec" || name == "hmap" || name == "hset" || name == "set" || name == "bset" || name == "list" || name == "map"
+  }
+
+  // ---------------------------------------------------------------- types
+
+  fun bool startsTypeToken(Token token) {
+    return token.kind == TokenKind.Ident || token.isText("(") || token.isText("*") || token.isText("&") || token.isText("fun")
+  }
+
+  // a type alone, as the interface of a compiled library writes it (vec<(u32,bool)>, spec 15.8)
+  public fun ->Node parseTypeOnly() {
+    return parseType(true)
+  }
+
+  fun ->Node parseType(bool allowCallback) {
+    i32 startLine = cl()
+    // volatile *T | specific Shape (any is a plain name, spec 11.2)
+    if peek().kind == TokenKind.Ident && (peek().text == "volatile" || peek().text == "specific") && startsTypeToken(peekAt(1)) {
+      string kind = "Specific"
+      if next().text == "volatile" then kind = "Volatile"
+      return wrap(kind, startLine, parseType(allowCallback))
+    }
+    // *T read-only pointer, &*T writable pointer, optional bound: *i32{count}
+    checkOldMarker()
+    if isOp("*") || isOp("&") && peekAt(1).isText("*") {
+      bool writable = isOp("&")
+      skip()
+      if writable then skip()
+      string kind = "Pointer"
+      if writable then kind = "WritablePointer"
+      Node pointer = wrap(kind, startLine, parseType(false))
+      if isOp("{") && touching() {
+        i32 openLine = next().line
+        bool saved = noBrace
+        noBrace = false
+        Node bound = wrap("Bound", openLine, parseExpr())
+        noBrace = saved
+        expect("}")
+        pointer.add(->bound)
+      }
+      return ->pointer
+    }
+    Node type = null
+    if isKw("fun") {
+      // fun(i32, string)  or  fun i32(string)
+      skip()
+      type = Node("FunType", startLine)
+      if !isOp("(") {
+        i32 retLine = cl()
+        type.add(wrap("Returns", retLine, parseType(false)))
+      }
+      type.add(parseTypeList())
+    } else if isOp("(") {
+      type = parseTupleType()
+    } else {
+      string name = parseQualifiedName(false)
+      type = Node("Type", startLine, name)
+      if isOp("<") {
+        skip()
+        while true {
+          type.add(parseTypeArg())
+          if !acceptOp(",") then break
+        }
+        expect(">")
+      }
+      // i32(string, u8): callback with return type
+      if allowCallback && isOp("(") {
+        Node funType = Node("FunType", startLine)
+        funType.add(wrap("Returns", startLine, ->type))
+        funType.add(parseTypeList())
+        type = ->funType
+      }
+    }
+    if isOp("?") && !peekAt(1).isText("{") {
+      i32 qLine = next().line
+      type = wrap("Nullable", qLine, ->type)
+    }
+    return ->type
+  }
+
+  // vec<4, i16> | Grid<Width * Height, Cell>: a type argument may be a count or a value expression
+  fun ->Node parseTypeArg() {
+    if isOp("*") && (peekAt(1).isText(",") || peekAt(1).isText(">")) {
+      return Node("AnyClass", next().line, "*")   // Task<*, i32>: any class (spec 20.9); a pointer is *T, with its type after the star
+    }
+    if peek().kind == TokenKind.Int && (peekAt(1).isText(",") || peekAt(1).isText(">")) {
+      Token n = next()
+      return Node("Count", n.line, n.text)
+    }
+    if isCountedMarker() {
+      // list<@Dog>: a collection of counted objects (spec 12.7)
+      i32 markerLine = next().line
+      return wrap("CountedType", markerLine, parseType(true))
+    }
+    checkOldMarker()
+    if isReadWriteMarker("@") {
+      // list<&@Dog>: a collection of read/write counted objects (spec 12.7)
+      i32 markerLine = next().line
+      skip()
+      Node countedType = wrap("CountedType", markerLine, parseType(true))
+      countedType.add(Node("ReadWrite", markerLine))
+      return ->countedType
+    }
+    if isOp("&") && peekAt(1).kind == TokenKind.Ident {
+      // pointer<&i32>: a writable pointer (spec 12.1)
+      i32 markerLine = next().line
+      return wrap("WritableType", markerLine, parseType(true))
+    }
+    i32 save = pos
+    {
+      Node type = parseType(true)
+      if isOp(",") || isOp(">") then return ->type
+      catch SourceException { }   // not a type
+    }
+    pos = save
+    i32 startLine = cl()
+    bool savedAngle = noAngle
+    noAngle = true
+    Node value = parseBinary(0)
+    noAngle = savedAngle
+    return wrap("ValueArg", startLine, ->value)
+  }
+
+  fun ->Node parseTypeList() {
+    Token open = expectOp("(")
+    Node list = Node("ParamTypes", open.line)
+    if !isOp(")") {
+      while true {
+        // the parameter modes are part of a function type: string(&MyObj), fun(->Dog), fun(@Dog), fun(&%Dog) (spec 13.3.2)
+        i32 atLine = cl()
+        string marker = parseParamMarker(false)
+        Node type = parseType(true)
+        if marker == "" {
+          list.add(->type)
+        } else {
+          Node modeType = Node("ModeType", atLine, marker)
+          modeType.add(->type)
+          list.add(->modeType)
+        }
+        if !acceptOp(",") then break
+      }
+    }
+    expect(")")
+    return ->list
+  }
+
+  // the token at index touches the one before it
+  fun bool touchingAt(i32 index) {
+    return peekAt(index).line == cl() && peekAt(index).col == peekAt(index - 1).col + 1
+  }
+
+  // the marker in front of the type of a parameter: & -> @ &@ % &% (spec 13.1), "" when there is none. named: a parameter name follows
+  // the type (a lambda parameter), otherwise the type stands alone (a function type)
+  fun ->string parseParamMarker(bool named) {
+    checkOldMarker()
+    if isOp("&") && (peekAt(1).isText("@") || peekAt(1).isText("%")) && touchingAt(1) && peekAt(2).kind == TokenKind.Ident {
+      skip()
+      if next().isText("%") then return "&%"
+      return "&@"
+    }
+    if isOp("@") && peekAt(1).kind == TokenKind.Ident && touchingAt(1) {
+      skip()
+      return "@"
+    }
+    if isOp("%") && peekAt(1).kind == TokenKind.Ident && touchingAt(1) && (!named || peekAt(2).kind == TokenKind.Ident) {
+      skip()
+      return "%"
+    }
+    if isOp("&") && !peekAt(1).isText("*") {
+      skip()
+      return "&"
+    }
+    if acceptOp("->") then return "->"
+    return ""
+  }
+
+  // a parameter node with its marker, as parseParams writes it: &T name, ->T name, @T name, &@T name, %T name, &%T name
+  fun ->Node markedParam(string marker, i32 nameLine, string name, ->Node type) {
+    string kind = "Param"
+    if marker == "&" {
+      kind = "WritableRefParam"
+    } else if marker == "->" {
+      kind = "GiftParam"
+    }
+    Node p = Node(kind, nameLine, name)
+    p.add(->type)
+    if marker == "@" || marker == "&@" then p.add(Node("Counted", nameLine))
+    if marker == "%" || marker == "&%" then p.add(Node("Weak", nameLine))
+    if marker == "&@" || marker == "&%" then p.add(Node("ReadWrite", nameLine))
+    return ->p
+  }
+
+  // (i32, r128, string)  or  (i32 val, string name); at least 2 fields
+  fun ->Node parseTupleType() {
+    Token open = expectOp("(")
+    i32 openLine = open.line
+    i32 openCol = open.col
+    Node tuple = Node("TupleType", openLine)
+    while true {
+      Node fieldType = null
+      if isCountedMarker() || isOp("%") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() && peekAt(1).col == cc() + 1 {
+        // (@Dog, i32), (%Dog, i32): a counted or weak part (spec 3.2, 12.7)
+        Token marker = next()
+        string kind = "WeakType"
+        if marker.text == "@" then kind = "CountedType"
+        fieldType = wrap(kind, marker.line, parseType(true))
+      } else if isReadWriteMarker("@") || isReadWriteMarker("%") {
+        // (&@Dog, i32), (&%Dog, i32): a read/write counted part or a weak reference to a read/write object
+        i32 markerLine = next().line
+        string kind = "WeakType"
+        if next().text == "@" then kind = "CountedType"
+        fieldType = wrap(kind, markerLine, parseType(true))
+        fieldType.add(Node("ReadWrite", markerLine))
+      } else if isOp("&") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() {
+        // (&Item value, bool isValid): a writable borrow inside a tuple, the result of writableNext() (spec 3.2, 6.7)
+        i32 markerLine = next().line
+        fieldType = wrap("LendType", markerLine, parseType(true))
+      } else {
+        fieldType = parseType(true)
+      }
+      if peek().kind == TokenKind.Ident {
+        Token n = next()
+        Node field = Node("Field", n.line, n.text)
+        field.add(->fieldType)
+        tuple.add(->field)
+      } else {
+        tuple.add(wrap("Field", openLine, ->fieldType))
+      }
+      if !acceptOp(",") then break
+    }
+    expect(")")
+    if tuple.children.len < 2 then throw SourceException("a tuple needs at least 2 elements", openLine, openCol)
+    return ->tuple
+  }
+
+  // ---------------------------------------------------------------- declarations
+
+  // Trait.name( after the results of a function header
+  fun bool qualifiedFunNameAhead() {
+    return peek().kind == TokenKind.Ident && peekAt(1).isText(".") && peekAt(2).kind == TokenKind.Ident && peekAt(3).isText("(")
+  }
+
+  // fun [type[, type...]] name(params) { }   |   fun [type] name(params)   (no body: trait)
+  // fun [type] name = lambda
+  fun ->Node parseFun() {
+    i32 tLine = next().line
+    vec<string> resultNames = []
+    Node rets = Node("Returns", tLine)
+    vec<string> marks = []   // fun ->Dog make() gives "g0", fun &Dog at(uns i) lends read/write "w0" (spec 13.1.1)
+    while !(peek().kind == TokenKind.Ident && (peekAt(1).isText("(") || peekAt(1).isText("=") || isGenericCallAhead(0))) &&
+        !((isOp("==") || isOp("!=")) && peekAt(1).isText("(")) && !qualifiedFunNameAhead() {
+      string count = rets.children.len.toStr()
+      if acceptOp("->") {
+        if isCountedMarker() || isReadWriteMarker("@") then throw SourceException("a counted result gives its usage already: write fun @T name(), without ->" + found(), cl(), cc())
+        if isOp("&") then throw SourceException("a result is given (->T) or lent read/write (&T), not both" + found(), cl(), cc())
+        marks.add("g" + count)
+      } else if isOp("&") && !peekAt(1).isText("*") && !isReadWriteMarker("@") && !isReadWriteMarker("%") {
+        skip()
+        marks.add("w" + count)   // &T: the caller writes the result in place (spec 13.1.1)
+      }
+      checkOldMarker()
+      if isOp("%") && peekAt(1).kind == TokenKind.Ident && peekAt(1).line == cl() && peekAt(1).col == cc() + 1 || isReadWriteMarker("%") {
+        // fun %Dog recent(), fun &%Dog editor(): a weak result, read-only or read/write (spec 13.1, 12.7)
+        bool readWrite = isOp("&")
+        skip()
+        if readWrite {
+          skip()
+          marks.add("q" + count)
+        } else {
+          marks.add("k" + count)
+        }
+      }
+      if isCountedMarker() || isReadWriteMarker("@") {
+        // fun @Dog make(), fun &@Dog make(), fun @Dog, i32 pick(): a counted result, read-only or read/write (spec 12.7)
+        bool readWrite = isOp("&")
+        skip()
+        if readWrite {
+          skip()
+          marks.add("r" + count)
+        } else {
+          marks.add("c" + count)
+        }
+      }
+      rets.add(parseType(false))
+      if !dflibMode && peek().kind == TokenKind.Ident &&
+          (peekAt(1).isText(",") && isWord(peekAt(2)) && peekAt(3).kind == TokenKind.Ident || peekAt(1).kind == TokenKind.Ident && peekAt(2).isText("(")) {
+        throw SourceException("named results are written only in the mapping of a .dflib: fun T name f(...) -> ... (spec 22)" + found(), cl(), cc())
+      }
+      // a .dflib: fun string v version(), fun ZResult res, uns written compress(...): the results have names (spec 22)
+      if dflibMode && peek().kind == TokenKind.Ident &&
+          (peekAt(1).isText(",") || peekAt(1).kind == TokenKind.Ident && (peekAt(2).isText("(") || peekAt(2).isText("<"))) {
+        resultNames.add(next().text)
+      } else if dflibMode {
+        resultNames.add("")
+      }
+      if !acceptOp(",") then break
+    }
+    // fun bool ==(V other): the equality operator of a class (spec 11.1.3)
+    if isOp("!=") then throw SourceException("'!=' is the negation of '==' and cannot be overloaded" + found(), cl(), cc())
+    // replace fun string SourceString.take(): the implementation of the method of one trait of the class (spec 11.2)
+    string qualifier = ""
+    i32 qualifierLine = 0
+    if qualifiedFunNameAhead() {
+      Token q = next()
+      qualifier = q.text
+      qualifierLine = q.line
+      skip()
+    }
+    i32 nameLine = 0
+    string nameText = ""
+    if isOp("==") {
+      Token eqName = next()
+      nameLine = eqName.line
+      nameText = eqName.text
+    } else {
+      Token name = expectIdent()
+      nameLine = name.line
+      nameText = name.text
+    }
+    Node node = Node("Fun", nameLine, nameText)
+    if qualifier != "" then node.add(Node("ImplOf", qualifierLine, qualifier))
+    if rets.children.len == 1 && marks.len == 1 && (marks[0] == "c0" || marks[0] == "r0") {
+      if marks[0] == "r0" {
+        rets.text = "counted-rw"   // the only result is counted
+      } else {
+        rets.text = "counted"
+      }
+    } else if rets.children.len == 1 && marks.len == 1 && (marks[0] == "k0" || marks[0] == "q0") {
+      if marks[0] == "q0" {
+        rets.text = "weak-rw"   // the only result is weak
+      } else {
+        rets.text = "weak"
+      }
+    } else if marks.len > 0 {
+      string joined = ""
+      for m in marks {
+        if joined.len > 0 then joined += ","
+        joined += m
+      }
+      rets.text = "marks:" + joined
+    }
+    if rets.children.len > 0 then node.add(->rets)
+    if isOp("<") then node.add(parseGenericParams())
+    if acceptOp("=") {
+      node.kind = "FunVar"
+      node.add(parseExpr())
+      return ->node
+    }
+    node.add(parseParams())
+    i32 save = pos
+    skipNewlines()
+    bool anyName = false
+    bool anyEmpty = false
+    for n in resultNames {
+      if n == "" {
+        anyEmpty = true
+      } else {
+        anyName = true
+      }
+    }
+    if dflibMode && isOp("->") {
+      // fun string v version() -> v = string(zlibVersion())   |   -> { ... }: the mapping of a wrapper function (spec 22)
+      Token arrow = next()
+      i32 arrowLine = arrow.line
+      if anyName {
+        if anyEmpty then throw SourceException("a mapping names every result or none: fun i32 res, uns written f(...)", arrowLine, arrow.col)
+        string joined = ""
+        for n in resultNames {
+          if joined.len > 0 then joined += ","
+          joined += n
+        }
+        node.add(Node("ResultNames", arrowLine, joined))
+      }
+      node.add(Node("Mapping", arrowLine))
+      if isOp("{") {
+        node.add(parseBlock(""))
+      } else {
+        node.add(wrap("Block", arrowLine, parseStatement("", false)))
+      }
+      return ->node
+    }
+    if anyName then throw SourceException("named results are written only in the mapping of a .dflib: fun T name f(...) -> ... (spec 22)" + found(), cl(), cc())
+    if isIdent("where") {
+      node.add(parseWhere())   // inline constraints and 'where' can be mixed (spec 11.3.1)
+      save = pos
+      skipNewlines()
+    }
+    if isOp("{") {
+      node.add(parseBlock(""))
+    } else if isExecuteBlockAhead() {
+      node.add(Node("NoBody", nameLine))
+    } else {
+      pos = save
+      node.add(Node("NoBody", nameLine))
+      endStatement(false)
+      return ->node
+    }
+    parseExecuteBlocks(&node)
+    return ->node
+  }
+
+  // executeBefore { } / executeAfter { } after the signature or the body of a trait method (spec 11.2): contextual words, also on the next line
+  fun bool isExecuteBlockAhead() {
+    i32 at = pos
+    while toks[at].kind == TokenKind.Newline {
+      at++
+    }
+    Token t = toks[at]
+    return t.kind == TokenKind.Ident && (t.text == "executeBefore" || t.text == "executeAfter") && at + 1 <= last && toks[at + 1].isText("{")
+  }
+
+  fun parseExecuteBlocks(&Node function) {
+    while isExecuteBlockAhead() {
+      skipNewlines()
+      Token t = next()
+      i32 tLine = t.line
+      string word = t.text
+      string kind = "ExecuteAfter"
+      if word == "executeBefore" then kind = "ExecuteBefore"
+      if function.hasKind(kind) then throw SourceException("'" + word + "' is written once on a function" + found(), cl(), cc())
+      function.add(wrap(kind, tLine, parseBlock("")))
+    }
+  }
+
+  // <Item, Key : Hashable && Named, u64 Width>
+  fun ->Node parseGenericParams() {
+    Token open = expectOp("<")
+    Node node = Node("GenericParams", open.line)
+    while true {
+      skipNewlines()
+      if peek().kind == TokenKind.Ident && peekAt(1).kind == TokenKind.Ident {
+        Node valueType = parseType(false)
+        Token valueName = expectIdent()
+        Node valueParam = Node("ValueParam", valueName.line, valueName.text)
+        valueParam.add(->valueType)
+        node.add(->valueParam)
+      } else {
+        Token name = expectIdent()
+        Node param = Node("TypeParam", name.line, name.text)
+        if acceptOp(":") {
+          while true {
+            param.add(parseType(false))
+            if !acceptOp("&&") then break
+          }
+        }
+        node.add(->param)
+      }
+      if !acceptOp(",") then break
+    }
+    expect(">")
+    return ->node
+  }
+
+  // Generic Strings { char, string }   (members may be on several lines)
+  fun ->Node parseGenericSet() {
+    skip()
+    Token name = next()
+    Node node = Node("GenericSet", name.line, name.text)
+    skipNewlines()
+    expect("{")
+    skipNewlines()
+    while !isOp("}") {
+      node.add(parseType(false))
+      skipNewlines()
+      if !acceptOp(",") then break
+      skipNewlines()
+    }
+    skipNewlines()
+    expect("}")
+    return ->node
+  }
+
+  // where Source.Item : Numeric, Key : Named && Priced
+  fun ->Node parseWhere() {
+    Node node = Node("Where", next().line)
+    while true {
+      skipNewlines()
+      Node constraint = Node("Constraint", cl())
+      constraint.add(parseType(false))
+      expect(":")
+      while true {
+        constraint.add(parseType(false))
+        if !acceptOp("&&") then break
+      }
+      node.add(->constraint)
+      if !acceptOp(",") then break
+    }
+    return ->node
+  }
+
+  // (type name [= default], &type name, volatile type name, ->type name, @type name, %type name, ...) (spec 13.1)
+  fun ->Node parseParams() {
+    Token open = expectOp("(")
+    Node ps = Node("Params", open.line)
+    skipNewlines()
+    if !isOp(")") {
+      while true {
+        skipNewlines()
+        bool frees = false
+        if bindingSyntax() && isOp("[") && peekAt(1).isText("~") {
+          skip()
+          skip()
+          frees = true   // [~Db db]: the function that frees the handle (spec 22)
+        }
+        bool isVariadic = acceptOp("...")
+        bool isVolatile = false
+        if isIdent("volatile") && peekAt(1).kind == TokenKind.Ident && peekAt(2).kind == TokenKind.Ident {
+          skip()
+          isVolatile = true   // volatile clock now: read through the reference every time (spec 12.3)
+        }
+        checkOldMarker()
+        string kind = "Param"
+        bool readWriteParam = isReadWriteMarker("@") || isReadWriteMarker("%")   // &@T name, &%T name (spec 12.7)
+        bool readWriteWeak = readWriteParam && peekAt(1).isText("%")
+        if readWriteParam then skip()
+        bool countedParam = false
+        if readWriteParam {
+          countedParam = !readWriteWeak
+        } else {
+          countedParam = isCountedMarker()   // @T name (spec 12.7)
+        }
+        if countedParam then skip()
+        if !readWriteParam && isOp("&") && !peekAt(1).isText("*") {
+          skip()
+          kind = "WritableRefParam"   // &T name: a writable lend (spec 13.1)
+        } else if acceptOp("->") {
+          kind = "GiftParam"
+        }
+        bool weakParam = readWriteWeak || kind == "Param" && isWeakMarker()   // %T name (spec 12)
+        if weakParam then skip()
+        if isVariadic {
+          if kind != "Param" || isVolatile then throw SourceException("'...' takes a plain type: ...T name" + found(), cl(), cc())
+          kind = "VariadicParam"
+        }
+        Node type = parseType(true)
+        Token name = expectIdent()
+        i32 nameLine = name.line
+        i32 nameCol = name.col
+        string nameText = name.text
+        if isOp("...") {
+          // T name...
+          if kind != "Param" || isVolatile then throw SourceException("'...' takes a plain type: T name..." + found(), cl(), cc())
+          skip()
+          kind = "VariadicParam"
+        }
+        if isOp("!") then throw SourceException("a copy is chosen by the caller: f(x!)" + found(), cl(), cc())
+        Node p = Node(kind, nameLine, nameText)
+        p.add(->type)
+        if frees {
+          expect("]")
+          if kind != "Param" then throw SourceException("the handle to free is written [~T name], with no other marker (spec 22)", nameLine, nameCol)
+          p.add(Node("Frees", nameLine))
+        }
+        if countedParam {
+          if kind != "Param" || weakParam then throw SourceException("a counted parameter is @T name, with no other marker", nameLine, nameCol)
+          p.add(Node("Counted", nameLine))
+        }
+        if weakParam {
+          if kind != "Param" then throw SourceException("a weak parameter is %T name, with no other marker", nameLine, nameCol)
+          p.add(Node("Weak", nameLine))
+        }
+        if readWriteParam then p.add(Node("ReadWrite", nameLine))
+        if isVolatile then p.add(Node("Volatile", nameLine))
+        // Collection collection as parent (spec 12.5): parent is a keyword only right after as
+        if isKw("as") && peekAt(1).kind == TokenKind.Ident && peekAt(1).text == "parent" {
+          i32 asLine = next().line
+          skip()
+          p.add(Node("AsParent", asLine))
+        }
+        if isOp("=") {
+          i32 eqLine = next().line
+          p.add(wrap("Default", eqLine, parseExpr()))
+        }
+        ps.add(->p)
+        skipNewlines()
+        if !acceptOp(",") then break
+      }
+    }
+    expect(")")
+    return ->ps
+  }
+
+  // : Parent, TraitA, TraitB
+  // owner: the class whose header can pass arguments to its parent, Animal(called, 4) (spec 11.1.1); kept on the class as ParentArgs
+  fun ->Node parseBases(i32 atLine, &Node owner, bool hasOwner) {
+    Node bases = Node("Bases", atLine)
+    while true {
+      skipNewlines()
+      i32 baseLine = cl()
+      Node baseType = parseType(false)
+      if isOp("(") {
+        if !hasOwner then throw SourceException("only the header of a class passes arguments, to its parent class (spec 11.1.1)" + found(), cl(), cc())
+        Node parentArgs = Node("ParentArgs", baseLine, baseType.text)
+        parentArgs.add(parseArgs())
+        owner.add(->parentArgs)
+      }
+      // Sequence with (Item is u32, Key is string)
+      if isIdent("with") && peekAt(1).isText("(") {
+        i32 wordLine = next().line
+        skip()
+        Node with = Node("With", wordLine)
+        while true {
+          skipNewlines()
+          Token name = expectIdent()
+          Node bind = Node("Bind", name.line, name.text)
+          if !isKw("is") then throw SourceException("expected 'is'" + found(), cl(), cc())
+          skip()
+          bind.add(parseType(true))
+          with.add(->bind)
+          if !acceptOp(",") then break
+        }
+        expect(")")
+        baseType.add(->with)
+      }
+      bases.add(->baseType)
+      if !acceptOp(",") then break
+    }
+    return ->bases
+  }
+
+  // class Name(primary params) : Parent, Traits { members }
+  fun ->Node parseClass() {
+    skip()
+    Token name = expectIdent()
+    string className = name.text
+    Node node = Node("Class", name.line, className)
+    if isOp("<") then node.add(parseGenericParams())
+    // class JsonNode internal(...): the visibility of the primary constructor (spec 11.1), public when none is written
+    string ctorVisibility = ""
+    i32 visibilityLine = 0
+    if peek().kind == TokenKind.Keyword && peekAt(1).isText("(") {
+      string v = peek().text
+      if v == "public" || v == "internal" || v == "atrium" || v == "asparent" || v == "unrestricted" {
+        Token vis = next()
+        visibilityLine = vis.line
+        ctorVisibility = v
+        if v == "asparent" || v == "unrestricted" {
+          throw SourceException("the primary constructor can be public, atrium or internal, not " + v, vis.line, vis.col)
+        }
+      }
+    }
+    if isOp("(") {
+      Node ps = parseParams()
+      ps.kind = "PrimaryCtor"
+      node.add(->ps)
+      if ctorVisibility != "" then node.add(Node("PrimaryVisibility", visibilityLine, ctorVisibility))
+    }
+    if isOp(":") {
+      i32 colonLine = next().line
+      node.add(parseBases(colonLine, &node, true))
+    }
+    // class Box<Item>(...) where Item : Named { }
+    i32 afterHeader = pos
+    skipNewlines()
+    if isIdent("where") {
+      node.add(parseWhere())
+    } else {
+      pos = afterHeader
+    }
+    node.add(parseBlock(className))
+    return ->node
+  }
+
+  // { [visibility] R: { ... } [visibility] W: { ... } } after a field (spec 11.1.4): an Accessors node with a Getter and / or a Setter,
+  // each with its block and, when written, a Mods child with its visibility
+  fun parseAccessors(&Node decl) {
+    Token open = expectOp("{")
+    Node accessors = Node("Accessors", open.line)
+    bool saved = noBrace
+    noBrace = false
+    skipTerminators()
+    while !isOp("}") {
+      string visibility = ""
+      i32 visibilityLine = 0
+      if peek().kind == TokenKind.Keyword && (peek().text == "public" || peek().text == "internal" || peek().text == "atrium") {
+        Token v = next()
+        visibility = v.text
+        visibilityLine = v.line
+      }
+      if peek().kind != TokenKind.Ident || (peek().text != "R" && peek().text != "W") || !peekAt(1).isText(":") {
+        throw SourceException("an accessor block is R: { ... } or W: { ... }" + found(), cl(), cc())
+      }
+      Token which = next()
+      i32 whichLine = which.line
+      i32 whichCol = which.col
+      string whichText = which.text
+      skip()
+      string kind = "Setter"
+      if whichText == "R" then kind = "Getter"
+      if accessors.hasKind(kind) then throw SourceException(whichText + ": is written twice", whichLine, whichCol)
+      Node accessor = Node(kind, whichLine)
+      if visibility != "" then accessor.add(Node("Mods", visibilityLine, visibility))
+      accessor.add(parseBlock(""))
+      accessors.add(->accessor)
+      skipTerminators()
+    }
+    skip()
+    noBrace = saved
+    decl.add(->accessors)
+  }
+
+  // name { type field [= value], ... }: a FieldGroup node with one Decl per field, named "group.field"
+  fun ->Node parseFieldGroup() {
+    Token name = expectIdent()
+    i32 nameLine = name.line
+    i32 nameCol = name.col
+    string groupName = name.text
+    Node group = Node("FieldGroup", nameLine, groupName)
+    bool saved = noBrace
+    noBrace = false
+    skipNewlines()
+    expect("{")
+    skipNewlines()
+    while true {
+      skipNewlines()
+      Node type = parseType(true)
+      Token field = expectIdent()
+      Node decl = Node("Decl", field.line, groupName + "." + field.text)
+      decl.add(->type)
+      if braceAhead(0) {
+        skipNewlines()
+        parseAccessors(&decl)
+      }
+      if isOp("=") {
+        i32 eqLine = next().line
+        decl.add(wrap("Init", eqLine, parseExpr()))
+      }
+      group.add(->decl)
+      skipNewlines()
+      if !acceptOp(",") then break
+    }
+    expect("}")
+    noBrace = saved
+    endStatement(false)
+    if group.children.len == 0 then throw SourceException("a field group needs at least one field", nameLine, nameCol)
+    return ->group
+  }
+
+  // struct [<fixed|compact>] Name { type field [= value], ..., methods } (spec 11.1.5): a Struct node with an optional Layout child,
+  // one Field per field (its type, an optional Size for arr<T>[N], an optional Init) and the Fun nodes of the methods
+  fun ->Node parseStruct() {
+    skip()
+    Node layout = null
+    string layoutTag = ""
+    if isOp("<") {
+      skip()
+      Token tag = expectIdent()
+      layoutTag = tag.text
+      if layoutTag != "fixed" && layoutTag != "compact" && layoutTag != "simd" {
+        throw SourceException("the layout of a struct is <fixed>, <compact> or <simd> (spec 11.1.5.6)", tag.line, tag.col)
+      }
+      layout = Node("Layout", tag.line, layoutTag)
+      if isOp(",") {
+        skip()
+        Token extra = expectIdent()
+        if extra.text != "tracked" || layoutTag == "simd" {
+          if layoutTag == "simd" then throw SourceException("<simd> is not combined with another tag (spec 11.1.5.6)", extra.line, extra.col)
+          throw SourceException("after the layout of a struct only tracked can be written: struct<fixed, tracked> (spec 11.1.5.6)", extra.line, extra.col)
+        }
+        layout.add(Node("Tracked", extra.line))   // its pointer fields are tracked and it cannot move (spec 12.1)
+      }
+      expect(">")
+    }
+    Token name = expectIdent()
+    string structName = name.text
+    Node node = Node("Struct", name.line, structName)
+    bool hasLayout = layout != null
+    if hasLayout then node.add(->layout)
+    if isOp("<") {
+      // struct Pair<T> { T a, T b }, struct Ring<T, uns N> { arr<T>[N] items } (spec 11.1.5): not with a layout tag, whose layout is fixed for C
+      if hasLayout {
+        throw SourceException("a struct with a layout tag (<fixed>, <compact>, <simd>) cannot be generic: its layout must be known without type arguments (spec 11.1.5)" + found(),
+          cl(), cc())
+      }
+      node.add(parseGenericParams())
+      if isIdent("where") then node.add(parseWhere())
+    }
+    if isOp("(") then throw SourceException("a struct has no constructors: it is created with " + structName + "(field: value) (spec 11.1.5.1)" + found(), cl(), cc())
+    if isOp(":") then throw SourceException("a struct has no inheritance and no traits (spec 11.1.5)" + found(), cl(), cc())
+    bool saved = noBrace
+    noBrace = false
+    skipNewlines()   // the brace on the next line, as for a class or a function
+    Token open = expectOp("{")
+    i32 openLine = open.line
+    i32 openCol = open.col
+    bool needComma = false   // a field was just read without its ','
+    while true {
+      skipTerminators()
+      if isOp("}") then break
+      if atEof() then throw SourceException("unclosed '{'", openLine, openCol)
+      ModList mods = parseModifiers()
+      if isKw("fun") && !isFunTypeDecl() {   // fun(i32) onClick is a field of a function type (spec 13.3.2)
+        node.add(withMods(parseFun(), mods))
+        needComma = false
+        continue
+      }
+      if mods.words.len > 0 {
+        string m = mods.words[0]
+        if m == "public" || m == "internal" || m == "atrium" || m == "unrestricted" || m == "asparent" {
+          throw SourceException("the fields of a struct are always public: they take no visibility keyword (spec 11.1.5.1)", mods.line, mods.col)
+        }
+        throw SourceException("'" + m + "' does not apply to the field of a struct (spec 11.1.5.1)", mods.line, mods.col)
+      }
+      if needComma then throw SourceException("the fields of a struct are separated by ',' (spec 11.1.5.1)" + found(), cl(), cc())
+      Node type = parseType(true)
+      Node size = null
+      if isOp("[") && type.kind == "Type" && type.text == "arr" && type.children.len > 0 {
+        i32 bracketLine = next().line
+        size = wrap("Size", bracketLine, parseExpr())
+        expect("]")
+      }
+      Token fieldName = expectIdent()
+      Node field = Node("Field", fieldName.line, fieldName.text)
+      field.add(->type)
+      if size != null then field.add(->size)
+      if isOp("=") {
+        i32 eqLine = next().line
+        field.add(wrap("Init", eqLine, parseExpr()))
+      }
+      node.add(->field)
+      if acceptOp(",") {
+        needComma = false
+        continue
+      }
+      if !isNewline() && !isOp(";") && !isOp("}") then throw SourceException("the fields of a struct are separated by ',' (spec 11.1.5.1)" + found(), cl(), cc())
+      needComma = true
+    }
+    skip()
+    noBrace = saved
+    return ->node
+  }
+
+  // trait Name : SuperTrait { properties, methods, constructor }
+  fun ->Node parseTrait() {
+    skip()
+    Token name = expectIdent()
+    string traitName = name.text
+    Node node = Node("Trait", name.line, traitName)
+    if isOp("<") then node.add(parseGenericParams())
+    if isOp(":") {
+      Token colon = next()
+      i32 colonLine = colon.line
+      i32 colonCol = colon.col
+      Node noOwner = Node("Trait", colonLine)
+      Node bases = parseBases(colonLine, &noOwner, false)
+      if bases.children.len > 1 then throw SourceException("a trait can extend only one trait", colonLine, colonCol)
+      node.add(->bases)
+    }
+    node.add(parseBlock(traitName))
+    return ->node
+  }
+
+  // Name(params) [: Name(args), Trait(args)] [{ body }]
+  fun ->Node parseConstructor() {
+    Token name = next()
+    Node node = Node("Constructor", name.line, name.text)
+    node.add(parseParams())
+    if isOp(":") {
+      Node chain = Node("Chain", next().line)
+      while true {
+        skipNewlines()
+        i32 startLine = cl()
+        string target = parseQualifiedName(false)
+        if isOp("<") {
+          throw SourceException("a constructor chain names " + target + " without type arguments, : " + target + "(...): the header of the class gives them (spec 11.3.2)" + found(),
+            cl(), cc())
+        }
+        Node call = Node("Call", startLine, target)
+        call.add(parseArgs())
+        chain.add(->call)
+        if !acceptOp(",") then break
+      }
+      node.add(->chain)
+    }
+    i32 save = pos
+    skipNewlines()
+    if isOp("{") {
+      node.add(parseBlock(""))
+    } else {
+      pos = save
+    }
+    return ->node
+  }
+
+  // enum [ValueType] Name { A, B: value, ..., fun ... }
+  // bitfield32 Name { Flag: position, ... } is an Enum node with a Bitfield child (text: bitfield32)
+  fun ->Node parseEnum() {
+    Token t = next()
+    i32 tLine = t.line
+    string tText = t.text
+    bool bitfield = t.kind == TokenKind.Ident
+    Node valueType = null
+    bool nameOnly = bitfield || peek().kind == TokenKind.Ident && (peekAt(1).isText("{") || peekAt(1).kind == TokenKind.Newline)
+    if !nameOnly then valueType = parseType(false)
+    Token name = expectIdent()
+    Node node = Node("Enum", name.line, name.text)
+    if bitfield then node.add(Node("Bitfield", tLine, tText))
+    if valueType != null then node.add(wrap("ValueType", tLine, ->valueType))
+    skipNewlines()
+    Token open = expectOp("{")
+    i32 openLine = open.line
+    i32 openCol = open.col
+    skipSeparators()
+    while !isOp("}") {
+      if atEof() then throw SourceException("unclosed enum", openLine, openCol)
+      ModList mods = parseModifiers()
+      if isKw("fun") {
+        node.add(withMods(parseFun(), mods))
+      } else {
+        Token n = expectIdent()
+        Node entry = Node("Entry", n.line, n.text)
+        if acceptOp(":") then entry.add(parseExpr())
+        node.add(->entry)
+      }
+      skipSeparators()
+    }
+    skip()
+    return ->node
+  }
+
+  // ---------------------------------------------------------------- expressions
+
+  public fun ->Node parseExpr() {
+    return parseSwitchExpr()
+  }
+
+  // subject ? { 1: a, 2, 3: b, default: c }   |   cond ? { whenTrue, whenFalse }
+  fun ->Node parseSwitchExpr() {
+    Node subject = parseCoalesce()
+    if !(isOp("?") && peekAt(1).isText("{")) then return ->subject
+    Token q = next()
+    i32 qLine = q.line
+    i32 qCol = q.col
+    Token open = next()
+    i32 openLine = open.line
+    i32 openCol = open.col
+    Node sw = Node("SwitchExpr", qLine)
+    sw.add(->subject)
+    bool saved = noBrace
+    noBrace = false
+    vec<@Node> pending = []
+    skipNewlines()
+    while !isOp("}") {
+      if atEof() then throw SourceException("unclosed '{'", openLine, openCol)
+      Node value = null
+      if isKw("default") {
+        value = Node("Default", next().line)
+      } else {
+        value = parseExpr()
+      }
+      skipNewlines()
+      if isOp(":") {
+        i32 colonLine = next().line
+        skipNewlines()
+        Node labels = Node("Values", colonLine)
+        for p in pending {
+          labels.share(p)
+        }
+        labels.add(->value)
+        pending.truncate(0)
+        Node arm = Node("Arm", colonLine)
+        arm.add(->labels)
+        arm.add(parseExpr())
+        sw.add(->arm)
+        skipNewlines()
+      } else {
+        pending.add(->value)
+      }
+      if !acceptOp(",") {
+        skipNewlines()
+        if !isOp("}") then throw SourceException("expected ',' or '}'" + found(), cl(), cc())
+      }
+      skipNewlines()
+    }
+    skip()
+    noBrace = saved
+    if pending.len > 0 {
+      if sw.children.len > 1 then throw SourceException("switch expression mixes labeled and unlabeled values", qLine, qCol)
+      if pending.len != 2 then throw SourceException("bool switch expression needs exactly 2 values: { whenTrue, whenFalse }", qLine, qCol)
+      sw.kind = "BoolSwitchExpr"
+      sw.share(pending[0])
+      sw.share(pending[1])
+    }
+    return ->sw
+  }
+
+  fun ->Node parseCoalesce() {
+    Node left = parseRange()
+    if isOp("??") {
+      i32 opLine = next().line
+      skipNewlines()
+      Node coalesce = Node("Binary", opLine, "??")
+      coalesce.add(->left)
+      coalesce.add(parseCoalesce())
+      return ->coalesce
+    }
+    return ->left
+  }
+
+  // a..b  a..=b  a..  ..b  ..=b
+  fun ->Node parseRange() {
+    if isOp("..") || isOp("..=") {
+      Token op = next()
+      i32 opLine = op.line
+      Node openRange = Node("Range", opLine, op.text)
+      openRange.add(Node("Open", opLine))
+      openRange.add(parseBinary(0))
+      return ->openRange
+    }
+    if isOp("...") then throw SourceException("'...' is reserved" + found(), cl(), cc())
+    Node left = parseBinary(0)
+    if isOp("..") || isOp("..=") {
+      Token op = next()
+      i32 opLine = op.line
+      string opText = op.text
+      Node range = Node("Range", opLine, opText)
+      range.add(->left)
+      if startsOperand(peek()) {
+        range.add(parseBinary(0))
+      } else if opText == "..=" {
+        throw SourceException("an inclusive range needs an end" + found(), cl(), cc())
+      } else {
+        range.add(Node("Open", opLine))
+      }
+      return ->range
+    }
+    if isOp("...") then throw SourceException("'...' is reserved" + found(), cl(), cc())
+    return ->left
+  }
+
+  // the operator op belongs to the precedence level
+  fun bool levelHas(i32 level, string op) {
+    if level == 0 then return op == "||"
+    if level == 1 then return op == "^^"
+    if level == 2 then return op == "&&"
+    if level == 3 then return op == "==" || op == "!=" || op == "<" || op == "<=" || op == ">" || op == ">="
+    if level == 4 then return op == "|"
+    if level == 5 then return op == "^"
+    if level == 6 then return op == "&"
+    if level == 7 then return op == "<<" || op == ">>"
+    if level == 8 then return op == "+" || op == "-"
+    return op == "*" || op == "/" || op == "%"
+  }
+
+  fun ->Node parseBinary(i32 level) {
+    if level == levelCount then return parseUnary()
+    Node left = parseBinary(level + 1)
+    while true {
+      if level == comparisonLevel && isKw("is") {
+        if switchSubject && noBrace && peekAt(1).isText("?") && peekAt(2).isText("{") then return ->left   // switch value is ? { }: the cases are read by parseSwitch
+        left = parseIs(->left)
+        continue
+      }
+      string op = matchBinaryOp(level)
+      if op == "" then return ->left
+      i32 opLine = next().line
+      if op == ">>" then skip()
+      skipNewlines()
+      Node binary = Node("Binary", opLine, op)
+      binary.add(->left)
+      binary.add(parseBinary(level + 1))
+      left = ->binary
+    }
+    return ->left
+  }
+
+  // x is null   |   x is ClassName   |   x is ClassName target
+  fun ->Node parseIs(->Node subject) {
+    Token t = next()
+    i32 tLine = t.line
+    if isKw("null") {
+      skip()
+      return wrap("IsNull", tLine, ->subject)
+    }
+    // f is atEnd.   (the final dot is mandatory; only the end of the statement may follow)
+    if isKw("atEnd") {
+      skip()
+      if !isOp(".") then throw SourceException("the finalizer is written 'is atEnd.' with a final dot" + found(), cl(), cc())
+      skip()
+      if !(isNewline() || isOp(";") || isOp("}") || atEof()) then throw SourceException("nothing can follow 'is atEnd.' on the same line" + found(), cl(), cc())
+      return wrap("Finalize", tLine, ->subject)
+    }
+    // x is done.   releases a usage or a weak reference (spec 12.7); written like the finalizer
+    if isIdent("done") && peekAt(1).isText(".") {
+      skip()
+      skip()
+      if !(isNewline() || isOp(";") || isOp("}") || atEof()) then throw SourceException("nothing can follow 'is done.' on the same line" + found(), cl(), cc())
+      return wrap("Done", tLine, ->subject)
+    }
+    // value is ? { Numeric: (r64)value, string: r64.parse(value), default: 0.0 }   (the type switch of generics, spec 11.3.7)
+    if isOp("?") && peekAt(1).isText("{") then return parseTypeSwitch(->subject)
+    Node node = wrap("Is", tLine, ->subject)
+    node.add(parseType(false))
+    if peek().kind == TokenKind.Ident && cl() == tLine then node.text = next().text
+    return ->node
+  }
+
+  // after 'is': ? { type, type: expression, default: expression }; several types can share one expression
+  fun ->Node parseTypeSwitch(->Node subject) {
+    skip()
+    Token open = next()
+    i32 openLine = open.line
+    i32 openCol = open.col
+    Node sw = wrap("TypeSwitch", openLine, ->subject)
+    bool saved = noBrace
+    noBrace = false
+    vec<@Node> pending = []
+    string? binding = null
+    skipNewlines()
+    while !isOp("}") {
+      if atEof() then throw SourceException("unclosed '{'", openLine, openCol)
+      if isKw("default") {
+        pending.add(Node("Default", next().line))
+      } else {
+        pending.add(parseType(false))
+      }
+      if peek().kind == TokenKind.Ident && peekAt(1).isText(":") {
+        binding = next().text   // i32 x: ... binds the value as that type (spec 11.3.6.1, 11.3.7)
+      }
+      skipNewlines()
+      if isOp(":") {
+        i32 colonLine = next().line
+        skipNewlines()
+        Node labels = Node("Values", colonLine)
+        for p in pending {
+          labels.share(p)
+        }
+        pending.truncate(0)
+        Node arm = Node("Arm", colonLine, binding)
+        arm.add(->labels)
+        arm.add(parseExpr())
+        sw.add(->arm)
+        binding = null
+        skipNewlines()
+      } else if !isOp(",") {
+        throw SourceException("expected ':' after the type of a case" + found(), cl(), cc())
+      }
+      if !acceptOp(",") {
+        skipNewlines()
+        if !isOp("}") then throw SourceException("expected ',' or '}'" + found(), cl(), cc())
+      }
+      skipNewlines()
+    }
+    skip()
+    noBrace = saved
+    if pending.len > 0 then throw SourceException("the last type of the type switch has no expression", openLine, openCol)
+    if sw.children.len < 2 then throw SourceException("a type switch needs at least one case", openLine, openCol)
+    return ->sw
+  }
+
+  // the binary operator of the level at the current token, "" when there is none
+  fun ->string matchBinaryOp(i32 level) {
+    if peek().kind != TokenKind.Op then return ""
+    if noAngle && (isOp(">") || isOp(">=")) then return ""   // closes the <...> list
+    string gt = peekCompoundGt()
+    if gt != "" {
+      if gt == ">>" && levelHas(level, ">>") then return ">>"
+      return ""
+    }
+    string text = peek().text
+    if levelHas(level, text) then return text
+    return ""
+  }
+
+  fun ->Node parseUnary() {
+    Token t = peek()
+    if t.kind == TokenKind.Op {
+      i32 tLine = t.line
+      i32 tCol = t.col
+      string op = t.text
+      if op == "!" {
+        skip()
+        return wrap("Not", tLine, parseUnary())
+      }
+      if op == "-" {
+        skip()
+        return wrap("Neg", tLine, parseUnary())
+      }
+      if op == "+" {
+        skip()
+        return wrap("Plus", tLine, parseUnary())
+      }
+      if op == "++" {
+        skip()
+        return wrap("PreInc", tLine, parseUnary())
+      }
+      if op == "--" {
+        skip()
+        return wrap("PreDec", tLine, parseUnary())
+      }
+      if op == "&" {
+        skip()
+        if isOp("*") && cl() == tLine && cc() == tCol + 1 {
+          skip()
+          return wrap("WritablePointerOf", tLine, parseUnary())   // &*x: a writable pointer (spec 12.1)
+        }
+        return wrap("WritableAddressOf", tLine, parseUnary())   // &x: a writable lend (spec 13.1)
+      }
+      if op == "*" {
+        skip()
+        return wrap("AddressOf", tLine, parseUnary())   // *x: a read-only pointer (spec 12.1)
+      }
+      if op == "%" {
+        skip()
+        return wrap("WeakOf", tLine, parseUnary())   // %first: a weak reference to a counted object (spec 12.7)
+      }
+      if op == "->" {
+        skip()
+        return wrap("Gift", tLine, parseUnary())
+      }
+      if op == "~" {
+        skip()
+        return wrap("BitNot", tLine, parseUnary())
+      }
+      if op == "@" {
+        skip()
+        Node countedOf = wrap("CountedOf", tLine, parseUnary())   // @Dog(), @plain (spec 12.7)
+        if isIdent("timeout") && cl() == tLine {
+          i32 wordLine = next().line
+          countedOf.add(wrap("Timeout", wordLine, parseTimeoutOperand()))   // @Player() timeout 100: the default wait for its lock (spec 12.7)
+        }
+        return ->countedOf
+      }
+      if op == "_" {
+        if peekAt(1).kind == TokenKind.Ident && peekAt(1).line == tLine && peekAt(1).col == tCol + 1 {
+          throw SourceException("a weak reference is made with %: %" + peekAt(1).text + " (spec 12.7)", tLine, tCol)
+        }
+        skip()
+        return Node("Discard", tLine)
+      }
+      if op == "[" {
+        Node transmute = tryParseTransmute()
+        if transmute != null then return ->transmute
+      }
+      if op == "(" {
+        checkOldMarker()
+        Node cast = tryParseCast()
+        if cast != null then return ->cast
+      }
+    }
+    return parsePostfix(parsePrimary())
+  }
+
+  // [type]expr ; otherwise '[' starts a list literal; null (nothing consumed) when it is not a transmute
+  fun ->Node tryParseTransmute() {
+    i32 save = pos
+    i32 openLine = next().line
+    if peek().kind == TokenKind.Ident || isOp("*") || isOp("&") && peekAt(1).isText("*") {
+      {
+        Node type = parseType(false)
+        if isOp("]") && startsCastOperand(peekAt(1)) {
+          skip()
+          Node transmute = wrap("Transmute", openLine, ->type)
+          transmute.add(parseUnary())
+          return ->transmute
+        }
+        catch SourceException { }   // not a transmute
+      }
+    }
+    pos = save
+    return null
+  }
+
+  // (type)expr; null (nothing consumed) when it is not a cast
+  fun ->Node tryParseCast() {
+    i32 save = pos
+    i32 openLine = next().line
+    bool isCast = false
+    Node type = null
+    // (*i16)p, (&*u8)p: a pointer cast (spec 12.1)
+    bool pointerType = isOp("*") || isOp("&") && peekAt(1).isText("*")
+    if peek().kind == TokenKind.Ident || pointerType {
+      bool builtin = !pointerType && builtinTypes.has(peek().text)
+      {
+        type = parseType(false)
+        if isOp(")") {
+          Token after = peekAt(1)
+          if builtin {
+            isCast = startsOperand(after)
+          } else {
+            isCast = startsCastOperand(after)
+          }
+        }
+        catch SourceException {
+          isCast = false
+        }
+      }
+    }
+    if !isCast || type == null {
+      pos = save
+      return null
+    }
+    skip()
+    Node cast = wrap("Cast", openLine, ->type)
+    cast.add(parseUnary())
+    return ->cast
+  }
+
+  fun ->Node parsePostfix(->Node start) {
+    Node e = ->start
+    while true {
+      // method chain continued on the next line: "\n.where(...)"
+      if isNewline() && (peekAt(1).isText(".") || peekAt(1).isText("?.")) {
+        skip()
+        continue
+      }
+      if peek().kind != TokenKind.Op then return ->e
+      Token t = peek()
+      i32 tLine = t.line
+      string op = t.text
+      if op == "<" && !noAngle && (e.kind == "Name" || e.kind == "Member") {
+        Node generic = tryParseGenericArgs(e.kind, e.text ?? "")
+        if generic == null then return ->e
+        generic.addFirst(->e)
+        e = ->generic
+        continue
+      }
+      if op == "(" {
+        Node args = null
+        if e.kind == "Member" && e.text == "to" && e.children[0].kind == "Name" && e.children[0].text == "pointer" {
+          Node funRef = tryParseFunRef()
+          if funRef != null then args = wrap("Args", tLine, ->funRef)
+        }
+        if args == null then args = parseArgs()
+        Node call = wrap("Call", tLine, ->e)
+        call.add(->args)
+        e = ->call
+      } else if op == "." || op == "?." {
+        skip()
+        Token m = expectMember()
+        string kind = "SafeMember"
+        if op == "." then kind = "Member"
+        Node member = Node(kind, m.line, m.text)
+        member.add(->e)
+        e = ->member
+      } else if op == "[" {
+        skip()
+        if isOp("]") {
+          // p[] = p[0]
+          skip()
+          Node empty = wrap("Index", tLine, ->e)
+          empty.add(Node("Empty", tLine))
+          e = ->empty
+        } else {
+          bool saved = noBrace
+          noBrace = false
+          skipNewlines()
+          Node idx = parseExpr()
+          skipNewlines()
+          expect("]")
+          noBrace = saved
+          Node index = wrap("Index", tLine, ->e)
+          index.add(->idx)
+          e = ->index
+        }
+      } else if op == "++" {
+        skip()
+        e = wrap("PostInc", tLine, ->e)
+      } else if op == "--" {
+        skip()
+        e = wrap("PostDec", tLine, ->e)
+      } else if op == "!" {
+        skip()
+        e = wrap("Copy", tLine, ->e)
+      } else {
+        return ->e
+      }
+    }
+    return ->e
+  }
+
+  // name<type, ...>( : a generic call (lookahead); otherwise null and nothing is consumed. The GenericRef node has the type arguments,
+  // the caller puts the target (targetKind, targetText) first
+  fun ->Node tryParseGenericArgs(string targetKind, string targetText) {
+    i32 save = pos
+    Node generic = Node("GenericRef", next().line)
+    {
+      while true {
+        skipNewlines()
+        generic.add(parseTypeArg())
+        if !acceptOp(",") then break
+      }
+      // arr<i32>[100]: a collection created with a size
+      bool sizedName = targetText == "arr" || targetText == "vec" || targetText == "hmap" || targetText == "hset" || targetText == "set" ||
+        targetText == "bset"
+      if targetKind == "Name" && sizedName && isOp(">") && peekAt(1).isText("[") {
+        skip()
+        return ->generic
+      }
+      // Stack<i32>.create(): a static member of a generic class (only plain types between the angle brackets)
+      if isOp(">") && peekAt(1).isText(".") && targetKind == "Name" {
+        bool plainTypes = true
+        for arg in generic.children {
+          if arg.kind != "Type" && arg.kind != "Nullable" && arg.kind != "TupleType" then plainTypes = false
+        }
+        if plainTypes {
+          skip()
+          return ->generic
+        }
+      }
+      if isOp(">") && peekAt(1).isText("(") {
+        skip()
+        // a<b>(c) also reads as two comparisons when every argument could be a value (arr is a type too: c.transformTo<arr>()):
+        // marked, so the compiler can say so if a is not a generic after all (no warning when it is)
+        bool ambiguous = true
+        for arg in generic.children {
+          string argText = arg.text ?? ""
+          bool valueLike = arg.kind == "Type" && arg.children.len == 0 && !builtinTypes.has(argText) && argText != "arr" || arg.kind == "Count"
+          if !valueLike then ambiguous = false
+        }
+        if ambiguous then generic.text = "ambiguous"
+        return ->generic
+      }
+      catch SourceException { }   // not a generic call
+    }
+    pos = save
+    return null
+  }
+
+  fun ->Node parsePrimary() {
+    Token t = peek()
+    i32 tLine = t.line
+    TokenKind k = t.kind
+    if k == TokenKind.Int {
+      skip()
+      return Node("Int", tLine, t.text)
+    }
+    if k == TokenKind.Real {
+      skip()
+      return Node("Real", tLine, t.text)
+    }
+    if k == TokenKind.String {
+      skip()
+      return Node("String", tLine, t.text)
+    }
+    if k == TokenKind.InterpString {
+      skip()
+      return parseInterpolated(t.text, tLine, t.col)
+    }
+    if k == TokenKind.Char {
+      skip()
+      return Node("Char", tLine, t.text)
+    }
+    if k == TokenKind.Ident {
+      TokenKind k1 = peekAt(1).kind
+      if t.text == "wait" && !inTimeout && peekAt(1).line == tLine &&
+          (k1 == TokenKind.Ident || k1 == TokenKind.Int || k1 == TokenKind.Real || k1 == TokenKind.String ||
+            k1 == TokenKind.Keyword && peekAt(1).text == "this") {
+        // wait <target> [timeout <expr>] (spec 20.2): wait is a word here, not a keyword; wait(...) stays a call
+        skip()
+        Node waited = wrap("Wait", tLine, parseUnary())
+        if isIdent("timeout") && cl() == tLine {
+          i32 wordLine = next().line
+          bool savedBrace = noBrace
+          noBrace = true
+          waited.add(wrap("Timeout", wordLine, parseTimeoutOperand()))
+          noBrace = savedBrace
+          if isOp("{") && cl() == wordLine {
+            // wait t timeout 500 { 0 } (spec 20.2.8): the block of the timeout
+            waited.add(wrap("TimeoutBlock", cl(), parseBlock("")))
+          }
+        }
+        return ->waited
+      }
+      skip()
+      return Node("Name", tLine, t.text)
+    }
+    if k == TokenKind.Keyword {
+      if t.text == "enforce" {
+        // enforce <expression> clauses (spec 7.2.6): lowered to the statement form by the compiler
+        skip()
+        Node sharedTimeout = null
+        if isIdent("timeout") && (peekAt(1).kind == TokenKind.Int || peekAt(1).kind == TokenKind.Ident) {
+          // enforce timeout 500 player.health(): one wait for every lock of the expression (spec 7.2.6)
+          i32 wordLine = next().line
+          sharedTimeout = Node("Timeout", wordLine, "shared")
+          sharedTimeout.add(parseTimeoutOperand())
+        }
+        Node enforced = wrap("EnforceExpr", tLine, parseExpr())
+        parseEnforceClauses(&enforced)
+        if sharedTimeout != null then enforced.add(->sharedTimeout)
+        return ->enforced
+      }
+      if t.text == "true" || t.text == "false" {
+        skip()
+        return Node("Bool", tLine, t.text)
+      }
+      if t.text == "null" {
+        skip()
+        return Node("Null", tLine)
+      }
+    }
+    if k == TokenKind.Op {
+      if t.text == "(" then return parseParen()
+      if t.text == "[" then return parseListLiteral()
+      if t.text == "{" && !noBrace then return parseMapLiteral()
+      if t.text == "..." then throw SourceException("'...' is reserved" + found(), cl(), cc())
+    }
+    throw SourceException("expected expression" + found(), cl(), cc())
+  }
+
+  // the index of the ')' that closes the '(' at start, -1 when there is none
+  fun i32 findMatchingParen(i32 start) {
+    i32 depth = 0
+    i32 i = start
+    while i <= last {
+      Token t = toks[i]
+      if t.kind == TokenKind.Eof then return -1
+      if t.kind == TokenKind.Op {
+        if t.text == "(" {
+          depth++
+        } else if t.text == ")" {
+          depth--
+          if depth == 0 then return i
+        }
+      }
+      i++
+    }
+    return -1
+  }
+
+  // fun(i32) f = ...: a variable of a function type (spec 13.3.2). A function with a tuple result, fun (i32, string) pair(), has its name and
+  // its parameters after the closing parenthesis
+  fun bool isFunTypeDecl() {
+    if !peekAt(1).isText("(") then return false
+    i32 close = findMatchingParen(pos + 1)
+    if close < 0 then return false
+    i32 at = close + 1
+    if toks[close + 1].isText("?") then at = close + 2   // fun (Dog, i32)? find(): a nullable tuple result
+    if at + 1 > last then return true
+    Token name = toks[at]
+    Token after = toks[at + 1]
+    return !(name.kind == TokenKind.Ident && (after.isText("(") || after.isText("<")))
+  }
+
+  fun Token nextNonNewline(i32 start) {
+    i32 index = start
+    while toks[index].kind == TokenKind.Newline {
+      index++
+    }
+    return toks[index]
+  }
+
+  // (expr)  |  (a, b, ...) tuple  |  (params; captures) { body } lambda
+  fun ->Node parseParen() {
+    if !noBrace {
+      i32 close = findMatchingParen(pos)
+      if close >= 0 {
+        i32 after = close + 1
+        while toks[after].kind == TokenKind.Newline {
+          after++
+        }
+        if toks[after].isText("{") then return parseLambda()
+      }
+    }
+    i32 openLine = next().line
+    bool saved = noBrace
+    noBrace = false
+    skipNewlines()
+    if isOp(")") {
+      skip()
+      noBrace = saved
+      return Node("EmptyNew", openLine)   // () builds an object of the type known from the context (spec 11.1.1)
+    }
+    Node first = parseExpr()
+    skipNewlines()
+    if !isOp(",") {
+      expect(")")
+      noBrace = saved
+      return wrap("Paren", openLine, ->first)
+    }
+    Node tuple = wrap("Tuple", openLine, ->first)
+    while acceptOp(",") {
+      skipNewlines()
+      tuple.add(parseExpr())
+      skipNewlines()
+    }
+    expect(")")
+    noBrace = saved
+    return ->tuple
+  }
+
+  // (a, b) { a < b }   |   (string name) { ... }   |   (x; limit!, ->owned, _weak) { ... }
+  fun ->Node parseLambda() {
+    Token open = expectOp("(")
+    i32 openLine = open.line
+    Node ps = Node("Params", openLine)
+    Node caps = Node("Captures", openLine)
+    skipNewlines()
+    if !isOp(")") && !isOp(";") {
+      while true {
+        skipNewlines()
+        ps.add(parseLambdaParam())
+        skipNewlines()
+        if !acceptOp(",") then break
+      }
+    }
+    if acceptOp(";") {
+      while true {
+        skipNewlines()
+        caps.add(parseCapture())
+        skipNewlines()
+        if !acceptOp(",") then break
+      }
+    }
+    expect(")")
+    Node node = wrap("Lambda", openLine, ->ps)
+    if caps.children.len > 0 then node.add(->caps)
+    node.add(parseBlock(""))
+    return ->node
+  }
+
+  fun ->Node parseLambdaParam() {
+    Token after = peekAt(1)
+    bool untyped = peek().kind == TokenKind.Ident && (after.isText(",") || after.isText(")") || after.isText(";") || after.kind == TokenKind.Newline)
+    if untyped {
+      Token n = next()
+      return Node("Param", n.line, n.text)
+    }
+    string marker = parseParamMarker(true)   // (&Dog d), (->Dog d), (@Dog d) ... as for functions (spec 13.3, 13.1)
+    Node type = parseType(true)
+    Token name = expectIdent()
+    return markedParam(marker, name.line, name.text, ->type)
+  }
+
+  // &limit (writable borrow) | limit! (copy) | ->limit (move) | @limit, &@limit (counted) | %limit, &%limit (weak) (spec 13.3.1); a plain
+  // name is read as Capture, which the compiler rejects (an unlisted variable is the read-only borrow)
+  fun ->Node parseCapture() {
+    if isOp("&") && (peekAt(1).isText("@") || peekAt(1).isText("%")) {
+      skip()
+      string kind = "CountedCapture"
+      if next().isText("%") then kind = "WeakCapture"
+      Token n = expectIdent()
+      Node capture = Node(kind, n.line, n.text)
+      capture.add(Node("ReadWrite", n.line))
+      return ->capture
+    }
+    if acceptOp("&") {
+      Token n = expectIdent()
+      return Node("WritableCapture", n.line, n.text)
+    }
+    if acceptOp("@") {
+      Token n = expectIdent()
+      return Node("CountedCapture", n.line, n.text)
+    }
+    if acceptOp("->") {
+      Token n = expectIdent()
+      return Node("MoveCapture", n.line, n.text)
+    }
+    if acceptOp("%") {
+      Token n = expectIdent()
+      return Node("WeakCapture", n.line, n.text)
+    }
+    Token name = expectIdent()
+    if acceptOp("!") then return Node("CopyCapture", name.line, name.text)
+    return Node("Capture", name.line, name.text)
+  }
+
+  // pointer.to(onKey(i32, *char)) (spec 22): a function named with the types of its parameters, a callback for C; null (nothing consumed)
+  // when the argument is not one. A pointer to the result of a call is never valid, so a name followed by types is always a function
+  fun ->Node tryParseFunRef() {
+    i32 save = pos
+    {
+      expect("(")
+      skipNewlines()
+      if peek().kind != TokenKind.Ident {
+        pos = save
+        return null
+      }
+      i32 startLine = cl()
+      string name = parseQualifiedName(false)
+      if !isOp("(") {
+        pos = save
+        return null
+      }
+      Node types = parseTypeList()
+      skipNewlines()
+      if !isOp(")") {
+        pos = save
+        return null
+      }
+      skip()
+      Node funRef = Node("FunRef", startLine, name)
+      funRef.add(->types)
+      return ->funRef
+      catch SourceException { }
+    }
+    pos = save
+    return null
+  }
+
+  // (a, b, name: c)
+  fun ->Node parseArgs() {
+    Token open = expectOp("(")
+    Node args = Node("Args", open.line)
+    bool saved = noBrace
+    noBrace = false
+    skipNewlines()
+    if !isOp(")") {
+      while true {
+        skipNewlines()
+        if peek().kind == TokenKind.Ident && peekAt(1).isText(":") {
+          Token n = next()
+          Node named = Node("Named", n.line, n.text)
+          skip()
+          skipNewlines()
+          named.add(parseExpr())
+          args.add(->named)
+        } else if dflibMode && isOp("=") && peekAt(1).kind == TokenKind.Ident {
+          i32 eqLine = next().line
+          Token target = expectIdent()
+          args.add(Node("OutArg", eqLine, target.text))   // =res: the native fills the named result res (spec 22)
+        } else {
+          args.add(parseExpr())
+        }
+        skipNewlines()
+        if !acceptOp(",") then break
+      }
+    }
+    expect(")")
+    noBrace = saved
+    return ->args
+  }
+
+  // [a, b, c], or a map literal [k: v, ...] (spec 6.3): a ':' after the first item makes it a MapLit of Entry (key, value) nodes; keys are expressions
+  fun ->Node parseListLiteral() {
+    Token open = next()
+    i32 openLine = open.line
+    i32 openCol = open.col
+    Node list = Node("List", openLine)
+    bool saved = noBrace
+    noBrace = false
+    skipNewlines()
+    i32 isMap = -1   // -1 not known yet, 0 items, 1 entries
+    while !isOp("]") {
+      if atEof() then throw SourceException("unclosed '['", openLine, openCol)
+      i32 startLine = cl()
+      i32 startCol = cc()
+      Node item = parseExpr()
+      skipNewlines()
+      i32 entry = 0
+      if isOp(":") then entry = 1
+      if isMap != -1 && isMap != entry then throw SourceException("a literal holds items or key: value entries, not both", startLine, startCol)
+      isMap = entry
+      if entry == 1 {
+        skip()
+        skipNewlines()
+        Node pair = wrap("Entry", startLine, ->item)
+        pair.add(parseExpr())
+        item = ->pair
+        skipNewlines()
+      }
+      list.add(->item)
+      if !acceptOp(",") then break
+      skipNewlines()
+    }
+    expect("]")
+    noBrace = saved
+    if isMap == 1 then list.kind = "MapLit"
+    return ->list
+  }
+
+  // { one: 1, 2: "two", "three": x, true: y }  keys are literals, bare names are strings
+  fun ->Node parseMapLiteral() {
+    Token open = next()
+    i32 openLine = open.line
+    i32 openCol = open.col
+    Node map = Node("Map", openLine)
+    skipNewlines()
+    while !isOp("}") {
+      if atEof() then throw SourceException("unclosed '{'", openLine, openCol)
+      i32 keyLine = cl()
+      Node entry = wrap("Entry", keyLine, parseMapKey())
+      expect(":")
+      skipNewlines()
+      entry.add(parseExpr())
+      map.add(->entry)
+      skipNewlines()
+      if !acceptOp(",") then break
+      skipNewlines()
+    }
+    expect("}")
+    return ->map
+  }
+
+  fun ->Node parseMapKey() {
+    Token t = peek()
+    i32 tLine = t.line
+    TokenKind k = t.kind
+    if k == TokenKind.Ident {
+      skip()
+      return Node("Key", tLine, "\"" + t.text + "\"")
+    }
+    if k == TokenKind.Int || k == TokenKind.String || k == TokenKind.Char {
+      skip()
+      return Node("Key", tLine, t.text)
+    }
+    if k == TokenKind.Keyword && (t.text == "true" || t.text == "false") {
+      skip()
+      return Node("Key", tLine, t.text)
+    }
+    if k == TokenKind.Op && t.text == "-" && peekAt(1).kind == TokenKind.Int {
+      skip()
+      Token n = next()
+      return Node("Key", tLine, "-" + n.text)
+    }
+    if k == TokenKind.Real then throw SourceException("real numbers cannot be map keys" + found(), cl(), cc())
+    throw SourceException("map keys must be literals" + found(), cl(), cc())
+  }
+
+  // ---------------------------------------------------------------- interpolation
+
+  // $"text {expr} text {expr:spec}"
+  fun ->Node parseInterpolated(string token, i32 tLine, i32 tCol) {
+    string s = token.substr(2, token.len - 3)
+    arr<char> cs = charsOf(s)
+    uns n = cs.len
+    Node node = Node("Interp", tLine)
+    string text = ""
+    uns i = 0
+    while i < n {
+      char c = cs[i]
+      if c == '\\' {
+        uns end = i + 2
+        if end <= n && (cs[i + 1] == 'u' || cs[i + 1] == '#') {
+          end = (uns)s.indexOf('}', i) + 1
+        }
+        text += s.substr(i, end - i)
+        i = end
+        continue
+      }
+      if c != '{' {
+        text += c
+        i++
+        continue
+      }
+      if text.len > 0 {
+        node.add(Node("Text", tLine, "\"" + text + "\""))
+        text = ""
+      }
+      uns exprEnd = scanHole(cs, i + 1, true)
+      string exprSrc = s.substr(i + 1, exprEnd - i - 1)
+      Node hole = wrap("Hole", tLine, parseHoleExpr(exprSrc, tLine, tCol))
+      i = exprEnd
+      if cs[i] == ':' {
+        uns specEnd = scanHole(cs, i + 1, false)
+        hole.add(Node("Spec", tLine, s.substr(i + 1, specEnd - i - 1)))
+        i = specEnd
+      }
+      node.add(->hole)
+      i++   // '}'
+    }
+    if text.len > 0 then node.add(Node("Text", tLine, "\"" + text + "\""))
+    return ->node
+  }
+
+  // the characters of a text, read by index in one step each
+  fun ->arr<char> charsOf(string s) {
+    vec<char> chars = []
+    for c in s {
+      chars.add(c)
+    }
+    return chars.transformTo<arr>()
+  }
+
+  // the index of the ':' (when allowed) or '}' that ends a hole section
+  fun uns scanHole(arr<char> s, uns start, bool stopAtColon) {
+    uns n = s.len
+    uns i = start
+    i32 depth = 0
+    while i < n {
+      char c = s[i]
+      if c == '"' || c == '\'' {
+        i++
+        while i < n && s[i] != c {
+          if s[i] == '\\' then i++
+          i++
+        }
+        i++
+        continue
+      }
+      if c == '(' || c == '[' || c == '{' {
+        depth++
+      } else if c == ')' || c == ']' {
+        depth--
+      } else if c == '}' {
+        if depth == 0 then return i
+        depth--
+      } else if c == ':' && depth == 0 && stopAtColon {
+        return i
+      }
+      i++
+    }
+    return n - 1
+  }
+
+  fun ->Node parseHoleExpr(string src, i32 atLine, i32 atCol) {
+    if src.trim().len == 0 then throw SourceException("empty interpolation hole", atLine, atCol)
+    {
+      Lexer lexer = Lexer(src, atLine)
+      arr<Token> tokens = lexer.tokenize()
+      Parser p = Parser(->tokens)
+      Node e = p.parseExpr()
+      p.skipNewlines()
+      if !p.atEof() then throw SourceException("unexpected text in interpolation hole" + p.found(), p.cl(), p.cc())
+      return ->e
+      catch SourceException ex {
+        throw SourceException("in interpolation '{" + src + "}': " + ex.message, atLine, atCol)
+      }
+    }
+    return null
+  }
+}

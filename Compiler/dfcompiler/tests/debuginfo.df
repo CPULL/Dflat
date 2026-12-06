@@ -1,0 +1,36 @@
+// options: --debug
+// a build with --debug (Compiler_Options.md): #line to the .df lines, -g, -O0; the program runs as in the default build and the
+// lines of the exceptions stay the lines of the .df file
+import Root
+
+class Dog(string name, i32 age) {
+  public fun string describe() {
+    string text = name + " is "
+    text += age.toStr()
+    return text
+  }
+}
+
+fun i32 divide(i32 total, i32 parts) {
+  i32 result = total / parts
+  return result
+}
+
+fun i32 safeDivide(i32 total, i32 parts) {
+  i32 result = divide(total, parts)
+  catch DivisionByZeroException ex {
+    Console.log($"caught: {ex.message} | in {ex.function} | line {ex.line}")
+    return -1
+  }
+  return result
+}
+
+Dog d = Dog("rex", 3)
+Console.log(d.describe())
+i32 sum = 0
+for i in 0..4 {
+  sum += safeDivide(12, i)
+}
+Console.log(sum)
+i32(i32) double = (i32 x) { x * 2 }
+Console.log(double(21))

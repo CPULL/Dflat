@@ -96,3 +96,16 @@ string? noCopy = string(nothing()!)
 Console.log($"{noWide == null} {noCopy == null}")
 copied += "!"
 Console.log(copied)
+
+// text[pos] on a long non-ASCII C string, read in order, backwards, after a change, and its address reused by another one
+extern fun addr make_accented(i32 n)
+string acc = string(->make_accented(200))
+string forward = ""
+for i in 0..acc.len {
+  if acc[i] == 'é' then forward += "1"
+}
+Console.log($"{acc.len} {forward.len} {acc[399]}{acc[398]}{acc[0]}")
+acc[1] = 'x'
+Console.log($"{acc[0]}{acc[1]}{acc[2]}{acc[3]}")
+acc = string(->make_accented(150))
+Console.log($"{acc.len} {acc[1]}{acc[298]}{acc[299]}")

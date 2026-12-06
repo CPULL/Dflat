@@ -1,8 +1,8 @@
 Things we should do
 
-- [not started] have debug mode for compiled files and an ability to attch a real debugger
+- [in progress] have debug mode for compiled files and an ability to attch a real debugger
 - [pre-spec] network library
-- [in progress] self compilation: Compiler/nativeCompiler, the preprocessor and the lexer are ported (2026-12-05, same tokens and errors as dfcompiler --tokens on all 1515 test files, compare-lexer.ps1; nativecompiler --time n file times them); the parser is next
+- [in progress] self compilation: Compiler/nativeCompiler, the preprocessor, the lexer (2026-12-05) and the parser (2026-12-06, nodes are counted @Node) are ported: same tokens and same trees (or the same error) as dfcompiler --tokens / --ast on all 1521 test files (compare.ps1 [-Ast]); nativecompiler --time n file times the three stages, --version gives its own version (0.0.1); next: the passes of CodeGen
 - [minimal specs] gfx.ui
 - [in progress] gfx.2d
 - [pre-spec] gfx.3d
@@ -13,13 +13,22 @@ Things we should do
 - [not started] Global input system
 
 ### Problems
-- An index with mixed integer arithmetic is refused: `src[pos + n]` (uns + i32) gives "an index must be an integer, not i128"; spec 3.5.1 says a mixed result that no typed place receives becomes an i64 (found porting the lexer, nativeCompiler/lexer.df works around it with a local)
-- `text[pos]` on a string decodes from the start of the text (or of its block, for a block string; reads never move the cursor of 4.4.4): a loop over the characters by index is quadratic (lexing a 1.6 MB file took 82 s). StringIterator (4.6, 0.0.317) is the way to walk a text (the lexer uses it: 1.7 s); the ASCII shortcut is built (0.0.318: an ASCII short string or block is indexed directly); still open: a block string walks its blocks to reach the index (one step per 4 KB block), and a non-ASCII text still decodes
-- A lapse cannot be read as a number: `(i64)(b - a)` gives "cannot cast lapse to i64" and spec 3.4 names no member for it (nativeCompiler/main.df parses its printed text to time the lexer)
-- `Root.IO.File("x")`, a constructor written with its full namespace, gives "unknown function" (the type `Root.IO.File` and the bare `File("x")` work)
+
 
 ### Next build
+- IDE supporrt and debugging with vs code, probably vs code plugin to also provide intellisense
+  - debugger: arrays, vec/list and maps shown as items; frame names in Dflat (f_Dog_bark is Dog.bark)
+  - intellisense: the language server on the C# compiler
+- Cross build for Linux from Windows (2026-12-05): `--target linux-x64` fails at `#include <stdio.h>` (glfw.c of the gfx bindings, any program): the compiler gives clang only `--target=x86_64-unknown-linux-gnu`, no Linux headers and libraries. Checked by hand: the Visual Studio clang + its ld.lld cross builds a C program with `--sysroot=<folder> -fuse-ld=lld` and it runs in WSL. Needed:
+  - compiler: option `--sysroot <folder>` (project `sysroot=`), passed with `-fuse-ld=lld` when building for Linux on another OS, also for the libraries and bindings built for the target (Program.cs, where `--target=` + Triples is added); write it in Compiler_Options.md
+  - a sysroot folder kept outside the repo (user chooses where): from WSL Ubuntu 24.04, usr/include, usr/lib/gcc/x86_64-linux-gnu/13, lib64/ld-linux-x86-64.so.2, and from usr/lib/x86_64-linux-gnu crt1.o crti.o crtn.o Scrt1.o libc.so libc.so.6 libc_nonshared.a libm.so libm.so.6 libmvec.so* libm.a libmvec.a libpthread* libdl* (symlinks resolved, ~160 MB); the same files also in lib/x86_64-linux-gnu, because libm.so names /lib/x86_64-linux-gnu/libm.so.6. A first copy is in the scratchpad (sysroot-linux-x64), not kept
+  - gfx: Libs/linux-x64 has only libstbtruetype.a; it needs libglfw.so.3 and libvulkan.so.1 (from WSL), see the Linux item in Later (gfx)
 
+### Parked
+- [parked 2026-12-06] `text[i]` hint and its shared change counter. State (0.0.324): each thread remembers its last `text[i]` (df_bs_hint for block strings, df_sv_hint for non-ASCII texts of 256 bytes or more; below 256 bytes the text is scanned from its start). A hint is valid while the global counter df_str_gen (Runtime.cs, atomic with tasks) has not moved; it moves on every change of a block string, on df_str_set_lens / a char written in place when the text was or becomes non-ASCII of 256+ bytes, and on the free of such a text, of a block string or of a moved first allocation (class 13).
+  - Problem: the counter is shared by all strings and all threads. Any thread changing any long non-ASCII or block string makes every other remembered read invalid, so a `text[i]` loop is linear or quadratic depending on what else runs (results stay correct, only the time changes). Same in one thread: a loop that reads `text[i]` and appends to another long non-ASCII string (`out += ...`) loses its hint at every step.
+  - Discussed fixes: (a) a counter per string from a pool (user's idea): the first `text[i]` on a string gives it a counter; reuse of the oldest counter bumps it. Block strings can keep the counter number in the unused 16-bit `iters` field of the root (spec 4.4.4 text to change), no extra cost on writes; short strings, literals and C strings have no free header field, so they need a side table address -> counter, a lookup on each change/free of a long non-ASCII text. (b) a table of hint slots, one per thread; a change or free of a string clears the slots that remember it.
+  - Open question (user, 2026-12-06): is the hint worth it for short strings at all? It costs a check on every df_str_set_lens and free; it pays only in loops by index over a 256-4091 byte non-ASCII text (3.6 KB read 200 times: 490 ms without, 4 ms with). Without it a read scans at most 4 KB; walking a text is the StringIterator's job. My recommendation was: per-string counter only for block strings (no cost), short strings either keep the shared counter or lose the hint. Before deciding: time appends and frees (ASCII / non-ASCII, short / block) with and without the checks, from the same generated C (A/B, back to back)
 
 ### Later (gfx)
 - gfx on linux (2026-12-05, WSL Ubuntu 24.04, llvmpipe): gfx, Sprite2D, Labels and MazeCrawler build and run (0.0.315alpha). Left: (!) the compiler finds libglfw.so.3 and libvulkan.so.1 only in the library folders (spec 22), not in the system ones (/usr/lib/x86_64-linux-gnu): for the test they were linked into Libs/linux-x64 of the WSL copy; the Labels example defaults to a Windows font (on Linux give one as the argument); the Vulkan validation layer is not installed in WSL (sudo apt install vulkan-validationlayers); clang warns "-lm: linker input unused" on every library object built on Linux
@@ -97,6 +106,17 @@ Not now
 - Handles whose null is not 0 (`invalid -1`): a new arr<Fd>[n] still starts at 0, not null (struct fields are done, 0.0.311)
 - Pointers to addr (`&*addr`, an `&addr` native parameter) and the transmute from u64 to addr are not supported: vkMapMemory gives its address as a u64 (vulkan.dfbind)
 - Handles: `== null` works only on a variable or a field; on an item or a cast (`fds[0] == null`, `(Surface)x == null`) it gives "values are never null"
+
+### From old memory notes (2026-12-06, to check: may be done)
+
+- string?: maps and sets of string?, &string? / ->string? parameters, += on string?, a deallocator given by the caller
+- atEnd on a statement (the third form) is not supported
+- a local array lending a view that is returned is a safe leak (the view is never dead)
+- `var` among several targets (H13)
+- Specs/20 20.18: the line "a promise carries values, strings and structs of values; objects ... not built yet" is stale since 0.0.249 (Specs/20 edits need a go)
+- Lambdas: whether the `a!` / `->a` state of a lambda persists between calls and is shared by its holders (asked, no answer)
+- Root.ExecProcess: env parameter for the child, tryGetVar
+- Panic exit codes: deferred to 0.1.0
 
 ### Exceptions
 

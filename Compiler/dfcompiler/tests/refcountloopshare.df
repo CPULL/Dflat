@@ -1,0 +1,36 @@
+// the loop variable over read-only counted items is a usage of each object: it can be given to a counted receiver (spec 12.7)
+namespace refcountloopshare
+
+import Root
+
+public class Dog(string name) {
+  public string name
+  unrestricted fun ->string bark() {
+    return name + " barks"
+  }
+}
+
+class Kennel {
+  public vec<@Dog> dogs = []
+  public fun keep(@Dog dog) {
+    dogs.add(dog)
+  }
+}
+
+vec<@Dog> pack = []
+pack.add(Dog("Rex"))
+pack.add(Dog("Fido"))
+list<@Dog> others = []
+others.add(Dog("Max"))
+Kennel kennel = Kennel()
+for dog in pack {
+  kennel.keep(dog)                 // a new usage of the same object
+}
+for @Dog dog in others {
+  @Dog copy = dog                  // another user
+  kennel.keep(copy)
+  Console.log(dog.bark())
+}
+for d in kennel.dogs {
+  Console.log(d.name + " " + d.usersCount)
+}

@@ -68,7 +68,7 @@ public class PpVariables {
   public static fun ->hmap<string, PpVariable> build(string os, string cpu, i32 intBits, string buildKind, i32 optLevel,
       string optMode, string languageVersion, i32 realBits) {
     uns index = cpuNames.indexOf(cpu)
-    if index >= cpuNames.len then throw LexException("unknown cpu " + cpu, 0, 1)
+    if index >= cpuNames.len then throw SourceException("unknown cpu " + cpu, 0, 1)
     i32 bits = cpuBits[index]
     vec<string> arch = []
     for o in osNames {
@@ -166,15 +166,15 @@ public class Preprocessor {
 
   // the name of a variable: not a predefined one, not a value of a predefined one, not true / false
   fun checkName(string name, i32 l) {
-    if !isName(name) then throw LexException("'" + name + "' is not a valid variable name", l, 1)
-    if predefined.hasKey(name) then throw LexException("the variable " + name + " is predefined and cannot be redefined", l, 1)
-    if name == "true" || name == "false" then throw LexException("the variable " + name + " cannot be used: it is a bool value", l, 1)
+    if !isName(name) then throw SourceException("'" + name + "' is not a valid variable name", l, 1)
+    if predefined.hasKey(name) then throw SourceException("the variable " + name + " is predefined and cannot be redefined", l, 1)
+    if name == "true" || name == "false" then throw SourceException("the variable " + name + " cannot be used: it is a bool value", l, 1)
     for variable, info in predefined {
       if info.words.has(name) {
-        throw LexException("the variable " + name + " cannot be used: it matches one value of " + variable, l, 1)
+        throw SourceException("the variable " + name + " cannot be used: it matches one value of " + variable, l, 1)
       }
     }
-    if locked.has(name) then throw LexException("the variable " + name + " cannot be redefined: it is defined in the project file", l, 1)
+    if locked.has(name) then throw SourceException("the variable " + name + " cannot be redefined: it is defined in the project file", l, 1)
   }
 
   // [A-Za-z_][A-Za-z0-9_]*
@@ -274,7 +274,7 @@ public class Preprocessor {
       if carriage then output += "\r"
       if index < count - 1 then output += "\n"
     }
-    if blocks.len > 0 then throw LexException("##if without ##endif", blocks[blocks.len - 1].line, 1)
+    if blocks.len > 0 then throw SourceException("##if without ##endif", blocks[blocks.len - 1].line, 1)
     for regionLine in regions {
       warnings.add("(" + regionLine + "): warning L3: ##region without ##endregion")
     }
@@ -291,10 +291,10 @@ public class Preprocessor {
     string keyword = text.substr(2, end - 2)
     string rest = text.substr(end, text.len - end)
     if rest.len > 0 && !rest[0].isWhiteSpace() {
-      throw LexException("unknown directive ##" + keyword + rest.split(" ")[0], currentLine, 1)
+      throw SourceException("unknown directive ##" + keyword + rest.split(" ")[0], currentLine, 1)
     }
     rest = rest.trim()
-    if rest.indexOf('#') >= 0 then throw LexException("'#' is not allowed in directive text", currentLine, 1)
+    if rest.indexOf('#') >= 0 then throw SourceException("'#' is not allowed in directive text", currentLine, 1)
     if keyword == "define" {
       if active() then define(rest)
     } else if keyword == "if" {
@@ -304,7 +304,7 @@ public class Preprocessor {
     } else if keyword == "elseif" {
       blockFor("##elseif")
       &PpBlock block = blocks[blocks.len - 1]
-      if block.seenElse then throw LexException("##elseif after ##else", currentLine, 1)
+      if block.seenElse then throw SourceException("##elseif after ##else", currentLine, 1)
       if !block.parentActive || block.taken {
         block.active = false
       } else {
@@ -315,7 +315,7 @@ public class Preprocessor {
     } else if keyword == "else" {
       blockFor("##else")
       &PpBlock block = blocks[blocks.len - 1]
-      if block.seenElse then throw LexException("##else twice in the same ##if", currentLine, 1)
+      if block.seenElse then throw SourceException("##else twice in the same ##if", currentLine, 1)
       block.seenElse = true
       block.active = block.parentActive && !block.taken
       block.taken = true
@@ -331,16 +331,16 @@ public class Preprocessor {
         regions.removeAt(regions.len - 1)
       }
     } else if keyword == "emiterror" {
-      if active() then throw LexException(unquote(rest), currentLine, 1)
+      if active() then throw SourceException(unquote(rest), currentLine, 1)
     } else if keyword == "emitwarning" {
       if active() then warnings.add("(" + currentLine + "): warning: " + unquote(rest))
     } else {
-      throw LexException("unknown directive ##" + keyword, currentLine, 1)
+      throw SourceException("unknown directive ##" + keyword, currentLine, 1)
     }
   }
 
   fun blockFor(string name) {
-    if blocks.len == 0 then throw LexException(name + " without ##if", currentLine, 1)
+    if blocks.len == 0 then throw SourceException(name + " without ##if", currentLine, 1)
   }
 
   fun ->string unquote(string text) {
@@ -351,7 +351,7 @@ public class Preprocessor {
   // ##define name = value   (a value, or a condition that gives a bool)
   fun define(string text) {
     int found = text.indexOf('=')
-    if found < 0 then throw LexException("##define needs a variable and a value: ##define name = value", currentLine, 1)
+    if found < 0 then throw SourceException("##define needs a variable and a value: ##define name = value", currentLine, 1)
     uns equal = (uns)found
     string name = text.substr(0, equal).trim()
     checkName(name, currentLine)
@@ -372,7 +372,7 @@ public class Preprocessor {
     PpValue value = expression()
     expectEnd()
     if value.type != PpType.Bool {
-      throw LexException("a condition must be a bool: compare the variable with a value, or use a bool variable", currentLine, 1)
+      throw SourceException("a condition must be a bool: compare the variable with a value, or use a bool variable", currentLine, 1)
     }
     return value.flag
   }
@@ -382,7 +382,7 @@ public class Preprocessor {
   }
 
   fun expectEnd() {
-    if peekKind() != PpTok.End then throw LexException("unexpected '" + toks[tpos].text + "' in the condition", currentLine, 1)
+    if peekKind() != PpTok.End then throw SourceException("unexpected '" + toks[tpos].text + "' in the condition", currentLine, 1)
   }
 
   fun addTok(PpTok kind, string text) {
@@ -410,7 +410,7 @@ public class Preprocessor {
         i++
       } else if c == '"' {
         int close = text.indexOf('"', i + 1)
-        if close < 0 then throw LexException("a text between quotes is not closed", currentLine, 1)
+        if close < 0 then throw SourceException("a text between quotes is not closed", currentLine, 1)
         uns at = (uns)close
         addTok(PpTok.Text, text.substr(i + 1, at - i - 1))
         i = at + 1
@@ -448,7 +448,7 @@ public class Preprocessor {
         }
         addTok(PpTok.Word, text.substr(start, i - start))
       } else {
-        throw LexException("unexpected character '" + c + "' in the condition", currentLine, 1)
+        throw SourceException("unexpected character '" + c + "' in the condition", currentLine, 1)
       }
     }
     addTok(PpTok.End, "")
@@ -462,7 +462,7 @@ public class Preprocessor {
       string opText = toks[tpos].text
       tpos++
       PpValue right = comparison()
-      if left.type != PpType.Bool || right.type != PpType.Bool then throw LexException("'" + opText + "' joins bool values", currentLine, 1)
+      if left.type != PpType.Bool || right.type != PpType.Bool then throw SourceException("'" + opText + "' joins bool values", currentLine, 1)
       bool result = left.flag || right.flag
       if op == PpTok.And then result = left.flag && right.flag
       left = ppBool(result)
@@ -479,7 +479,7 @@ public class Preprocessor {
     if peekKind() == PpTok.Open {
       tpos++
       PpValue inner = expression()
-      if peekKind() != PpTok.Close then throw LexException("')' expected in the condition", currentLine, 1)
+      if peekKind() != PpTok.Close then throw SourceException("')' expected in the condition", currentLine, 1)
       tpos++
       return ->inner
     }
@@ -488,15 +488,15 @@ public class Preprocessor {
       PpTok kind = peekKind()
       string text = toks[tpos].text
       tpos++
-      if kind != PpTok.Word then throw LexException("'!' goes before a bool variable", currentLine, 1)
+      if kind != PpTok.Word then throw SourceException("'!' goes before a bool variable", currentLine, 1)
       PpValue value = operand(kind, text, "", false)
-      if value.type != PpType.Bool then throw LexException("'!' works only on a bool variable: for '" + text + "' use !=", currentLine, 1)
+      if value.type != PpType.Bool then throw SourceException("'!' works only on a bool variable: for '" + text + "' use !=", currentLine, 1)
       return ppBool(!value.flag)
     }
     PpTok firstKind = peekKind()
     string firstText = toks[tpos].text
     tpos++
-    if firstKind != PpTok.Word && firstKind != PpTok.Text then throw LexException("unexpected '" + firstText + "' in the condition", currentLine, 1)
+    if firstKind != PpTok.Word && firstKind != PpTok.Text then throw SourceException("unexpected '" + firstText + "' in the condition", currentLine, 1)
     PpValue left = operand(firstKind, firstText, "", false)
     string variable = operandVar
     if !isComparison(peekKind()) then return ->left
@@ -506,7 +506,7 @@ public class Preprocessor {
     PpTok secondKind = peekKind()
     string secondText = toks[tpos].text
     tpos++
-    if secondKind != PpTok.Word && secondKind != PpTok.Text then throw LexException("a value expected after '" + opText + "'", currentLine, 1)
+    if secondKind != PpTok.Word && secondKind != PpTok.Text then throw SourceException("a value expected after '" + opText + "'", currentLine, 1)
     PpValue right = operand(secondKind, secondText, variable, true)
     if op == PpTok.Equal || op == PpTok.NotEqual {
       bool same = left.sameAs(right)
@@ -514,7 +514,7 @@ public class Preprocessor {
       return ppBool(!same)
     }
     if left.type != PpType.Number || right.type != PpType.Number {
-      throw LexException("'" + opText + "' works only on numbers: strings and enum values have no order", currentLine, 1)
+      throw SourceException("'" + opText + "' works only on numbers: strings and enum values have no order", currentLine, 1)
     }
     if op == PpTok.Less then return ppBool(left.number < right.number)
     if op == PpTok.LessEqual then return ppBool(left.number <= right.number)
@@ -548,12 +548,12 @@ public class Preprocessor {
       if factor > 0 {
         i64 amount = 0
         if !i64.tryParse(word.substr(0, digits), &amount) || amount > 9223372036854775807 / factor {
-          throw LexException("'" + word + "' is too big", currentLine, 1)
+          throw SourceException("'" + word + "' is too big", currentLine, 1)
         }
         return ppNumber(amount * factor)
       }
     }
-    if !wordAllowed then throw LexException("unknown variable '" + word + "'", currentLine, 1)
+    if !wordAllowed then throw SourceException("unknown variable '" + word + "'", currentLine, 1)
     if against != "" {
       arr<string> words = predefined[against].words
       if words.len > 0 && !words.has(word) {
@@ -562,7 +562,7 @@ public class Preprocessor {
           if list.len > 0 then list += ", "
           list += w
         }
-        throw LexException("'" + word + "' is not a value of that variable (its values: " + list + ")", currentLine, 1)
+        throw SourceException("'" + word + "' is not a value of that variable (its values: " + list + ")", currentLine, 1)
       }
     }
     return ppWord(word)

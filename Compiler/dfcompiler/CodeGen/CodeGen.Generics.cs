@@ -129,6 +129,7 @@ public sealed partial class CodeGen {
       try {
         string c = gen.Generate(CloneNode(tree));
         InterfaceText = InterfaceLibrary != null ? gen.BuildInterface(InterfaceLibrary, InterfaceNamespace ?? "", c) : null;   // spec 15.8
+        DebugMap = DebugInfo ? gen.BuildDebugMap() : null;   // the names for the debugger (CodeGen.DebugMap.cs)
         return (c, gen.Warnings);
       } catch (NeedInstanceException) {
         if (attempt > 4096) {

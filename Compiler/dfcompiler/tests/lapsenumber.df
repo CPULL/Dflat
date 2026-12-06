@@ -1,0 +1,34 @@
+import Root
+
+// spec 3.4: a lapse read as a number (totalMilliseconds, totalNanoseconds) and its kind (type, LapseType)
+lapse a = 1500
+Console.log($"{a.totalMilliseconds} {a.totalNanoseconds} {a.type}")
+
+lapse b = 2.25
+Console.log($"{b.totalMilliseconds} {b.totalNanoseconds} {b.type}")
+
+lapse c = -0.5
+Console.log($"{c.totalMilliseconds} {c.totalNanoseconds} {c.type}")
+
+lapse none = null
+Console.log($"{none.totalMilliseconds} {none.totalNanoseconds} {none.type}")
+
+date d1 = date(1000)
+date d2 = date(4500)
+lapse diff = d2 - d1
+i64 ms = diff.totalMilliseconds
+Console.log($"{ms} {diff.type == LapseType.DateLapse}")
+
+lapse far = 9000000000000000000
+Console.log($"{far.type} {far.totalMilliseconds}")
+
+switch b.type {
+  LapseType.ClockLapse: Console.log("clock")
+  default: Console.log("other")
+}
+
+// transmute: the raw bits, value * 8 + code (a cast stays a compile error)
+i64 raw = [i64]a
+lapse back = [lapse]raw
+u8 low = [u8]b
+Console.log($"{raw} {back} {back.type} {low & 7}")

@@ -410,7 +410,7 @@ atrium class GfxNative {
     return TextAlign.Left
   }
   atrium static fun setWrapWidth(u64 id, r32 width) {
-    if nodes.hasKey(id) { nodes[id].wrapWidth = Math.max(0, width) }
+    if nodes.hasKey(id) { nodes[id].wrapWidth = Math32.max(0, width) }
   }
   atrium static fun r32 wrapWidthOf(u64 id) {
     if nodes.hasKey(id) { return nodes[id].wrapWidth }
@@ -1354,7 +1354,7 @@ public class Font {
   // the box of a text laid out as a Label does it (specs-gfx-g2d.md 3.3): width 0 wraps only at '\n'
   public fun (r32 width, r32 height) measure(string text, r32 width = 0) {
     if !GfxNative.fonts.hasKey(atlas.core) { return (0, 0) }
-    r32 w, r32 h = GfxNative.measure(GfxNative.fonts[atlas.core], text, Math.max(0, width))
+    r32 w, r32 h = GfxNative.measure(GfxNative.fonts[atlas.core], text, Math32.max(0, width))
     return (w, h)
   }
 }
@@ -1820,7 +1820,7 @@ public class GfxCtx {
       sx = fw / baseW
       sy = fh / baseH
     } else if s.resizeMode == ResizeMode.Fit {
-      sx = Math.min(fw / baseW, fh / baseH)
+      sx = Math32.min(fw / baseW, fh / baseH)
       sy = sx
     } else if s.resizeMode == ResizeMode.FitWidth {
       sx = fw / baseW
@@ -1830,12 +1830,12 @@ public class GfxCtx {
       sy = sx
     }
     if s.integerScale && s.resizeMode != ResizeMode.KeepPixelSize && s.resizeMode != ResizeMode.None {
-      sx = Math.max(1, Math.floor(sx))
-      sy = Math.max(1, Math.floor(sy))
+      sx = Math32.max(1, Math32.floor(sx))
+      sy = Math32.max(1, Math32.floor(sy))
     }
     if s.resizeMode == ResizeMode.Fit || s.integerScale && s.resizeMode != ResizeMode.Stretch {
-      r32 w = Math.min(fw, baseW * sx)
-      r32 h = Math.min(fh, baseH * sy)
+      r32 w = Math32.min(fw, baseW * sx)
+      r32 h = Math32.min(fh, baseH * sy)
       return (fw - w) / 2, (fh - h) / 2, w, h, sx, sy   // bars around the world
     }
     return 0, 0, fw, fh, sx, sy

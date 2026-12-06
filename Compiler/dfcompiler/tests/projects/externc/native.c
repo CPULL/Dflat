@@ -30,3 +30,5 @@ const char* ascii_text(void) { return "a\xe9z"; }
 static char scratch_buf[8] = "aaaaa";
 const char* scratch(void) { return scratch_buf; }
 void scratch_change(void) { memcpy(scratch_buf, "bbbbb", 5); }
+/* a long non-ASCII C text: "aé" n times, for text[pos] that remembers its last read */
+char* make_accented(int32_t n) { char* t = (char*)malloc(n * 3 + 1); for (int32_t i = 0; i < n; i++) memcpy(t + i * 3, "a\xc3\xa9", 3); t[n * 3] = 0; return t; }

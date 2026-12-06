@@ -1,0 +1,52 @@
+import Root
+
+// text[pos] on a block string (spec 4.4.4) remembers its last read: every change of the string must forget it
+fun string around(string s, uns pos) {
+  return $"{s[pos - 1]}{s[pos]}{s[pos + 1]}"
+}
+
+string text = ""
+for i in 0..3000 {
+  text += "ab€d"
+}
+Console.log($"{text.len} chars")
+
+// forward, backward and far reads
+Console.log(around(text, 5000))
+Console.log(around(text, 5001))
+Console.log(around(text, 4999))
+Console.log(around(text, 11000))
+Console.log(around(text, 10))
+
+// a change before the last read moves every char after it
+Console.log(around(text, 6001))
+text.insert(0, "ééé")
+Console.log(around(text, 6001))
+
+// a char of another size in place
+text[6000] = 'X'
+Console.log(around(text, 6001))
+text[6001] = 'ß'
+Console.log(around(text, 6001))
+
+// remove and append
+text.remove(10, 4000)
+Console.log(around(text, 2001))
+text += "€€€"
+Console.log(around(text, text.len - 2))
+
+// a new string in the place of the old one
+text = ""
+for i in 0..2000 {
+  text += "x€yz"
+}
+Console.log(around(text, 6001))
+
+// two strings read in turns
+string other = ""
+for i in 0..2000 {
+  other += "12€4"
+}
+for k in 1000..1004 {
+  Console.log($"{text[k]}{other[k]}")
+}

@@ -87,6 +87,8 @@ public sealed partial class CodeGen {
 
   // true in a release build: an index outside a collection is a panic (spec 6.1)
   public static bool ReleaseBuild { get; set; }
+  // --debug given (or build=debug in the project): each statement of the program gets a #line to its .df line, for a native debugger
+  public static bool DebugInfo { get; set; }
 
   static string Normalize(string t) => t switch { "byte" => "u8", "uns" => NativeUns, "int" => NativeInt, "real" => NativeReal, _ => t };
 
@@ -677,7 +679,36 @@ public sealed partial class CodeGen {
   // that can be written
   const string WideInt = "i128";
 
+  // --nolostprecisionwarning / nolostprecisionwarning=true: an automatic conversion to a smaller integer or a smaller real gives no
+  // level 3 warning (spec 3.5.1, 19.3)
+  public static bool NoLostPrecisionWarning { get; set; }
+
   static bool IntLike(string t) => IsInt(t) || t == WideInt;
+
+  // the operand types of each calculation in 128 bits, by its C code (for the warnings: "a calculation between i32 and u64")
+  readonly Dictionary<string, string> wideOrigins = new();
+
+  string WideOrigin(Expr e) => wideOrigins.TryGetValue(WideKey(e.Code), out var pair) ? pair : "i64 and u64";
+
+  // the C code without the parentheses around all of it: (y - w) * 2 gets the code of y - w in parentheses
+  static string WideKey(string code) {
+    while (code.Length > 1 && code[0] == '(' && code[^1] == ')') {
+      int depth = 0;
+      bool whole = true;
+      for (int i = 0; i < code.Length - 1; i++) {
+        depth += code[i] == '(' ? 1 : code[i] == ')' ? -1 : 0;
+        if (depth == 0) {
+          whole = false;   // (a) + (b): the first parenthesis closes before the end
+          break;
+        }
+      }
+      if (!whole) {
+        break;
+      }
+      code = code[1..^1];
+    }
+    return code;
+  }
 
   // any integer (or char) to any integer, any integer to a real, r64 to r32; real to integer, integer to char and enums stay explicit
   static bool AutoNumber(string to, string from) =>
@@ -724,7 +755,9 @@ public sealed partial class CodeGen {
       if (from != "r64") {
         return $"(({CType(to)})({e.Code}))";   // an integer to a real
       }
-      Warn($"r64 to r32 converted automatically: the value can lose precision (spec 3.5.1)", at, 3);
+      if (!NoLostPrecisionWarning) {
+        Warn($"r64 to r32 converted automatically: the value can lose precision (spec 3.5.1)", at, 3);
+      }
       bool caught = SilentCaught(StandardExceptions["PrecisionLostException"]) || SilentCaught(StandardExceptions["OutOfRangeCastException"]);
       return caught ? SilentCall($"df_r32_of_r64c({e.Code})", "r32", "PrecisionLostException,OutOfRangeCastException", at) : $"df_r32_of_r64({e.Code})";
     }
@@ -744,7 +777,11 @@ public sealed partial class CodeGen {
     if (from == WideInt && to == "i64" && wideWarnedLines.Contains(at.Line)) {
       return CastExpr(e, to, at).Code;   // already said at level 1 (WarnWideToI64)
     }
-    Warn($"{(from == WideInt ? "a calculation between i64 and u64" : from)} converted automatically to {to}: a value that does not fit saturates (spec 3.5.1)", at, from == "char" ? 2 : 3);
+    // --nolostprecisionwarning: no level 3 warning when the value goes to a smaller integer (a change of sign still warns)
+    bool smaller = from != "char" && (from == WideInt || Bits(to) < Bits(from));
+    if (!(smaller && NoLostPrecisionWarning)) {
+      Warn($"{(from == WideInt ? $"a calculation between {WideOrigin(e)}" : from)} converted automatically to {to}: a value that does not fit saturates (spec 3.5.1)", at, from == "char" ? 2 : 3);
+    }
     return CastExpr(e, to, at).Code;
   }
 
@@ -763,9 +800,9 @@ public sealed partial class CodeGen {
   // saturated, with a level 1 warning (user, 2026-11-19)
   readonly HashSet<int> wideWarnedLines = new();
 
-  void WarnWideToI64(Node at) {
+  void WarnWideToI64(Node at, Expr e) {
     if (wideWarnedLines.Add(at.Line)) {
-      Warn("a calculation between i64 and u64 has no type of its own: it becomes an i64, a value that does not fit saturates (spec 3.5.1)", at, 1);
+      Warn($"a calculation between {WideOrigin(e)} has no type of its own: it becomes an i64, a value that does not fit saturates (spec 3.5.1)", at, 1);
     }
   }
 
@@ -773,7 +810,7 @@ public sealed partial class CodeGen {
     if (e.Type != WideInt) {
       return e;
     }
-    WarnWideToI64(at);
+    WarnWideToI64(at, e);
     return new Expr(AutoNumberCode(e, "i64", at), "i64");
   }
 

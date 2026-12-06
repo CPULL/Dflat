@@ -35,6 +35,15 @@ public sealed partial class CodeGen {
         return new Expr($"({obj.Code})", "i32");
       }
     }
+    if (obj.Type == "lapse") {
+      // spec 3.4: the value in ms or ns, and the kind (the low 3 bits are the code, the values of LapseType)
+      return name switch {
+        "totalMilliseconds" => new Expr($"df_lapse_total_ms({obj.Code})", "i64"),
+        "totalNanoseconds" => new Expr($"df_lapse_total_ns({obj.Code})", "r64"),
+        "type" => new Expr($"((int32_t)(({obj.Code}) & 7))", "LapseType"),
+        _ => null
+      };
+    }
     return null;
   }
 

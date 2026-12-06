@@ -1,0 +1,28 @@
+vec removeAt(-1): IndexOutOfRangeException, [a, b, c]
+list removeAt(-1): IndexOutOfRangeException, [a, b, c]
+vec removeAt(0): [b, c]
+list removeAt(0): [b, c]
+vec removeAt(2): [a, b]
+list removeAt(2): [a, b]
+vec removeAt(3): IndexOutOfRangeException, [a, b, c]
+list removeAt(3): IndexOutOfRangeException, [a, b, c]
+vec removeAt(4): IndexOutOfRangeException, [a, b, c]
+list removeAt(4): IndexOutOfRangeException, [a, b, c]
+vec insert(-1): IndexOutOfRangeException, [a, b, c]
+list insert(-1): IndexOutOfRangeException, [a, b, c]
+vec insert(0): [x, a, b, ...] (4 items)
+list insert(0): [x, a, b, ...] (4 items)
+vec insert(2): [a, b, x, ...] (4 items)
+list insert(2): [a, b, x, ...] (4 items)
+vec insert(3): [a, b, c, ...] (4 items)
+list insert(3): [a, b, c, ...] (4 items)
+vec insert(4): IndexOutOfRangeException, [a, b, c]
+list insert(4): IndexOutOfRangeException, [a, b, c]
+list takeAt(-1): IndexOutOfRangeException, [a, b, c]
+list takeAt(0): [b, c]
+list takeAt(2): [a, b]
+list takeAt(3): IndexOutOfRangeException, [a, b, c]
+list takeAt(4): IndexOutOfRangeException, [a, b, c]
+[20, 30]
+removeAt(-3): IndexOutOfRangeException, [20, 30]
+---- exit code 0 ----

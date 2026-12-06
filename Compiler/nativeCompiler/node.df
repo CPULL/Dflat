@@ -1,0 +1,67 @@
+// The syntax tree: one Node per piece of the program, its children in order.
+// A port of dfcompiler/Parser/Node.cs. The children are counted (@Node), so a later pass can share a node between two parents.
+namespace dflat.compiler
+
+import Root
+
+public class Node(string kind, i32 line, string? text = null) {
+  public string kind
+  public string? text
+  // a name written qualified (gfx.glfw.createWindow), made bare by the namespace pass: a call of it never finds a method of the class it
+  // is written in (spec 16.1). The copies of a tree keep it
+  public bool qualified = false
+  public i32 line
+  public vec<@Node> children = []
+
+  // a new node becomes the last child
+  public fun add(->Node child) {
+    children.add(->child)
+  }
+
+  // a node of another parent becomes the last child too: both parents hold it
+  public fun share(@Node child) {
+    children.add(child)
+  }
+
+  // a new node becomes the first child
+  public fun addFirst(->Node child) {
+    children.insert(0, ->child)
+  }
+
+  unrestricted fun bool hasKind(string k) {
+    for c in children {
+      if c.kind == k then return true
+    }
+    return false
+  }
+
+  // the kind of the last child, "" when there is none
+  unrestricted fun ->string lastKind() {
+    if children.len == 0 then return ""
+    return children[children.len - 1].kind
+  }
+
+  // "is atEnd." and "is done." are statements, never part of an expression (spec 12.4, 12.7); parentKind is "" for the root
+  unrestricted fun checkFinalizers(string parentKind) {
+    if kind == "Finalize" && parentKind != "ExprStmt" then throw SourceException("'is atEnd.' is a statement, not an expression", line, 0)
+    if kind == "Done" && parentKind != "ExprStmt" then throw SourceException("'is done.' is a statement, not an expression", line, 0)
+    for c in children {
+      c.checkFinalizers(kind)
+    }
+  }
+
+  // the tree as dfcompiler --ast prints it: one line per node, two spaces per level, the kind and the text
+  unrestricted fun dump(&string out, i32 indent) {
+    for i in 0..indent {
+      out += "  "
+    }
+    out += kind
+    if text != null {
+      out += " " + text
+    }
+    out += "\n"
+    for c in children {
+      c.dump(&out, indent + 1)
+    }
+  }
+}

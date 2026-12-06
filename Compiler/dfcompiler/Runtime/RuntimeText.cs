@@ -436,17 +436,51 @@ static uint32_t df_str_char_at(df_string text, uint64_t index, const char* funct
     df_raise(&df_desc_IndexOutOfRangeException, function);
     return 0;
   }
-  uint64_t i = 0;
-  uint64_t n = 0;
-  while (i < s.len) {
-    uint32_t cp = df_utf8_next(s.p, s.len, &i);
-    if (n == index) {
-      return cp;
-    }
-    n++;
+  if (index >= s.chars) {
+    df_raise(&df_desc_IndexOutOfRangeException, function);
+    return 0;
   }
-  df_raise(&df_desc_IndexOutOfRangeException, function);
-  return 0;
+  uint64_t i;
+  if (s.len < DF_STR_HINT_MIN) {
+    i = df_utf8_offset(s.p, s.len, index);
+  } else {
+    /* a longer non-ASCII text: from the closest of its start, its end and the last read of this thread (df_str_gen) */
+    df_sv_hint_t* hint = &df_sv_hint;
+    const void* key = df_str_res(text);
+    uint64_t gen = DF_ATOMIC_LOAD(df_str_gen);
+    uint64_t k = 0;
+    i = 0;
+    uint64_t best = index;
+    if (s.chars - index < best) {
+      k = s.chars;
+      i = s.len;
+      best = s.chars - index;
+    }
+    if (hint->text == key && hint->gen == gen) {
+      uint64_t d = index >= hint->pos ? index - hint->pos : hint->pos - index;
+      if (d < best) {
+        k = hint->pos;
+        i = hint->off;
+      }
+    }
+    for (; k < index; k++) {
+      i++;
+      while (i < s.len && ((unsigned char)s.p[i] & 0xC0) == 0x80) {
+        i++;
+      }
+    }
+    for (; k > index; k--) {
+      i--;
+      while (i > 0 && ((unsigned char)s.p[i] & 0xC0) == 0x80) {
+        i--;
+      }
+    }
+    hint->text = key;
+    hint->gen = gen;
+    hint->pos = index;
+    hint->off = i;
+  }
+  return df_utf8_next(s.p, s.len, &i);
 }
 
 /* a new string: the bytes of s before 'from', then 'middle', then the bytes of s from 'to' */
@@ -506,6 +540,7 @@ static void df_str_set_char(df_string* slot, bool* owned, uint64_t index, uint32
       df_raise(&df_desc_IndexOutOfRangeException, function);
       return;
     }
+    DF_STR_CHANGED();
     char code[4];
     int size = df_utf8_encode(c, code);
     uint64_t start, startByte;
@@ -546,6 +581,7 @@ static void df_str_set_char(df_string* slot, bool* owned, uint64_t index, uint32
   uint8_t* t = (uint8_t*)df_str_res(*slot);
   if ((uint64_t)width == to - from && df_str_cap(t) > 0) {
     memcpy(df_str_text(t) + from, buf, (size_t)width);   /* same size: written where it is */
+    DF_STR_CHANGED();
     return;
   }
   df_sv middle = { buf, (uint64_t)width };

@@ -42,6 +42,9 @@ public sealed partial class CodeGen {
 
   // a C expression (df_uns) for an index of any integer type; a negative value, or one past the range of uns, becomes huge and fails the bounds check
   string IndexValue(Expr index, Node at) {
+    if (index.Type == WideInt) {
+      return $"df_idx_i128((df_i128)({index.Code}))";   // a calculation between i64 and u64: only the result converts (spec 3.5.1)
+    }
     if (!IsInt(index.Type)) {
       throw Error($"an index must be an integer, not {index.Type}", at);
     }
@@ -150,12 +153,13 @@ public sealed partial class CodeGen {
         throw Error("'var' needs a value to take its type from", decl);
       }
       // var x = [1, 2] is an arr of the type of the items (spec 6.8.1)
-      string type = init.Children[0].Kind == "List" && init.Children[0].Children.Count > 0 ? InferArrayType(init.Children[0], scope) : ExprOf(init.Children[0], scope).Type;
+      Expr? inferred = init.Children[0].Kind == "List" && init.Children[0].Children.Count > 0 ? null : ExprOf(init.Children[0], scope);
+      string type = inferred is Expr value ? value.Type : InferArrayType(init.Children[0], scope);
       if (type is "null" or "void" || IsMulti(type)) {
         throw Error($"cannot infer a variable type from {(type == "null" ? "null" : "this expression")}", decl);
       }
       if (type == WideInt) {
-        WarnWideToI64(decl);   // it becomes an i64 (spec 3.5.1)
+        WarnWideToI64(decl, inferred!.Value);   // it becomes an i64 (spec 3.5.1)
         return "i64";
       }
       return type;
@@ -748,7 +752,7 @@ public sealed partial class CodeGen {
     }
     string Index(Node node) {
       var value = ExprOf(node, scope, "u64");
-      if (!IsInt(value.Type)) {
+      if (!IntLike(value.Type)) {
         throw Error($"an index must be an integer, not {value.Type}", node);
       }
       return SignedTypes.Contains(value.Type) ? $"df_idx_arg((int64_t)({value.Code}))" : IndexValue(value, node);
@@ -1109,9 +1113,13 @@ public sealed partial class CodeGen {
     string type = loopVars[0].Type;
     string cname = "v_" + loopVars[0].Node.Text;
     bool writableItem = boxedElem != null && writableBoxes.Contains(boxedElem);
-    if (writableItem) {
+    // list<@T>, vec<@T>: the loop variable is a read-only usage of each object, so it can be given to a counted receiver (keep(dog),
+    // @Dog d = dog, spec 12.7); the collection keeps the usage of the item. Counted values (list<@i32>) stay a copy of the value
+    bool countedItem = !writableItem && boxedElem != null && !IsCountedValueType(elem) && varNode.Kind == "Var" && loopVars.Count == 1
+      && !overMap && !overView && customElem == null;
+    if (writableItem || countedItem) {
       // list<&@T>: the loop variable is read/write and can be enforced (its lock, spec 12.7); the collection keeps the usage of the item
-      innerScope.Vars[loopVars[0].Node.Text!] = new VarInfo(type, cname, false) { IsCounted = true, IsWritable = true, BorrowsUsage = true };
+      innerScope.Vars[loopVars[0].Node.Text!] = new VarInfo(type, cname, false) { IsCounted = true, IsWritable = writableItem, BorrowsUsage = true };
     }
     var body = PrepareFrame(LoopStatements(block.Children), innerScope, FrameKind.LoopBody);
     bool cleanup = body.AtEnds.Count > 0;
@@ -1198,7 +1206,7 @@ public sealed partial class CodeGen {
     if (cleanup) {
       sb.Append($"{innerPad}  {body.RanFlag} = true;\n");
     }
-    if (writableItem) {
+    if (writableItem || countedItem) {
       sb.Append($"{innerPad}  df_rc* {cname} = ({itemCode})->{BoxField(boxedElem!)};\n");
     } else {
       if (boxedElem != null) {

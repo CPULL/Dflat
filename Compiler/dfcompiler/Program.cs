@@ -4,7 +4,7 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.318alpha";
+  public const string Version = "0.0.330alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
   public const string LanguageVersion = "0.0.42";
@@ -52,6 +52,7 @@ public static class Program {
     public string? Name { get; set; }                // name= of the project file: the name of a library (spec 16)
     public bool ForceLib { get; set; }               // --force-lib: build the folder as a library (spec 19)
     public bool? EmbedBinaries { get; set; }         // --embed-binaries: a library build gives one .dfpack (spec 15.8)
+    public bool? NoLostPrecisionWarning { get; set; }   // --nolostprecisionwarning: no warning for a conversion to a smaller number (spec 3.5.1)
     public Dictionary<string, int> Limits { get; } = new();
     public long? DoubleGrowLimit { get; set; }   // --double-grow-limit 8mb (spec 6.8.2)
     public long? GrowStep { get; set; }          // --fixed-grow-step 64: a vec grows by this many items each time, for small targets (spec 6.8.2)
@@ -162,6 +163,10 @@ public static class Program {
     int optLevel = cli.OptLevel ?? project.OptLevel ?? 2;
     string optMode = cli.OptMode ?? project.OptMode ?? "speed";
     string build = cli.Build ?? project.Build ?? "debug";
+    // debug information for a native debugger only when --debug is written (or build=debug in the project): the default debug build stays
+    // optimized and without it (Compiler_Options.md)
+    bool debugInfo = (cli.Build ?? project.Build) == "debug";
+    CodeGen.DebugInfo = debugInfo;
     bool run = cli.Run;
     // a lib.df root builds a library (spec 19): its binary and its interface (spec 15.8); --force-lib for another root
     // a .dfbind builds the binding of a C library into a library (spec 22)
@@ -215,6 +220,7 @@ public static class Program {
     // the native size of real and of the unsuffixed real literals: --native-real, then native-real= of the project, then the size of the cpu
     int nativeReal = cli.NativeReal ?? project.NativeReal ?? (cpuInfo.Bits >= 64 ? 64 : 32);
     CodeGen.NativeReal = nativeReal == 64 ? "r64" : "r32";
+    CodeGen.NoLostPrecisionWarning = cli.NoLostPrecisionWarning ?? project.NoLostPrecisionWarning ?? false;
     var limits = new Dictionary<string, int>(project.Limits);   // the limits of the generated copies: the command line wins over the project
     foreach (var (limitKey, limitValue) in cli.Limits) {
       limits[limitKey] = limitValue;
@@ -331,6 +337,9 @@ public static class Program {
         Console.Error.WriteLine(SourceMap.Fix(warning));
       }
       Directory.CreateDirectory(Path.GetDirectoryName(cPath)!);
+      if (debugInfo) {
+        c = DebugLines.Finish(c, cPath);   // the prologues and the code after the functions (DebugLines.cs)
+      }
       File.WriteAllText(cPath, c);
       if (libraryBuild) {
         libraryInterface = CodeGen.InterfaceText;   // written when the binary is built (spec 15.8)
@@ -366,11 +375,20 @@ public static class Program {
     if (!libraryBuild) {
       Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);   // a library writes its binary in <libpath>/<target>/
     }
-    string optimization = optMode == "size" ? "-Os" : "-O" + optLevel;
+    // --debug: no optimization unless --coptlev / --coptmode is given, so the lines and the variables stay as written
+    string optimization = debugInfo && cli.OptLevel == null && project.OptLevel == null && cli.OptMode == null && project.OptMode == null ? "-O0"
+      : optMode == "size" ? "-Os" : "-O" + optLevel;
     var ccArgs = new List<string> {
       "-std=c11", optimization, "-fwrapv", "-Wno-unused-function",
       "-Wno-parentheses-equality", "-Wno-tautological-compare", "-o", output, cPath
     };
+    if (debugInfo) {
+      // the debug information: CodeView and a .pdb next to the exe on Windows (clang passes /DEBUG to the linker), DWARF elsewhere
+      ccArgs.Insert(0, "-g");
+      if (forWindows) {
+        ccArgs.Insert(1, "-gcodeview");
+      }
+    }
     foreach (string cSource in project.CSources) {
       if (!File.Exists(cSource)) {
         Console.Error.WriteLine($"{projectFile}: error: the C file {cSource} does not exist");
@@ -430,6 +448,10 @@ public static class Program {
       File.Copy(runFile, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetFileName(runFile)), true);
     }
     Console.WriteLine($"Executable: {output}");
+    if (CodeGen.DebugMap != null) {
+      // the Dflat names of the C variables, for the debugger of the editor: <exe without extension>.dfdebug.json (CodeGen.DebugMap.cs)
+      File.WriteAllText(Path.ChangeExtension(Path.GetFullPath(output), null) + ".dfdebug.json", CodeGen.DebugMap);
+    }
 
     if (run) {
       if (!forHost) {
@@ -509,6 +531,9 @@ public static class Program {
           break;
         case "--embed-binaries":
           settings.EmbedBinaries = true;
+          break;
+        case "--nolostprecisionwarning":
+          settings.NoLostPrecisionWarning = true;
           break;
         case "--libdirs":
           settings.LibDirs.Add(Path.GetFullPath(Value(ref i, "--libdirs")));
@@ -794,6 +819,9 @@ public static class Program {
             break;
           case "embed-binaries":
             settings.EmbedBinaries = ParseBool(value, key);
+            break;
+          case "nolostprecisionwarning":
+            settings.NoLostPrecisionWarning = ParseBool(value, key);
             break;
           case "coptlev":
             settings.OptLevel = ParseOptLevel(value);

@@ -962,6 +962,13 @@ public sealed partial class CodeGen {
   readonly List<(VarInfo Variable, string To)> pendingMoves = new();
 
   void EmitStmt(Node s, StringBuilder sb, Scope scope, int indent) {
+    EmitStmtCore(s, sb, scope, indent);
+    if (DebugInfo && !ReleaseBuild && s.Line > 0 && s.Line < LibraryLine) {
+      NoteDebugVars(scope, s.Line);   // after the statement: a declaration sees its own variable (CodeGen.DebugMap.cs)
+    }
+  }
+
+  void EmitStmtCore(Node s, StringBuilder sb, Scope scope, int indent) {
     GroupsLoweredWrongly(s, scope);   // i.size = 3, i.size += 2 of a struct, lowered for a field group of the same name (CodeGen.FieldGroups.cs)
     foreach (var (variable, to) in pendingMoves) {
       movedVars.TryAdd(variable, to);
@@ -1015,6 +1022,11 @@ public sealed partial class CodeGen {
     NoteTaskAssign(s, scope);   // t = ... for a Task (spec 20.9, CodeGen.TaskHandles.cs)
     string pad = Pad(indent);
     if (!ReleaseBuild && s.Line > 0 && s.Line < LibraryLine && s.Kind is not ("AtEnd" or "Catch" or "Label")) {
+      if (DebugInfo) {
+        var (dfPath, dfLine) = SourceMap.Place(s.Line);
+        sb.Append($"#line {dfLine} \"{DebugLines.CPath(dfPath)}\"\n");   // the debugger shows this statement on its .df line (DebugLines.cs)
+        NoteDebugVars(scope, s.Line);   // the variables this statement sees (CodeGen.DebugMap.cs)
+      }
       sb.Append($"{pad}DF_LINE({SourceMap.RealLine(s.Line)});\n");   // the line of the statement, for the stack trace (spec 15.2)
     }
     if (s.Children.Any(child => child.Kind == "AtEnd" && child.Text == "trailing")) {
@@ -2927,6 +2939,15 @@ public sealed partial class CodeGen {
     }
 
     string t = Unify(l.Type, r.Type, op, at);
+    var arithmetic = Arithmetic(op, l, r, t, at);
+    if (t == WideInt && arithmetic.Type == WideInt) {
+      // the operand types of a calculation in 128 bits, for its warnings: the first mixed pair of a chain (y * w + x: i32 and u64)
+      wideOrigins[WideKey(arithmetic.Code)] =l.Type == WideInt ? WideOrigin(l) : r.Type == WideInt ? WideOrigin(r) : $"{DisplayName(l.Type)} and {DisplayName(r.Type)}";
+    }
+    return arithmetic;
+  }
+
+  Expr Arithmetic(string op, Expr l, Expr r, string t, Node at) {
     string lc = l.Type == t ? l.Code : $"(({CType(t)}){l.Code})";
     string rc = r.Type == t ? r.Code : $"(({CType(t)}){r.Code})";
 
@@ -2985,15 +3006,9 @@ public sealed partial class CodeGen {
       }
       throw new CompileException($"cannot apply '{op}' to {a} and {b}; use a cast", at.Line);
     }
-    // an integer with a real: the integer becomes the real (spec 2); an integer wider than the real's exact range warns
+    // an integer with a real: the integer becomes the real, with no warning (spec 2)
     if (IsNumeric(a) && IsNumeric(b) && (Family(a) == "real") != (Family(b) == "real")) {
-      string real = Family(a) == "real" ? a : b;
-      string integer = real == a ? b : a;
-      int exact = real switch { "r32" => 24, "r64" => 53, _ => 113 };
-      if (Bits(integer) > exact) {
-        Warn($"{integer} to {real}: values above 2^{exact} lose precision", at, 1);
-      }
-      return real;
+      return Family(a) == "real" ? a : b;
     }
     if (IsNumeric(a) && IsNumeric(b) && Family(a) == Family(b)) {
       return Bits(a) >= Bits(b) ? a : b;
@@ -3113,9 +3128,10 @@ public sealed partial class CodeGen {
       targetType = target.ValueType;
     }
     string sourceType = enums.TryGetValue(e.Type, out var source) ? source.ValueType : e.Type;
-    bool fromInt = IsInt(sourceType) || sourceType is "char" or "bool";
-    if (fromInt && (IsInt(targetType) || targetType is "char")) {
-      int bits = sourceType is "char" ? 32 : sourceType is "bool" ? 8 : Bits(sourceType);
+    // a lapse is its raw 64 bits, value * 8 + code (spec 3.4): it transmutes to and from the integers like an i64
+    bool fromInt = IsInt(sourceType) || sourceType is "char" or "bool" or "lapse";
+    if (fromInt && (IsInt(targetType) || targetType is "char" or "lapse")) {
+      int bits = sourceType is "char" ? 32 : sourceType is "bool" ? 8 : sourceType is "lapse" ? 64 : Bits(sourceType);
       string converted = $"(({CType(targetType)})(uint{bits}_t)({e.Code}))";
       if (enums.TryGetValue(to, out var bitfield) && bitfield.Bitfield) {
         converted = $"(({CType(targetType)})({converted} & {IntConstCode(bitfield.Mask, bitfield.ValueType)}))";
@@ -3376,6 +3392,11 @@ public sealed partial class CodeGen {
       if (callee.Kind == "Name" && genericFuns.TryGetValue(path, out var inferredFun)) {
         return UserCall(InstantiateForCall(inferredFun, new List<Node>(), args, scope, n), args, scope, n);
       }
+      // Root.IO.File("x"), fs.File("x") with alias Root.IO as fs: the constructor of the library class, as the type is written
+      if (callee.Kind == "Member" && StripLibraryQualifier(path, n.Line) is string ownName && ownName != path && classes.ContainsKey(ownName)
+          && funs.TryGetValue(ownName, out var libraryCtors) && libraryCtors.Count > 0) {
+        return UserCall(ResolveOverload(libraryCtors, args, scope, n), args, scope, n);
+      }
       bool enumMethod = callee.Kind == "Member" && IsEnum(path.Split('.')[0]);
       if ((callee.Kind == "Name" || enumMethod) && funs.TryGetValue(path, out var overloads)) {
         if (overloads.Count == 0 && classes.TryGetValue(path, out var closed)) {
@@ -3408,6 +3429,17 @@ public sealed partial class CodeGen {
   // constructor, which keeps its own rule (12.5)
   bool PlainLend(ParamSig p) => p.Ref == 1 && IsClass(p.Type)
     || p.Ref == 0 && !p.IsGift && !p.IsWeak && !p.IsParent && (IsClass(p.Type) || IsArr(p.Type));
+
+  // the index of a method of the collections the compiler writes (insert, removeAt, takeAt ... of vec and list): converted as the
+  // index of [i], so a negative value or one of a mixed calculation in 128 bits is outside every collection and the method raises
+  // IndexOutOfRangeException, instead of saturating to 0 (spec 6.6). Not StringIterator.moveTo, which goes to the end (spec 4.6)
+  string? BuiltinIndexArg(FunSig f, ParamSig param, Node arg, Scope scope) {
+    if (param.Name != "index" || f.Node.Line < LibraryLine || f.Class == null || f.Class.Name == "StringIterator" || !IsInt(param.Type)) {
+      return null;
+    }
+    var value = ExprOf(arg, scope, param.Type);
+    return IntLike(value.Type) ? IndexValue(value, arg) : null;
+  }
 
   Expr UserCall(FunSig f, List<Node> args, Scope scope, Node at, string? self = null) {
     if (CVariadicCall(f, args, scope, at, self) is Expr shaped) {

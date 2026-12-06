@@ -1,0 +1,50 @@
+import Root
+
+// an index outside the collection given to insert, removeAt or takeAt (list only) raises IndexOutOfRangeException, as [i] does: also a
+// negative one and the result of a mixed calculation in 128 bits (spec 6.6); before, they saturated to 0
+fun tryVec(string what, i64 at) {
+  vec<string> v = ["a", "b", "c"]
+  if what == "removeAt" {
+    v.removeAt(at)
+  } else {
+    v.insert(at, "x")
+  }
+  Console.log($"vec {what}({at}): {v}")
+  catch IndexOutOfRangeException {
+    Console.log($"vec {what}({at}): IndexOutOfRangeException, {v}")
+  }
+}
+
+fun tryList(string what, i64 at) {
+  list<string> l = ["a", "b", "c"]
+  if what == "removeAt" {
+    l.removeAt(at)
+  } else if what == "insert" {
+    l.insert(at, "x")
+  } else {
+    string taken = l.takeAt(at)
+  }
+  Console.log($"list {what}({at}): {l}")
+  catch IndexOutOfRangeException {
+    Console.log($"list {what}({at}): IndexOutOfRangeException, {l}")
+  }
+}
+
+for what in ["removeAt", "insert", "takeAt"] {
+  for at in [-1, 0, 2, 3, 4] {
+    if what != "takeAt" then tryVec(what, at)
+    tryList(what, at)
+  }
+}
+
+// a mixed calculation in 128 bits as the index
+vec<i32> nums = [10, 20, 30]
+i64 back = -2
+u64 one = 1
+nums.removeAt(back + one + 1)
+Console.log(nums)
+nums.removeAt(back - one)
+Console.log(nums)
+catch IndexOutOfRangeException {
+  Console.log($"removeAt(-3): IndexOutOfRangeException, {nums}")
+}

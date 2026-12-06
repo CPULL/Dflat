@@ -1,0 +1,26 @@
+// An index that is a calculation between a signed integer and a u64 (done in 128 bits): only the result converts (spec 3.5.1)
+import Root
+
+uns w = 3
+arr<char> maze = ['a', 'b', 'c', 'd', 'e', 'f']
+i32 x = 2
+i32 y = 1
+Console.log(maze[x + w*y])          // 5: 'f'
+maze[x - 1 + w*y] = 'E'
+Console.log(maze[4])
+
+list<i32> numbers = [10, 20, 30, 40]
+numbers.removeAt(x - 1 + w*0)
+Console.log(numbers)
+
+i32 caught = 0
+i32 back = -4
+maze[back + w]                      // -1: outside
+catch IndexOutOfRangeException {
+  caught += 1
+}
+maze[x + w*w*w]                     // 29: outside
+catch IndexOutOfRangeException {
+  caught += 1
+}
+Console.log(caught)

@@ -29,4 +29,7 @@ héllo
 bbbbb aaaaa héllo 😀
 true true
 aaaaa!
+400 200 éaa
+axaé
+300 éaé
 ---- exit code 0 ----

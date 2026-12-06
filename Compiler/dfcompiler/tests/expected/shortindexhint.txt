@@ -1,0 +1,23 @@
+800 chars
+dab
+ab€
+€da
+ab€
+b€d
+ab€
+b€d
+€€d
+X€d
+Xßd
+Xßd
+€€€
+x€y
+€xy
+x€y
+b1
+€2
+d€
+a4
+260 àbc déf xyz
+true
+---- exit code 0 ----

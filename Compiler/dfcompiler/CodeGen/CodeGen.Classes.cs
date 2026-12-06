@@ -2239,6 +2239,9 @@ public sealed partial class CodeGen {
     if (callee != null && arg != param.Default) {
       CheckTaskArgument(callee, param, arg, scope);   // a Task<...> parameter (spec 20.9, CodeGen.Tasks.cs)
     }
+    if (callee != null && arg != param.Default && BuiltinIndexArg(callee, param, arg, scope) is string indexCode) {
+      return indexCode;   // v.removeAt(-1): outside, as v[-1] (spec 6.6)
+    }
     if (arg.Kind == "OutArg") {
       MarkAssigned(scope.Find(arg.Text!));   // the native fills it
       arg = OutArgument(param, arg);   // =res: the native writes the named result (spec 22)

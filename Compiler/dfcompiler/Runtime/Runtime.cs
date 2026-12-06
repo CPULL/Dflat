@@ -776,6 +776,40 @@ static bool df_is_cstr(const uint8_t* t) {
 
 /* ---- block strings (spec 4.4.4): the counts are per block, a code point never straddles two blocks ---- */
 
+/* text[pos] remembers, per thread, where its last read was, so the next read near it starts there and a loop by index is linear:
+   on a block string the block (with the char and byte where it starts), the char and its byte offset in the block; on a non-ASCII
+   text of another form of at least DF_STR_HINT_MIN bytes, the char and its byte offset. It is not the cursor of spec 4.4.4: the
+   string is not touched. df_str_gen goes up on every change of a string (df_str_set_lens, the block functions, a char written in
+   place), on the free of a block string, of a moved first allocation (class 13), and of a text a hint can be about (non-ASCII, at
+   least DF_STR_HINT_MIN bytes); so a remembered read of a string changed since, by this thread or another, or of a freed one whose
+   address came back, is never used. */
+static uint64_t df_str_gen = 1;
+
+#define DF_STR_HINT_MIN 256
+
+typedef struct {
+  const void* text;  /* the allocation that holds the text (df_str_res) */
+  uint64_t gen;
+  uint64_t pos;      /* the char read last */
+  uint64_t off;      /* its byte offset */
+} df_sv_hint_t;
+
+static DF_TLS df_sv_hint_t df_sv_hint;
+
+typedef struct {
+  const void* root;
+  uint64_t gen;
+  const struct df_sblock* block;
+  uint64_t startChar;
+  uint64_t startByte;
+  uint64_t pos;      /* the char read last, inside block */
+  uint64_t off;      /* its byte offset in the block */
+} df_bs_hint_t;
+
+static DF_TLS df_bs_hint_t df_bs_hint;
+
+#define DF_STR_CHANGED() DF_ATOMIC_ADD(df_str_gen, 1)
+
 static df_sroot* df_bs_new(void) {
   df_sroot* r = (df_sroot*)df_alloc(64);   /* 64 bytes: a small text can take its place as a class 1 (shrink) */
   memset(r, 0, 64);
@@ -786,6 +820,7 @@ static df_sroot* df_bs_new(void) {
 
 /* a new block after 'after' (NULL: at the start) */
 static df_sblock* df_block_add(df_sroot* r, df_sblock* after) {
+  DF_STR_CHANGED();
   df_sblock* b = (df_sblock*)df_alloc(DF_BLOCK_SIZE);
   memset(b, 0, sizeof *b);
   b->prev = after;
@@ -804,6 +839,7 @@ static df_sblock* df_block_add(df_sroot* r, df_sblock* after) {
 }
 
 static void df_block_unlink(df_sroot* r, df_sblock* b) {
+  DF_STR_CHANGED();
   if (b->prev) {
     b->prev->next = b->next;
   } else {
@@ -821,6 +857,7 @@ static void df_block_unlink(df_sroot* r, df_sblock* b) {
 }
 
 static void df_bs_free_blocks(df_sroot* r) {
+  DF_STR_CHANGED();
   df_sblock* b = r->first;
   while (b) {
     df_sblock* next = b->next;
@@ -833,6 +870,7 @@ static void df_bs_free_blocks(df_sroot* r) {
 
 /* writes the bytes after the text of block b, adding blocks after it when it is full; returns the last block written */
 static df_sblock* df_bs_fill_after(df_sroot* r, df_sblock* b, const char* p, uint64_t n) {
+  DF_STR_CHANGED();
   while (n > 0) {
     uint64_t room = b ? DF_BLOCK_PAYLOAD - b->used : 0;
     uint64_t take = n <= room ? n : room;
@@ -930,9 +968,50 @@ static df_sblock* df_bs_seek(const df_sroot* r, uint64_t pos, uint64_t* startCha
 
 /* the char at a position (pos below the total) */
 static uint32_t df_bs_char_at(const df_sroot* r, uint64_t pos) {
-  uint64_t c, y;
-  df_sblock* b = df_bs_seek(r, pos, &c, &y);
-  const unsigned char* t = (const unsigned char*)DF_BLOCK_TEXT(b) + df_block_offset(b, pos - c);
+  df_bs_hint_t* h = &df_bs_hint;
+  uint64_t gen = DF_ATOMIC_LOAD(df_str_gen);
+  const df_sblock* b;
+  uint64_t c, y, off;
+  uint64_t d = pos >= h->pos ? pos - h->pos : h->pos - pos;
+  if (h->root == r && h->gen == gen && d <= pos && d <= r->chars - pos) {
+    /* from the last read: whole blocks forward or back, then inside the block (forward from the last char when it is before) */
+    b = h->block;
+    c = h->startChar;
+    y = h->startByte;
+    while (pos < c && b->prev) {
+      b = b->prev;
+      c -= b->chars;
+      y -= b->used;
+    }
+    while (pos >= c + b->chars && b->next) {
+      c += b->chars;
+      y += b->used;
+      b = b->next;
+    }
+    if (b == h->block && pos >= h->pos && b->used != b->chars) {
+      const char* text = DF_BLOCK_TEXT(b);
+      off = h->off;
+      for (uint64_t k = h->pos; k < pos; k++) {
+        off++;
+        while (off < b->used && ((unsigned char)text[off] & 0xC0) == 0x80) {
+          off++;
+        }
+      }
+    } else {
+      off = df_block_offset(b, pos - c);
+    }
+  } else {
+    b = df_bs_seek(r, pos, &c, &y);
+    off = df_block_offset(b, pos - c);
+  }
+  h->root = r;
+  h->gen = gen;
+  h->block = b;
+  h->startChar = c;
+  h->startByte = y;
+  h->pos = pos;
+  h->off = off;
+  const unsigned char* t = (const unsigned char*)DF_BLOCK_TEXT(b) + off;
   uint32_t cp = t[0];
   int extra = cp < 0x80 ? 0 : (cp & 0xE0) == 0xC0 ? 1 : (cp & 0xF0) == 0xE0 ? 2 : (cp & 0xF8) == 0xF0 ? 3 : 0;
   cp &= extra == 0 ? 0xFF : (0x3F >> extra);
@@ -945,6 +1024,7 @@ static uint32_t df_bs_char_at(const df_sroot* r, uint64_t pos) {
 /* in place: 'len' chars at 'pos' are replaced by the bytes 'ins'. Only the blocks touched change: a full block is split, a block left
    empty goes away, two neighbours that fit in one are merged. The cursor ends on the block of the change. */
 static void df_bs_splice(df_sroot* r, uint64_t pos, uint64_t len, const char* ins, uint64_t insBytes) {
+  DF_STR_CHANGED();
   if (pos > r->chars) {
     pos = r->chars;
   }
@@ -1213,12 +1293,19 @@ static void df_str_free(df_string s) {
     uint8_t* to;
     memcpy(&to, h + 4, sizeof to);
     df_str_free((df_string)to);
+    DF_STR_CHANGED();   /* a hint can be about its text before the move */
     DF_STR_TRACE_FREE();
     free(h);
     return;
   }
   if ((h[0] & 0x0F) == DF_STR_LITERAL && !(h[0] & DF_STR_HEAP)) {
     return;
+  }
+  if (!df_is_block(h)) {
+    df_sv v = df_view(s);
+    if (v.len >= DF_STR_HINT_MIN && v.chars != v.len) {
+      DF_STR_CHANGED();   /* a text text[pos] can remember (the address may come back) */
+    }
   }
   if (df_is_cstr(h)) {
     df_cstr_release(h);
@@ -1339,6 +1426,20 @@ static char* df_str_text(uint8_t* t) {
 }
 
 static void df_str_set_lens(uint8_t* t, uint64_t bytes, uint64_t chars) {
+  /* the text changed in place: a remembered text[pos] is forgotten when the text was or becomes one a hint can be about */
+  uint64_t oldBytes, oldChars;
+  if ((t[0] & 0x0F) <= 7) {
+    uint16_t c;
+    memcpy(&c, t + 2, sizeof c);
+    oldBytes = (uint64_t)(t[0] >> 4) | ((uint64_t)t[1] << 4);
+    oldChars = c;
+  } else {
+    oldChars = df_str_w64(t + 4);
+    oldBytes = df_str_w64(t + 12);
+  }
+  if ((oldBytes >= DF_STR_HINT_MIN && oldChars != oldBytes) || (bytes >= DF_STR_HINT_MIN && chars != bytes)) {
+    DF_STR_CHANGED();
+  }
   if ((t[0] & 0x0F) <= 7) {
     t[0] = (uint8_t)((t[0] & 0x0F) | ((bytes & 0x0F) << 4));
     t[1] = (uint8_t)(bytes >> 4);
@@ -3398,6 +3499,10 @@ static df_i128 df_mod_i128(df_i128 a, df_i128 b, const char* function) {
   df_udivmod128(a < 0 ? (df_u128)0 - (df_u128)a : (df_u128)a, b < 0 ? (df_u128)0 - (df_u128)b : (df_u128)b, &rem);
   return a < 0 ? (df_i128)((df_u128)0 - rem) : (df_i128)rem;   /* the sign of the dividend */
 }
+/* an index given as a calculation between i64 and u64: a negative one, or one past the range of uns, becomes a value no array has */
+static df_uns df_idx_i128(df_i128 v) {
+  return v < 0 || v > (df_i128)DF_UNS_MAX ? DF_UNS_MAX : (df_uns)v;
+}
 
 /* ---- saturating casts ---- */
 
@@ -3612,6 +3717,32 @@ static int64_t df_clock_diff(uint64_t a, uint64_t b) {
 
 static bool df_lapse_bool(int64_t l) {
   return (l >> 3) != 0 || l == 7;
+}
+
+/* lapse.totalMilliseconds (spec 3.4): a clock lapse truncates toward zero, a year lapse saturates, a clock overflow is the largest
+   i64, null is 0 */
+static int64_t df_lapse_total_ms(int64_t l) {
+  int64_t value = l >> 3;
+  int64_t ms;
+  switch (l & 7) {
+    case 2: return value;
+    case 3: return value / 10000000;
+    case 4: return __builtin_mul_overflow(value, 31556952000LL, &ms) ? (value < 0 ? INT64_MIN : INT64_MAX) : ms;
+    case 7: return INT64_MAX;
+    default: return 0;
+  }
+}
+
+/* lapse.totalNanoseconds (spec 3.4): r64, keeps the 0.1 ns of a clock lapse; a clock overflow is +infinity, null is 0 */
+static double df_lapse_total_ns(int64_t l) {
+  double value = (double)(l >> 3);
+  switch (l & 7) {
+    case 2: return value * 1e6;
+    case 3: return value / 10.0;
+    case 4: return value * 31556952000.0 * 1e6;
+    case 7: return INFINITY;
+    default: return 0.0;
+  }
 }
 
 static df_string df_str_from_lapse(int64_t l) {

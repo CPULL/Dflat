@@ -1,0 +1,31 @@
+namespace debug.test
+
+import root
+alias Console.log as log
+
+string str = "This will be big"
+
+log("Hello world")
+str += "0123456789abcdefghijklmnopqrstuvwxyz"
+log("I am setting a variable")
+str += "0123456789abcdefghijklmnopqrstuvwxyz"
+i32 a = 10
+str += "0123456789abcdefghijklmnopqrstuvwxyz"
+log($"Value is {a}")
+str += "0123456789abcdefghijklmnopqrstuvwxyz"
+a+=25
+str += "0123456789abcdefghijklmnopqrstuvwxyz"
+log($"Now value is {a}")
+str += "0123456789abcdefghijklmnopqrstuvwxyz"
+log($"Len of str {str.len}")
+if a > 50 {
+	log("This is not run")
+} else {
+	str += "0123456789abcdefghijklmnopqrstuvwxyz"
+	log("This is run")
+	str += "0123456789abcdefghijklmnopqrstuvwxyz"
+}
+str += "0123456789abcdefghijklmnopqrstuvwxyz"
+log($"Len of str {str.len}")
+log("Goodbye!")
+

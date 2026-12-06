@@ -87,6 +87,12 @@ static class SourceMap {
 
   public static void Remap(int line, string path, int real) => remapped[line] = (path, real);
 
+  // the full path and the line of a line of the merged program (the #line of a debug build)
+  public static (string Path, int Line) Place(int line) {
+    var (path, real) = Shown(line);
+    return (System.IO.Path.GetFullPath(path), real);
+  }
+
   static (string Path, int Line) Shown(int line) => remapped.TryGetValue(line, out var place) ? place : (FileOf(line), RealLine(line));
 
   // the name of the file of a line, without its folder (the stack trace of a debug build, spec 15.2)

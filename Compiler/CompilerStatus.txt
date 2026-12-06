@@ -1,6 +1,20 @@
-Compiler version 0.0.318 alpha for version 0.0.42 of the specs 2026/12/05
+Compiler version 0.0.330 alpha for version 0.0.42 of the specs 2026/12/06
 
 Changes from the previous version -----------------------
+- an index can be a calculation between a signed integer and a u64 (it was refused as "i128")
+- no warning for an integer mixed with or converted to a real (was level 1 above 24/53 bits); new option --nolostprecisionwarning silences the level 3 warning of a conversion to a smaller integer or real
+- lapse members totalMilliseconds (i64), totalNanoseconds (r64) and type (enum LapseType)
+- transmute between lapse and the integers ([i64]l, [lapse]n): the raw bits
+- text[pos] on a block string starts from the last read (per thread, forgotten on any change of a block string): a loop by index is linear (1.6 MB: 679 ms -> 7 ms)
+- text[pos] on a non-ASCII short string, literal or C string of 256 bytes or more also starts from the last read (3.6 KB read 200 times: 490 ms -> 4 ms)
+- Root.IO.File("x") and fs.File("x") (alias): a library constructor written with its namespace works, as the type does (was "unknown function")
+- --nolostprecisionwarning also silences a set value member read as a smaller number (a change of sign still warns)
+- the warnings of a calculation in 128 bits name its operand types ("a calculation between i32 and u64"; was always "i64 and u64")
+- insert, removeAt and takeAt of vec and list: a negative index or a mixed calculation outside the range raises IndexOutOfRangeException, as c[i] does (was: saturated to 0, level 3 warning)
+- for x in c over read-only counted objects (vec<@T>, list<@T>, arr<@T>): x is a usage of the item, so it can be given to a counted receiver (keep(x), @T y = x; was "x is a plain object")
+- --debug written (or build=debug in the project) builds for a native debugger: #line to the .df lines in the C, -g (CodeView + .pdb on Windows), -O0 unless --coptlev / --coptmode is given; breakpoints and steps on the .df lines. The default build is unchanged
+- --debug also writes <exe name>.dfdebug.json next to the executable: for each .df file, the Dflat name, the C name, the C function and the lines of each variable, for the debugger of the editor
+- --debug: the start of a function (its locals and frame) is line 0 of the .df file, so a breakpoint on the first statement stays on its line (lldb moved it to the next line) and step into lands on the first statement. VS Code extension 0.1.0 (IDEs/VS Code/DFlat-Syntax-Highlight): debug type dflat over CodeLLDB, builds with --debug, Dflat names of the variables (map file), hover/Watch/Debug Console in Dflat names, step into skips the runtime
 
 Done -----------------------
 

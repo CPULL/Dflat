@@ -3,7 +3,7 @@
 namespace mazecrawler
 import Root
 
-class MazeGenerator(u32 cols, u32 rows) {
+class OLDMazeGenerator(u32 cols, u32 rows) {
   // Carves a maze with a random crawl (drunkard's walk), then punches a few extra holes.
   // Returns a flat arr<byte>, row-major, one byte per cell: 255 = wall, 0 = empty.
   public fun arr<byte> generateMaze() {

@@ -1,0 +1,9 @@
+1500 1500000000 DateLapse
+2 2250000 ClockLapse
+0 -500000 ClockLapse
+0 0 NullLapse
+3500 true
+YearLapse 8999999982286992000
+clock
+12002 1500 DateLapse 3
+---- exit code 0 ----

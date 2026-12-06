@@ -583,7 +583,7 @@ public sealed partial class CodeGen {
   // the C of an index: an integer, a negative one becomes an index that is always outside
   string IndexArgument(Node node, Scope scope) {
     var value = ExprOf(node, scope, "u64");
-    if (!IsInt(value.Type)) {
+    if (!IntLike(value.Type)) {
       throw Error($"an index must be an integer, not {value.Type}", node);
     }
     return SignedTypes.Contains(value.Type) ? $"df_idx_arg((int64_t)({value.Code}))" : IndexValue(value, node);

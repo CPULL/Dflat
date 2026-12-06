@@ -42,14 +42,14 @@ class Game {
 		// Unpacks 0xRRGGBBAA u32 pixels into the premultiplied arr<byte> loadTexture needs (2.5)
 		Texture wallTex = ctx.loadTexture(wallBytes, PixelFormat.Rgba8Srgb, 8, 8, FilteringMode.NearestNeighbour)
 		uns w = winWidth / 64
-		MazeGenerator gen = MazeGenerator(w, winHeight / 64)
-		var maze = gen.generateMaze()
-		walls = arr<Sprite>[maze.len]
-		for i=0..maze.len {
-			if maze[i] != 0 {
-				walls[i] = vp.addSprite(wallTex, pos: ((i % w) * 64, (i / w) * 64), scale: (8, 8))
-			}
-		}
+//		MazeGenerator gen = MazeGenerator(w, winHeight / 64)
+//		var maze = gen.generateMaze()
+//		walls = arr<Sprite>[maze.len]
+//		for i=0..maze.len {
+//			if maze[i] != 0 {
+//				walls[i] = vp.addSprite(wallTex, pos: ((i % w) * 64, (i / w) * 64), scale: (8, 8))
+//			}
+//		}
 	}
 	
 	public fun loop() {
@@ -67,6 +67,8 @@ class Main {
 	Window win
 	Viewport2D vp                    // the game owns what it shows: a viewport or a sprite that ends leaves the screen
 	Sprite pacman
+	Texture wallTex                  // kept for as long as the wall sprites show it
+	MazeGenerator maze
 
 	public fun init() {
 		arr<Screen> screens = getScreens()
@@ -80,13 +82,51 @@ class Main {
 				break
 			}
 		}
-		w = (u32)(w * 0.9)
-		h = (u32)(h * 0.9)
+		w = (u32)(w * 0.75)
+		h = (u32)(h * 0.75)
 		win = ctx.createWindow("MazeCrawler", w, h, ResizeMode.Fit)
 		win.background = Color(0, 0, 0, 1)
 		vp = win.createViewport2D()
 
-		Root.Time.sleep(2000)
+		// Wall texture, 8x8 RGBA8
+		arr<byte> wallBytes = [
+      0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF,
+      0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF,
+      0x96, 0x94, 0x90, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF, 0x78, 0x76, 0x73, 0xFF,
+      0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x3C, 0x3A, 0x38, 0xFF, 0x3C, 0x3A, 0x38, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF,
+      0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x3C, 0x3A, 0x38, 0xFF, 0x3C, 0x3A, 0x38, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF,
+      0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF,
+      0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF,
+      0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x96, 0x94, 0x90, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x5A, 0x58, 0x56, 0xFF, 0x78, 0x76, 0x73, 0xFF, 0x78, 0x76, 0x73, 0xFF
+    ]
+		wallTex = ctx.loadTexture(wallBytes, PixelFormat.Rgba8Srgb, 8, 8, FilteringMode.NearestNeighbour)
+
+		uns size = 32
+		// How many 32x32 will fit?
+		uns sx = w / size
+		uns sy = h / size
+		maze = MazeGenerator(sx, sy)
+		maze.init()
+		maze.addWalls(vp, wallTex, size)
+
+		// passages carved a few per frame, then one hole per frame; then the maze stays until the window is closed
+		maze.start()
+		bool carving = true
+		bool holing = true
+		bool running = true
+		while running {
+			if carving {
+				if carving then carving = maze.carveNext()
+				if carving then carving = maze.carveNext()
+				if carving then carving = maze.carveNext()
+				if carving then carving = maze.carveNext()
+				if carving then carving = maze.carveNext()
+			} else if holing {
+				holing = maze.holeNext()
+			}
+			ctx.update()
+			if ctx.closeRequested(win) { running = false }
+		}
 		win.close()
 	}
 
@@ -95,3 +135,373 @@ class Main {
 
 Main m = Main()
 m.init()
+
+struct Cell { Sprite s, char c }
+
+struct Pt {	i32 x,	i32 y }
+
+class MazeGenerator(uns w, uns h) {
+	public arr<Cell>[w*h] maze
+	arr<i32>[w*h] stackX
+	arr<i32>[w*h] stackY
+	i32 stackTop = -1
+	i32 holesLeft = 32               // the extra corridors makeHoles opens
+	i32 holeTries = 2000
+
+	// --- Character / A* walker state ---
+	public i32 charX = 1
+	public i32 charY = 1
+	char lastGlyph = 'ᗧ'
+
+	// A* scratch: dense per-cell grids stay fixed-size arrays (one slot per 	// maze cell is the natural fit). The open set and the path are variable
+	// length, so they are vec<Pt> instead.
+	arr<i32>[w*h] cameFrom
+	arr<i32>[w*h] gScore
+	arr<bool>[w*h] closed
+	arr<bool>[w*h] openSet
+
+	vec<Pt> openList = []
+	vec<Pt> path = []
+
+	i32 destX = 1
+	i32 destY = 1
+
+	public fun init() {
+		for i=0..w*h {
+			maze[i] = Cell(null, '#')
+		}
+	}
+	
+	public fun i32 index(i32 x, i32 y) {
+    return y * w + x
+	}
+	
+	public fun bool isInside(i32 x, i32 y) {
+    return x > 0 && x < w-1 && y > 0 && y < h-1
+	}
+
+	public fun bool isWalkable(i32 x, i32 y) {
+		return isInside(x, y) && maze[index(x, y)].c != '#'
+	}
+	
+	public fun print() {
+		Console.clear()
+		for y=0..h {
+			string line = ""
+			for x=0..w {
+				line += maze[x+w*y]
+			}
+			Console.log(line)
+		}
+	}
+	
+	fun update(i32 x, i32 y, char c) {
+		Console.moveCursor(x, y)
+		Console.print(c)
+		Root.Time.sleep(2)
+	}
+	
+	fun walk(i32 x, i32 y, char c) {
+		Console.moveCursor(x, y)
+		Console.print(c)
+		Root.Time.sleep(25)
+	}
+	
+	// a wall sprite on every cell, size x size pixels (the texture is 8x8)
+	public fun addWalls(&Viewport2D vp, Texture tex, r32 size) {
+		for y=0..h {
+			for x=0..w {
+				maze[x + w*y] = Cell(vp.addSprite(tex, pos: (x * size, y * size), scale: (size / 8, size / 8)), '#')
+			}
+		}
+	}
+
+	// a carved cell is a corridor: its wall sprite ends and leaves the screen
+	fun carve(i32 x, i32 y) {
+		maze[index(x, y)].c = ' '
+		maze[index(x, y)].s = null
+	}
+
+	public fun generate() {
+		start()
+		while carveNext() {
+		}
+	}
+
+	// the carving, one passage at a time so each one can be shown: start(), then carveNext() until it gives false
+	public fun start() {
+    stackTop = 0
+    stackX[0] = 1
+    stackY[0] = 1
+    carve(1, 1)
+	}
+
+	// carves one more passage (two cells); false when the maze is done
+	public fun bool carveNext() {
+    while stackTop >= 0 {
+        i32 x = stackX[stackTop]
+        i32 y = stackY[stackTop]
+
+        i32 count = 0
+
+        // Count available neighbours
+        if x + 2 < w-1 && maze[index(x+2, y)].c == '#' {
+            count += 1
+        }
+        if x - 2 > 0 && maze[index(x-2, y)].c == '#' {
+            count += 1
+        }
+        if y + 2 < h-1 && maze[index(x, y+2)].c == '#' {
+            count += 1
+        }
+        if y - 2 > 0 && maze[index(x, y-2)].c == '#' {
+            count += 1
+        }
+
+        if count == 0 {
+            stackTop -= 1
+        } else {
+            i32 pick = (i32)Root.Random.int(1, count)
+            i32 direction = 0
+
+            // Select a random available neighbour
+            if x + 2 < w-1 && maze[index(x+2, y)].c == '#' {
+                direction += 1
+                if direction == pick {
+                    carve(x+1, y)
+                    carve(x+2, y)
+                    stackTop += 1
+                    stackX[stackTop] = x+2
+                    stackY[stackTop] = y
+                    return true
+                }
+            }
+
+            if x - 2 > 0 && maze[index(x-2, y)].c == '#' {
+                direction += 1
+                if direction == pick {
+                    carve(x-1, y)
+                    carve(x-2, y)
+                    stackTop += 1
+                    stackX[stackTop] = x-2
+                    stackY[stackTop] = y
+                    return true
+                }
+            }
+
+            if y + 2 < h-1 && maze[index(x, y+2)].c == '#' {
+                direction += 1
+                if direction == pick {
+                    carve(x, y+1)
+                    carve(x, y+2)
+                    stackTop += 1
+                    stackX[stackTop] = x
+                    stackY[stackTop] = y+2
+                    return true
+                }
+            }
+
+            if y - 2 > 0 && maze[index(x, y-2)].c == '#' {
+                direction += 1
+                if direction == pick {
+                    carve(x, y-1)
+                    carve(x, y-2)
+                    stackTop += 1
+                    stackX[stackTop] = x
+                    stackY[stackTop] = y-2
+                    return true
+								}
+            }
+        }
+    }
+    return false
+	}
+	
+	public fun makeHoles() {
+		while holeNext() {
+		}
+	}
+
+	// opens one more hole (a wall between two corridors); false when all the holes are made or the tries are used up
+	public fun bool holeNext() {
+		while holesLeft > 0 && holeTries > 0 {
+			holeTries--
+			i32 x = (i32)Root.Random.int(1, w-1)
+			i32 y = (i32)Root.Random.int(1, h-2)
+			if maze[x + w*y].c == '#' {
+				if maze[(x+1) + w*y].c == '#' && maze[(x-1) + w*y].c == '#' && maze[x + w*(y+1)].c == ' ' && maze[x + w*(y-1)].c == ' ' {
+					carve(x, y)
+					holesLeft--
+					return true
+				}
+				else if maze[(x+1) + w*y].c == ' ' && maze[(x-1) + w*y].c == ' ' && maze[x + w*(y+1)].c == '#' && maze[x + w*(y-1)].c == '#' {
+					carve(x, y)
+					holesLeft--
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	// --- Heuristic: Manhattan distance ---
+	fun i32 heuristic(i32 ax, i32 ay, i32 bx, i32 by) {
+		i32 dx = ax - bx
+		i32 dy = ay - by
+		if dx < 0 { dx = -dx }
+		if dy < 0 { dy = -dy }
+		return dx + dy
+	}
+
+	// Pop the open-node with the lowest fScore (gScore + heuristic to goal).
+	// Removes it from openList and returns it.
+	fun Pt popBest(i32 goalX, i32 goalY) {
+		u64 bestI = 0
+		Pt best = openList[0]
+		i32 bestF = gScore[index(best.x, best.y)] + heuristic(best.x, best.y, goalX, goalY)
+
+		for i=1..openList.len {
+			Pt candidate = openList[i]
+			i32 f = gScore[index(candidate.x, candidate.y)] + heuristic(candidate.x, candidate.y, goalX, goalY)
+			if f < bestF {
+				bestF = f
+				bestI = i
+				best = candidate
+			}
+		}
+
+		openList.removeAt(bestI)
+		return best
+	}
+
+	// A* search from (sx, sy) to (gx, gy). Returns true if a path was found,
+	// filling `path` (start cell EXCLUDED, goal cell included, in order).
+	public fun bool findPath(i32 sx, i32 sy, i32 gx, i32 gy) {
+		for i=0..w*h {
+			closed[i] = false
+			openSet[i] = false
+			gScore[i] = 2147483647
+			cameFrom[i] = -1
+		}
+
+		i32 startNode = index(sx, sy)
+		i32 goalNode = index(gx, gy)
+
+		gScore[startNode] = 0
+		openList.clear()
+		openList.add(Pt(sx, sy))
+		openSet[startNode] = true
+
+		while openList.len > 0 {
+			Pt current = popBest(gx, gy)
+			i32 currentNode = index(current.x, current.y)
+			openSet[currentNode] = false
+
+			if currentNode == goalNode {
+				// reconstruct path (excluding start), then reverse it
+				path.clear()
+				i32 node = currentNode
+				while node != startNode {
+					path.add(Pt(node % w, node / w))
+					node = cameFrom[node]
+				}
+				path.reverse()
+				return true
+			}
+
+			closed[currentNode] = true
+
+			// 4-directional neighbours
+			for d=0..4 {
+				i32 nx = current.x
+				i32 ny = current.y
+				if d == 0 { nx = current.x + 1 }
+				if d == 1 { nx = current.x - 1 }
+				if d == 2 { ny = current.y + 1 }
+				if d == 3 { ny = current.y - 1 }
+
+				if !isWalkable(nx, ny) {
+					continue
+				}
+
+				i32 neighbour = index(nx, ny)
+				if closed[neighbour] {
+					continue
+				}
+
+				i32 tentativeG = gScore[currentNode] + 1
+				if tentativeG < gScore[neighbour] {
+					cameFrom[neighbour] = currentNode
+					gScore[neighbour] = tentativeG
+					if !openSet[neighbour] {
+						openSet[neighbour] = true
+						openList.add(Pt(nx, ny))
+					}
+				}
+			}
+		}
+
+		path.clear()
+		return false
+	}
+
+	// Find a random walkable cell, different from (avoidX, avoidY). Result in destX/destY.
+	fun findRandomWalkable(i32 avoidX, i32 avoidY) {
+		i32 x = avoidX
+		i32 y = avoidY
+		while x == avoidX && y == avoidY {
+			x = (i32)Root.Random.int(1, w-2)
+			y = (i32)Root.Random.int(1, h-2)
+			if !isWalkable(x, y) {
+				x = avoidX
+				y = avoidY
+			}
+		}
+		destX = x
+		destY = y
+	}
+
+	// Draw the whole current path as dots (not including the character's own cell).
+	fun drawPath() {
+		for Pt p in path {
+			update(p.x, p.y, '.')
+		}
+	}
+
+	// Walk the character along the already-computed path, one cell at a time,
+	// erasing the '.' as it passes and switching the left/right glyph.
+	fun walkPath() {
+		for Pt p in path {
+			if p.x > charX {
+				lastGlyph = 'ᗧ'
+			} else if p.x < charX {
+				lastGlyph = 'ᗤ'
+			}
+			// up/down movement: keep lastGlyph as-is
+
+			// clear old position back to open floor
+			maze[index(charX, charY)].c = ' '
+			update(charX, charY, ' ')
+
+			charX = p.x
+			charY = p.y
+
+			// moving onto the new cell clears any '.' there and draws the character
+			maze[index(charX, charY)].c = lastGlyph
+			walk(charX, charY, lastGlyph)
+		}
+	}
+
+	// Walk forever: pick a random destination, pathfind to it, draw the path,
+	// then walk it. Repeat.
+	public fun walkForever() {
+		while true {
+			findRandomWalkable(charX, charY)
+			if findPath(charX, charY, destX, destY) {
+				drawPath()
+				walkPath()
+			}
+		}
+	}
+}
+

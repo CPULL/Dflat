@@ -1,0 +1,4 @@
+notes.txt
+bin
+report.md md
+---- exit code 0 ----

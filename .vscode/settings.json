@@ -1,0 +1,4 @@
+{
+  // breakpoints in .df files (until the Dflat extension declares them itself)
+  "debug.allowBreakpointsEverywhere": true
+}

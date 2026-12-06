@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.317alpha
+ compiler: 0.0.327alpha
  library: dfsh
  namespace: tests.dfsh
  runtime: arriter,ptrack,ptrarr,text

@@ -1,26 +1,35 @@
-// The Dflat compiler written in Dflat. For now the preprocessor and the lexer:
-//   nativecompiler <file.df>              prints the tokens of the file after the preprocessor, as dfcompiler --tokens does
-//   nativecompiler --time <n> <file.df>   runs the preprocessor and the lexer n times on the file and prints the time they take
+// The Dflat compiler written in Dflat. For now the preprocessor, the lexer and the parser:
+//   nativecompiler --tokens <file.df>     prints the tokens of the file after the preprocessor, as dfcompiler --tokens does
+//   nativecompiler --ast <file.df>        prints the syntax tree of the file, as dfcompiler --ast does
+//   nativecompiler --time <n> <file.df>   runs the preprocessor, the lexer and the parser n times on the file and prints the time they take
+//   nativecompiler --version              prints the version of the compiler
 namespace dflat.compiler
 
 import Root
 import Root.IO
 
+// the version of this compiler; it has its own numbers, not the ones of dfcompiler or of the spec
+const string compilerVersion = "0.0.1"
+
 // the language version the compiler supports (dfcompiler Program.cs LanguageVersion), given to the preprocessor as version
 const string languageVersion = "0.0.42"
 
 arr<string> args = Root.getArgs()
-if args.len == 2 {
-  dumpTokens(args[1])
+if args.len == 2 && args[1] == "--version" {
+  Console.log("nativecompiler " + compilerVersion + " (language version " + languageVersion + ")")
+} else if args.len == 3 && args[1] == "--tokens" {
+  dumpFile(args[2], false)
+} else if args.len == 3 && args[1] == "--ast" {
+  dumpFile(args[2], true)
 } else if args.len == 4 && args[1] == "--time" {
   i32 runs = 0
   if !i32.tryParse(args[2], &runs) || runs < 1 {
     Console.logError("--time needs a number of runs")
     Root.exit(2)
   }
-  timeLexer(args[3], runs)
+  timeStages(args[3], runs)
 } else {
-  Console.logError("usage: nativecompiler [--time <runs>] <file.df>")
+  Console.logError("usage: nativecompiler --tokens <file.df> | --ast <file.df> | --time <runs> <file.df> | --version")
   Root.exit(2)
 }
 
@@ -43,30 +52,41 @@ fun ->hmap<string, PpVariable> hostVariables() {
   return PpVariables.build(os, cpu, bits, "debug", 2, "speed", languageVersion, 0)
 }
 
-fun dumpTokens(string path) {
+// the file after the preprocessor, as tokens or as its syntax tree (ast); nothing is compiled
+fun dumpFile(string path, bool ast) {
   string source = File(path).readAllText()
   Preprocessor pp = Preprocessor(hostVariables())
   string code = pp.process(source)
   Lexer lexer = Lexer(code, 1)
   arr<Token> tokens = lexer.tokenize()
-  for token in tokens {
-    Console.log(token.show())
+  if !ast {
+    for token in tokens {
+      Console.log(token.show())
+    }
+    return
   }
-  catch LexException ex {
+  Parser parser = Parser(->tokens)
+  Node tree = parser.parseProgram()
+  for warning in pp.warnings {
+    Console.logError(path + warning)
+  }
+  string out = ""
+  tree.dump(&out, 0)
+  out.remove(out.len - 1, 1)   // Console.log ends the last line
+  Console.log(out)
+  catch SourceException ex {
     Console.logError(path + "(" + ex.srcLine + "," + ex.srcCol + "): error: " + ex.message)
     Root.exit(1)
   }
 }
 
-// a clock lapse in milliseconds: it prints as a number of 0.1 ns (spec 3.4), and no cast reads it as a number
+// a lapse in milliseconds, with the fraction of a clock lapse (spec 3.4.1)
 fun r64 millis(lapse l) {
-  i64 ticks = 0
-  i64.tryParse($"{l}", &ticks)
-  return (r64)ticks / 10000000.0
+  return l.totalNanoseconds / 1000000.0
 }
 
-// the time of the preprocessor and of the lexer alone, without the start of the program, the reading of the file and the printing
-fun timeLexer(string path, i32 runs) {
+// the time of the preprocessor, the lexer and the parser alone, without the start of the program, the reading of the file and the printing
+fun timeStages(string path, i32 runs) {
   string source = File(path).readAllText()
   uns count = 0
   clock start = Time.clock()
@@ -84,12 +104,22 @@ fun timeLexer(string path, i32 runs) {
     count = tokens.len
   }
   clock end = Time.clock()
+  r64 parse = 0
+  for i in 0..runs {
+    Lexer lexer = Lexer(code, 1)
+    arr<Token> tokens = lexer.tokenize()
+    clock before = Time.clock()
+    Parser parser = Parser(->tokens)
+    Node tree = parser.parseProgram()
+    parse += millis(Time.clock() - before)
+  }
   Console.log($"{path}: {source.len} chars, {count} tokens, {runs} runs")
   r64 pp = millis(middle - start)
   r64 lex = millis(end - middle2)
   Console.log($"preprocessor: {pp} ms total, {pp / runs} ms per run")
   Console.log($"lexer:        {lex} ms total, {lex / runs} ms per run")
-  catch LexException ex {
+  Console.log($"parser:       {parse} ms total, {parse / runs} ms per run")
+  catch SourceException ex {
     Console.logError(path + "(" + ex.srcLine + "," + ex.srcCol + "): error: " + ex.message)
     Root.exit(1)
   }

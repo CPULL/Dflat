@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.315alpha
+ compiler: 0.0.325alpha
  library: glfw
  namespace: gfx.glfw
  runtime: arriter,ptrack,ptrarr,text
- stdlib: 
+ stdlib: StringIterator
  source: dfbind
  convention: cdecl
  version: 3.4

@@ -1,15 +1,21 @@
-
 {
   "name": "dflat-syntax",
-  "displayName": "DFlat Syntax Highlight",
-  "description": "Syntax highlighting for the D♭ (Dflat) programming language",
-  "version": "0.0.3",
+  "displayName": "DFlat",
+  "description": "Syntax highlighting and debugging for the D♭ (Dflat) programming language",
+  "version": "0.1.1",
   "publisher": "local",
   "engines": {
     "vscode": "^1.60.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onDebugResolve:dflat",
+    "onDebugInitialConfigurations",
+    "onLanguage:dflat"
   ],
   "contributes": {
     "languages": [
@@ -32,7 +38,93 @@
         "scopeName": "source.df",
         "path": "./syntaxes/dflat.tmLanguage.json"
       }
+    ],
+    "breakpoints": [
+      {
+        "language": "dflat"
+      }
+    ],
+    "configuration": {
+      "title": "Dflat",
+      "properties": {
+        "dflat.compilerPath": {
+          "type": "string",
+          "default": "",
+          "description": "The Dflat compiler (dfcompiler.exe). Empty: Compiler/dfcompiler/bin/Debug/net10.0 of the workspace, then dfcompiler on the PATH."
+        }
+      }
+    },
+    "debuggers": [
+      {
+        "type": "dflat",
+        "label": "Dflat",
+        "languages": [
+          "dflat"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .df file or the .dsprj project to build with --debug and debug.",
+                "default": "${file}"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The arguments of the program.",
+                "default": []
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The working folder of the program (default: the folder of program)."
+              },
+              "compiler": {
+                "type": "string",
+                "description": "The Dflat compiler (default: the setting dflat.compilerPath)."
+              },
+              "compilerArgs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "More options for the compiler (Compiler_Options.md).",
+                "default": []
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop at the start of the program.",
+                "default": false
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "dflat",
+            "request": "launch",
+            "name": "Dflat: debug current file",
+            "program": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Dflat: debug current file",
+            "description": "Build the open .df file with --debug and debug it",
+            "body": {
+              "type": "dflat",
+              "request": "launch",
+              "name": "Dflat: debug current file",
+              "program": "^\"\\${file}\""
+            }
+          }
+        ]
+      }
     ]
   }
 }
-

@@ -472,6 +472,10 @@ public sealed partial class CodeGen {
         && Mentions(program, node => node.Text == "DayOfWeek" || (node.Kind == "Member" && node.Text == "dayOfWeek"))) {
       source.Append("enum DayOfWeek { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }\n");
     }
+    // lapse.type (spec 3.4): the values are the codes of the lapse
+    if (!declared.Contains("LapseType") && Mentions(program, node => node.Text == "LapseType" || (node.Kind == "Member" && node.Text == "type"))) {
+      source.Append("enum LapseType { NullLapse: 0, DateLapse: 2, ClockLapse: 3, YearLapse: 4, ClockOverflow: 7 }\n");
+    }
     // Console.Color (stdlib 2): the 16 colours of Console.setColors, in the order of the ANSI colours
     if (!declared.Contains("ConsoleColor") && Mentions(program, node => node.Text == "setColors" || node.Kind is "Member" or "Type" && node.Text is "Color" or "Console.Color" or "Root.Console.Color")) {
       source.Append("enum ConsoleColor { Black, Red, Green, Yellow, Blue, Magenta, Cyan, White, Gray, BrightRed, BrightGreen, BrightYellow, BrightBlue, BrightMagenta, BrightCyan, BrightWhite }\n");

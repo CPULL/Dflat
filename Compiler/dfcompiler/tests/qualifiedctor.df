@@ -1,0 +1,10 @@
+import Root
+alias Root.IO as fs
+
+// the constructor of a library class written with its namespace or an alias, as its type is (spec 16.1)
+Root.IO.File f = Root.IO.File("notes.txt")
+Console.log(f.name)
+fs.File g = fs.File("data.bin")
+Console.log(g.extension)
+var h = Root.IO.File("report.md")
+Console.log($"{h.name} {h.extension}")

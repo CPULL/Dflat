@@ -1,0 +1,22 @@
+{
+  // Builds the open .df file for the debugger (--debug: #line, -g, -O0; Compiler_Options.md)
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "dflat: build for debug",
+      "type": "process",
+      "command": "${workspaceFolder}/Compiler/dfcompiler/bin/Debug/net10.0/dfcompiler.exe",
+      "args": ["${file}", "--debug"],
+      "options": { "cwd": "${fileDirname}" },
+      "group": "build",
+      "problemMatcher": {
+        "owner": "dflat",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.*\\.df)\\((\\d+)(?:,(\\d+))?\\): (error|warning)[^:]*: (.*)$",
+          "file": 1, "line": 2, "column": 3, "severity": 4, "message": 5
+        }
+      }
+    }
+  ]
+}

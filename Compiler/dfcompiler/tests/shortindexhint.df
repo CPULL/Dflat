@@ -1,0 +1,70 @@
+import Root
+
+// text[pos] on a non-ASCII string that is not a block string (at least 256 bytes) remembers its last read: every change of the
+// string, and the free of one whose place is taken by another, must forget it
+fun string around(string s, uns pos) {
+  return $"{s[pos - 1]}{s[pos]}{s[pos + 1]}"
+}
+
+string text = ""
+for i in 0..200 {
+  text += "ab€d"
+}
+Console.log($"{text.len} chars")
+
+// forward, backward, near the end and far reads
+Console.log(around(text, 400))
+Console.log(around(text, 401))
+Console.log(around(text, 399))
+Console.log(around(text, 797))
+Console.log(around(text, 10))
+
+// a change before the last read moves every char after it
+Console.log(around(text, 501))
+text.insert(0, "ééé")
+Console.log(around(text, 501))
+
+// a char of the same size, then of another size, in place
+text[500] = '€'
+Console.log(around(text, 501))
+text[500] = 'X'
+Console.log(around(text, 501))
+text[501] = 'ß'
+Console.log(around(text, 501))
+
+// remove and append
+text.remove(10, 300)
+Console.log(around(text, 201))
+text += "€€€"
+Console.log(around(text, text.len - 2))
+
+// a new string in the place of the old one, again and again
+for round in 0..3 {
+  string fresh = ""
+  for i in 0..150 {
+    if round == 1 {
+      fresh += "€xyz"
+    } else {
+      fresh += "x€yz"
+    }
+  }
+  Console.log(around(fresh, 301))
+}
+
+// two strings read in turns
+string other = ""
+for i in 0..150 {
+  other += "12€4"
+}
+for k in 100..104 {
+  Console.log($"{text[k]}{other[k]}")
+}
+
+// a long literal
+string lit = "àbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyzàbcdéfghìjklmnòpqrstùvwxyz"
+Console.log($"{lit.len} {around(lit, 105)} {around(lit, 4)} {around(lit, 258)}")
+string all = ""
+for i in 0..lit.len {
+  all += lit[i]
+}
+Console.log(all == lit)

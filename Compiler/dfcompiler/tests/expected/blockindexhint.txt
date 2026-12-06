@@ -1,0 +1,18 @@
+12000 chars
+dab
+ab€
+€da
+dab
+b€d
+ab€
+b€d
+X€d
+Xßd
+Xßd
+€€€
+x€y
+x1
+€2
+y€
+z4
+---- exit code 0 ----

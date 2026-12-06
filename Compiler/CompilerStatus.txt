@@ -1,12 +1,6 @@
 Compiler version 0.0.334 alpha for version 0.0.42 of the specs 2026/12/06
 
 Changes from the previous version -----------------------
-- Fix: the compiler no longer hangs on x = x.member in a function (a linked list walked: at = at.next); the borrows of the strings stop at paths of 8 members (test listwalk)
-- Language server, step 2: nativecompiler 0.0.3 --lsp keeps the declarations of the project (Compiler/nativeCompiler/lspindex.df; a project is the folder tree under the nearest main.df, program.df or lib.df) for the outline of a file, go to definition (parameters and locals, members of the type around, declarations of the project; after a dot the members of the type named before it) and the completion of names (locals, members, declarations, keywords, native types); while the text has an error, the last good index stays
-- Language server, step 1: nativecompiler --lsp (0.0.2, Compiler/nativeCompiler/lsp.df, written in Dflat over ConsoleStream and the Json library) gives the errors of the preprocessor, the lexer and the parser as you type (the first error of a file) and the warnings of the preprocessor; the DFlat extension 0.2.0 starts it for .df files (settings dflat.languageServer and dflat.languageServerPath)
-- Root.IO.ConsoleStream (stdlib 6.8.6): the standard input and output as one stream in binary mode; read returns as soon as some bytes arrived (null at the end), readAsync too; no seek or length; close leaves stdin and stdout open. The test runner now gives the programs a truly empty standard input (no UTF-8 BOM)
-- --debug: the debugger shows the items of arr, vec, list, map, set, hmap and hset (the first 100; a map as key = value), also inside fields and items; the map file says how to read each collection type, and the build adds df_dbg_<type> functions that the debugger calls for list, map, set, hmap and hset (DFlat extension 0.1.4)
-- --debug: the map file (.dfdebug.json) gives the Dflat name of each C function; the VS Code debugger (DFlat extension 0.1.3) shows them in the call stack: Box.grow(i32), Box(i32), Box.atEnd, Box.visits R, lambda at main.df:33
 
 Done -----------------------
 

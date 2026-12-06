@@ -2,4 +2,5 @@ rex is 3
 caught: Division By Zero Exception | in i32 divide(i32, i32) | line 15
 21
 42
+2 1 1 2 1
 ---- exit code 0 ----

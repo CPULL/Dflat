@@ -1,0 +1,38 @@
+namespace consolestream
+import Root.IO
+import Root
+
+// ConsoleStream (stdlib 6.8.6): the tests run with an empty standard input
+ConsoleStream c = ConsoleStream()
+Console.log($"canRead {c.canRead}, canWrite {c.canWrite}, canSeek {c.canSeek}, hasLength {c.hasLength}, length {c.length}")
+Console.log($"readMode {c.readMode}, writeMode {c.writeMode}")
+arr<u8> buffer = arr<u8>[16]
+u64? got = c.read(&buffer)
+u8? one = c.readByte()
+Console.log($"at the end: {got == null}, readByte null: {one == null}, position {c.position}")
+
+// write: bytes and single bytes, in binary (the \n stays one byte)
+arr<u8> text = [104, 101, 108, 108, 111, 10]
+u64 put = c.write(text)
+bool written = c.writeByte(33)
+c.writeByte(10)
+c.flush()
+Console.log($"written {put}, writeByte {written}")
+
+fun string seekIt(&ConsoleStream s) {
+  s.seek(0, Root.IO.StreamSeekOrigin.Begin)
+  return "seek"
+  catch SeekNotSupportedByStreamException ex { return "SeekNotSupportedByStreamException " + ex.id }
+}
+Console.log(seekIt(&c))
+
+fun string closed(&ConsoleStream s, &arr<u8> buffer) {
+  s.close()
+  s.close()
+  s.write(buffer)
+  return "write"
+  catch AccessToAClosedStreamException ex { return "AccessToAClosedStreamException " + ex.id }
+}
+Console.log(closed(&c, &buffer))
+Console.log($"after close: canRead {c.canRead}, canWrite {c.canWrite}")
+Console.log("the console still works")

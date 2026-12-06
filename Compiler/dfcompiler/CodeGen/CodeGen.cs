@@ -449,6 +449,7 @@ public sealed partial class CodeGen {
 
   string Assemble(StringBuilder protos, StringBuilder bodies, StringBuilder main) {
     TaskRunFunctions(protos, bodies);   // the functions the task threads call (spec 20.1, CodeGen.Tasks.cs)
+    string debugHelpers = DebugCollectionHelpers();   // --debug: what the debugger calls to list the items of the collections
     // the copies of equals the program needs (found while compiling everything else), then the class tables
     while (pendingInstances.Count > 0) {
       var instance = pendingInstances[0];
@@ -492,6 +493,7 @@ public sealed partial class CodeGen {
     output.Append(tupleItemCode);   // the copies and ends of tuple items (CodeGen.TupleArrays.cs)
     output.Append(lambdaHelpers);   // the comparers of sort(lambda) (CodeGen.Functional.cs)
     output.Append(StdlibLinkage(bodies.ToString()));
+    output.Append(debugHelpers);
     output.Append(main);
     return output.ToString();
   }

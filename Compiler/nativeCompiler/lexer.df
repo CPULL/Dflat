@@ -33,7 +33,7 @@ public class SourceException(i32 srcLine, i32 srcCol) : Exception {
 }
 
 public class Lexer {
-  static hset<string> keywords = [
+  public static hset<string> keywords = [   // also the keywords of the completion (lspindex.df)
     "fun", "class", "trait", "enum", "alias", "as", "namespace", "import",
     "public", "internal", "atrium", "const", "static", "asparent", "unrestricted",
     "if", "then", "else", "while", "for", "in", "step", "switch", "default",

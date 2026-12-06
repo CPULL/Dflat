@@ -2430,7 +2430,7 @@ public sealed partial class CodeGen {
     CheckCountedItemsMember(cls, name, at);
     var all = LookupMethods(cls, name);
     if (all.Count == 0) {
-      if (name == "readAsync" && !TasksMode && cls.Name is "FileStream" or "Stream") {
+      if (name == "readAsync" && !TasksMode && cls.Name is "FileStream" or "ConsoleStream" or "Stream") {
         throw Error("readAsync gives a promise, which only a wait takes: it needs import Root.Tasks (stdlib 6.8.5, spec 20.18)", at);
       }
       throw Error($"{DisplayName(cls.Name)} has no function '{name}'", at);

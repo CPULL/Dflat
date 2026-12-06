@@ -1,0 +1,11 @@
+canRead true, canWrite true, canSeek false, hasLength false, length 0
+readMode Shared, writeMode Shared
+at the end: true, readByte null: true, position 0
+hello
+!
+written 6, writeByte true
+SeekNotSupportedByStreamException 41
+AccessToAClosedStreamException 39
+after close: canRead false, canWrite false
+the console still works
+---- exit code 0 ----

@@ -14,6 +14,8 @@ public sealed partial class CodeGen {
     public HashSet<string> Eager { get; } = new();                         // the paths changed where nothing can be placed before
   }
 
+  const int StrPathDots = 8;   // the longest borrow path kept (a.b.c...): the closure of CurrentStrBorrows ends
+
   Node? programNode;
   readonly Dictionary<Node, StrBorrows> strBorrows = new(ReferenceEqualityComparer.Instance);
 
@@ -29,7 +31,8 @@ public sealed partial class CodeGen {
         CollectStrBorrows(child, made);
       }
     }
-    // c = b, b = a: c can hold the text of a; D e = d: the text of e.label is the one of d.label
+    // c = b, b = a: c can hold the text of a; D e = d: the text of e.label is the one of d.label. A name that lends to itself through a
+    // member (at = at.next, a list walked) would give longer and longer paths: the paths added stop at StrPathDots dots
     for (bool grown = true; grown;) {
       grown = false;
       foreach (var lenders in made.Lenders.Values) {
@@ -37,7 +40,10 @@ public sealed partial class CodeGen {
           string root = path.Split('.')[0];
           if (path.Count(c => c == '.') < 4 && made.Lenders.TryGetValue(root, out var further)) {
             foreach (var more in further.ToList()) {
-              grown |= lenders.Add(more + path[root.Length..]);
+              string longer = more + path[root.Length..];
+              if (longer.Count(c => c == '.') <= StrPathDots) {
+                grown |= lenders.Add(longer);
+              }
             }
           }
         }

@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.327alpha
+ compiler: 0.0.334alpha
  library: dfout
  namespace: tests.dfout
  runtime: io,ptrack
- stdlib: DeleteOptions,File,FileStream,FileSystemObjectsType,FileWriteMode,OverwriteOptions,Stream,StreamOpenMode,StreamReadWriteAccessMode,StreamSeekOrigin,StringEncoding
+ stdlib: ConsoleStream,DeleteOptions,File,FileStream,FileSystemObjectsType,FileWriteMode,OverwriteOptions,Stream,StreamOpenMode,StreamReadWriteAccessMode,StreamSeekOrigin,StringEncoding
  source: dfbind
  convention: cdecl
  binpath: libs

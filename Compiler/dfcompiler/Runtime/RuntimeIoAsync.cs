@@ -33,6 +33,9 @@ static bool df_io_worker_on = false;
 /* the read of a job: the count, -1 at the end of the stream; *failed on an error of the OS (the promise fails, spec 20.18) */
 static int64_t df_io_job_read(df_io_job* job, bool* failed) {
   df_io_stream* s = job->s;
+  if (s->fd >= 0) {
+    return df_io_console_read(s, job->p, job->length, job->atLeast, failed);   /* the console input (6.8.6) */
+  }
   df_io_direction(s, 1);
   uint64_t total = 0;
   bool end = false;

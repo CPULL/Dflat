@@ -20,7 +20,8 @@ const OWN_SEQ = 1000000000;   // the seq of the requests the adapter sends on it
 // a Dflat string in the C: a pointer to its header (spec 4.4); the preview shows its first 100 chars
 const STRING_TYPE = /^(df_strh \*|df_string)$/;
 const PREVIEW_CHARS = 100;
-const SYNTHETIC = 1500000000;   // the variablesReference of the items the adapter makes itself (the length of a string)
+const SYNTHETIC = 1500000000;   // the variablesReference of the items the adapter makes itself (the length of a string, the items of a collection)
+const COLLECTION_ITEMS = 100;   // the items shown of an arr, vec, list, map, set, hmap or hset (the compiler's buffers hold as many)
 
 class DflatDebugSession {
   // send(message): gives a message to VS Code; log(text): a line for the Debug Console
@@ -37,7 +38,10 @@ class DflatDebugSession {
     this.frames = new Map();  // frameId -> { fn, file, line }
     this.locals = new Map();  // variablesReference of a Locals scope -> frameId
     this.children = new Set();// variablesReference of the fields of objects and structs
-    this.synthetic = new Map(); // variablesReference >= SYNTHETIC -> its items
+    this.synthetic = new Map(); // variablesReference >= SYNTHETIC -> its items, or a function that reads them
+    this.refFrames = new Map(); // variablesReference of lldb -> the frame its expressions are evaluated in
+    this.refExprs = new Map();  // variablesReference of lldb -> { expr, pointer }: the C of the value whose fields it lists
+    this.cTypes = new WeakMap(); // a variable -> its C type, before the Dflat names replace it
     this.ownSeq = OWN_SEQ;
     this.closed = false;
   }
@@ -134,12 +138,18 @@ class DflatDebugSession {
         return this.launch(message);
       case 'evaluate':
         return this.evaluate(message);
-      case 'variables':
-        if (this.synthetic.has(message.arguments?.variablesReference)) {
-          this.respond(message, { variables: this.synthetic.get(message.arguments.variablesReference) });
+      case 'variables': {
+        const items = this.synthetic.get(message.arguments?.variablesReference);
+        if (items) {
+          let variables = [];
+          try {
+            variables = typeof items === 'function' ? await items() : items;
+          } catch { }
+          this.respond(message, { variables });
           return;
         }
         break;
+      }
     }
     this.pending.set(message.seq, { request: message });
     this.write(message);
@@ -219,15 +229,17 @@ class DflatDebugSession {
       tries.push(this.translate(args.expression, names, false));   // a field of a struct without the m_ prefix
     }
     let last;
+    let used;
     for (const expression of [...new Set(tries)]) {
       last = await this.ask('evaluate', { ...args, expression });
+      used = expression;
       if (last.success) {
         break;
       }
     }
     if (last.success && last.body) {
       this.renameValue(last.body);
-      await this.showString(last.body, 'result');
+      await this.decorate(last.body, 'result', args.frameId, used);
     }
     this.send({ ...last, seq: 0, request_seq: request.seq, command: 'evaluate' });
   }
@@ -264,6 +276,8 @@ class DflatDebugSession {
         this.locals.clear();
         this.children.clear();
         this.synthetic.clear();
+        this.refFrames.clear();
+        this.refExprs.clear();
       }
       this.send(message);
       return;
@@ -279,7 +293,13 @@ class DflatDebugSession {
       switch (message.command) {
         case 'stackTrace':
           for (const frame of message.body.stackFrames ?? []) {
-            this.frames.set(frame.id, { fn: cFunction(frame.name), file: frame.source?.path, line: frame.line });
+            const fn = cFunction(frame.name);
+            this.frames.set(frame.id, { fn, file: frame.source?.path, line: frame.line });
+            // the Dflat name of the function (Box.grow(i32)); the runtime and the C library keep their C names
+            const shown = this.map?.functions?.[fn];
+            if (shown) {
+              frame.name = shown;
+            }
           }
           break;
         case 'scopes':
@@ -289,11 +309,23 @@ class DflatDebugSession {
             }
           }
           break;
-        case 'variables':
+        case 'variables': {
+          const frameId = this.locals.get(args.variablesReference) ?? this.refFrames.get(args.variablesReference);
+          // the fields of a value lldb gave no C for (an item of a collection): their C, from the C of the value
+          const parent = this.refExprs.get(args.variablesReference);
+          for (const variable of message.body.variables ?? []) {
+            if (variable.evaluateName?.startsWith('/nat ')) {
+              variable.evaluateName = variable.evaluateName.slice(5);   // lldb keeps the prefix of the expression it comes from
+            }
+            if (parent && !variable.evaluateName && /^[A-Za-z_][A-Za-z0-9_]*$/.test(variable.name)) {
+              variable.evaluateName = parent.pointer ? `(${parent.expr})->${variable.name}` : `(${parent.expr}).${variable.name}`;
+            }
+          }
           message.body.variables = this.renameVariables(args.variablesReference, message.body.variables ?? []);
-          // the strings are read from the memory of the program before the answer goes to VS Code
-          Promise.all(message.body.variables.map(variable => this.showString(variable, 'value'))).then(() => this.send(message));
+          // the strings and the collections are read from the program before the answer goes to VS Code
+          Promise.all(message.body.variables.map(variable => this.decorate(variable, 'value', frameId))).then(() => this.send(message));
           return;
+        }
       }
     }
     this.send(message);
@@ -338,6 +370,115 @@ class DflatDebugSession {
       this.renameValue(variable);
     }
     return result;
+  }
+
+  // a value for VS Code: a string shows its text, a collection its type, its count and its items; expression: what gives the value in C
+  async decorate(value, field, frameId, expression) {
+    if (value.variablesReference > 0 && frameId !== undefined) {
+      this.refFrames.set(value.variablesReference, frameId);
+      const expr = expression ?? value.evaluateName;
+      if (expr) {
+        this.refExprs.set(value.variablesReference, { expr, pointer: /\*\s*$/.test(this.cTypes.get(value) ?? value.type ?? '') });
+      }
+    }
+    await this.showString(value, field);
+    if (value.type !== 'string') {
+      await this.showCollection(value, field, frameId, expression ?? value.evaluateName);
+    }
+  }
+
+  // ---------------------------------------------------------------- the items of collections
+
+  // an expression in C, evaluated by lldb in a frame (the calls to the functions df_dbg_ of the program included)
+  async native(expression, frameId) {
+    const answer = await this.ask('evaluate', { expression: '/nat ' + expression, frameId, context: 'watch' });
+    return answer.success ? answer.body : null;
+  }
+
+  // arr, vec, list, map, set, hmap, hset: "map<string, i32> (2 items)"; the items (the first 100) are read when VS Code opens it.
+  // How each C type is read comes from the map file (spec 19.4.2): $ is the collection, $n the number of items
+  async showCollection(value, field, frameId, target) {
+    const cType = (this.cTypes.get(value) ?? value.type ?? '').replace(/^(const |struct )+/, '').replace(/\s*\*$/, '');
+    const info = this.map?.collections?.[cType];
+    if (!info || frameId === undefined || !target) {
+      return;
+    }
+    value.type = info.type;
+    // an arr is a value; the others are objects, null or not (-1)
+    const countOf = `(long long)(${info.count.replace(/\$/g, `(${target})`)})`;
+    const counted = await this.native(info.kind === 'arr' ? countOf : `(${target}) == 0 ? -1LL : ${countOf}`, frameId);
+    const count = counted ? Number(counted.result) : NaN;
+    if (!Number.isFinite(count)) {
+      return;
+    }
+    if (count < 0) {
+      value[field] = 'null';
+      value.variablesReference = 0;
+      return;
+    }
+    value[field] = `${info.type} (${count} ${count === 1 ? 'item' : 'items'})`;
+    const reference = SYNTHETIC + this.synthetic.size;
+    this.synthetic.set(reference, () => this.collectionItems(info, target, count, frameId));
+    value.variablesReference = count > 0 ? reference : 0;
+  }
+
+  async collectionItems(info, target, count, frameId) {
+    const n = Math.min(count, COLLECTION_ITEMS);
+    const list = info.items.replace(/\$n/g, String(n)).replace(/\$/g, `(${target})`);
+    let start = list;
+    if (info.kind !== 'arr' && info.kind !== 'vec') {
+      // the function df_dbg_ fills its buffer and gives its address; the cast is a second expression (lldb refuses some casts of a call)
+      const buffer = await this.native(list, frameId);
+      start = '0x' + parseAddress(buffer?.result).toString(16);
+      if (start === '0x0') {
+        return [];
+      }
+    }
+    // lldb does not find df_string (df_strh is declared, never defined) unless the expression already names a variable of that type:
+    // strings are read as void* and shown as strings
+    const strings = info.item === 'df_string';
+    const array = `(*(${strings ? 'void*' : info.item}(*)[${n}])(void*)(${start}))`;
+    const result = await this.native(array, frameId);
+    if (!result?.variablesReference) {
+      return [];
+    }
+    const answer = await this.ask('variables', { variablesReference: result.variablesReference });
+    let items = answer.body?.variables ?? [];
+    // the C of each item, for the collections inside (lldb gives none to the items of an evaluated expression)
+    items.forEach((item, index) => {
+      item.evaluateName = `${array}[${index}]`;
+      if (strings) {
+        item.type = 'df_strh *';
+        this.cTypes.set(item, item.type);
+      }
+    });
+    if (info.kind === 'map' || info.kind === 'hmap') {
+      // an entry: its key as the name, its value as the value
+      items = await Promise.all(items.map(async entry => {
+        const parts = entry.variablesReference ? (await this.ask('variables', { variablesReference: entry.variablesReference })).body?.variables ?? [] : [];
+        const key = parts.find(part => part.name === 'key');
+        const item = parts.find(part => part.name === 'value');
+        if (!key || !item) {
+          return entry;
+        }
+        key.evaluateName = `${entry.evaluateName}.key`;
+        item.evaluateName = `${entry.evaluateName}.value`;
+        for (const part of [key, item]) {
+          this.renameValue(part);
+          await this.decorate(part, 'value', frameId);
+        }
+        return { ...item, name: key.value };
+      }));
+    } else {
+      for (const item of items) {
+        this.renameValue(item);
+        await this.decorate(item, 'value', frameId);
+      }
+    }
+    if (count > n) {
+      items.push({ name: '...', value: `${count - n} more`, variablesReference: 0 });
+    }
+    return items;
   }
 
   // ---------------------------------------------------------------- the values of strings
@@ -417,6 +558,9 @@ class DflatDebugSession {
   }
 
   renameValue(value) {
+    if (typeof value.type === 'string' && !this.cTypes.has(value)) {
+      this.cTypes.set(value, value.type);
+    }
     if (typeof value.type === 'string') {
       value.type = value.type.replace(/\bc_([A-Za-z0-9_]+)\b/g, '$1');
     }

@@ -1,0 +1,504 @@
+// The language server of Dflat: the Language Server Protocol over the standard input and output (ConsoleStream, stdlib 6.8.6).
+// Each message is a header "Content-Length: n" and an empty line, then n bytes of JSON (UTF-8). The client sends the whole text of a file
+// when it is opened and at every change; the server runs the preprocessor, the lexer and the parser on it and sends back the errors
+// (the first one only, until the parser recovers from errors) and the warnings of the preprocessor (step 1). It keeps the declarations
+// of the files of the project (lspindex.df) for the outline, go to definition and the completion of names (step 2).
+//   nativecompiler --lsp
+namespace dflat.compiler
+
+import Root
+import Root.IO
+import lib json
+import serialization.json
+
+public class LanguageServer {
+  ConsoleStream io = ConsoleStream()
+  bool shutdownAsked = false
+  vec<SourceFile> files = []
+
+  // the messages, one after the other, until exit or the end of the input
+  public fun run() {
+    while true {
+      i64 length = readHeaders()
+      if length < 0 then return
+      // one more byte, left 0: the end of the C text that string(addr!) copies (spec 4.4.6)
+      u64 size = (u64)length + 1
+      arr<u8> body = arr<u8>[size]
+      if length > 0 {
+        u64? got = io.read(&body, 0, (u64)length, (u64)length)
+        if (got ?? 0) < (u64)length then return
+      }
+      handle(textOf(&body))
+    }
+  }
+
+  // the header lines up to the empty one; the value of Content-Length, -1 at the end of the input
+  fun i64 readHeaders() {
+    string line = ""
+    i64 length = -1
+    while true {
+      u8? next = io.readByte()
+      if next == null then return -1
+      u8 b = next ?? 0
+      if b == 13 then continue
+      if b != 10 {
+        line += (char)b
+        continue
+      }
+      if line.len == 0 {
+        if length >= 0 then return length
+        continue
+      }
+      if line.toLower().startsWith("content-length:") {
+        i64 value = 0
+        if i64.tryParse(line.substr(15, line.len).trim(), &value) then length = value
+      }
+      line = ""
+    }
+    return -1
+  }
+
+  fun handle(string text) {
+    JsonNode message = JSON.parse(text, JsonOptions.NONE)
+    string method = ""
+    if message.hasKey("method") then method = message.get("method").getStringValue()
+    string id = ""
+    if message.hasKey("id") {
+      JsonNode idNode = message.get("id")
+      if idNode.isString() {
+        id = jsonString(idNode.getStringValue())
+      } else {
+        id = idNode.getIntValue().toStr()
+      }
+    }
+    if method == "initialize" {
+      string capabilities = "{\"textDocumentSync\":1,\"documentSymbolProvider\":true,\"definitionProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}"
+      reply(id, "{\"capabilities\":" + capabilities + ",\"serverInfo\":{\"name\":\"nativecompiler\",\"version\":" + jsonString(compilerVersion) + "}}")
+    } else if method == "shutdown" {
+      shutdownAsked = true
+      reply(id, "null")
+    } else if method == "exit" {
+      if shutdownAsked then Root.exit(0)
+      Root.exit(1)
+    } else if method == "textDocument/didOpen" {
+      JsonNode doc = message.get("params").get("textDocument")
+      string uri = doc.get("uri").getStringValue()
+      publish(uri, opened(uri, doc.get("text").getStringValue(), true))
+    } else if method == "textDocument/didChange" {
+      JsonNode params = message.get("params")
+      arr<JsonNode> changes = params.get("contentChanges").getArrayValue()
+      if changes.len > 0 {
+        string uri = params.get("textDocument").get("uri").getStringValue()
+        publish(uri, opened(uri, changes[changes.len - 1].get("text").getStringValue(), false))
+      }
+    } else if method == "textDocument/didClose" {
+      string uri = message.get("params").get("textDocument").get("uri").getStringValue()
+      closed(uri)
+      publish(uri, "[]")
+    } else if method == "textDocument/documentSymbol" {
+      int at = find(uriToPath(message.get("params").get("textDocument").get("uri").getStringValue()))
+      if at < 0 {
+        reply(id, "[]")
+      } else {
+        reply(id, symbolsJson(files[(uns)at].symbols))
+      }
+    } else if method == "textDocument/definition" || method == "textDocument/completion" {
+      JsonNode params = message.get("params")
+      string uri = params.get("textDocument").get("uri").getStringValue()
+      JsonNode position = params.get("position")
+      i32 line = (i32)position.get("line").getIntValue()
+      i32 character = (i32)position.get("character").getIntValue()
+      if method == "textDocument/definition" {
+        reply(id, definition(uri, line, character))
+      } else {
+        reply(id, completion(uri, line, character))
+      }
+    } else if id != "" {
+      send("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"error\":{\"code\":-32601,\"message\":" + jsonString("not supported: " + method) + "}}")
+    }
+    catch Exception ex {
+      Console.logError("nativecompiler --lsp: " + ex.message)
+    }
+  }
+
+  // the place of a file in files, -1 when it is not there (paths compared without case)
+  fun int find(string path) {
+    string key = path.toLower()
+    for i in 0..files.len {
+      if files[i].path.toLower() == key then return (int)i
+    }
+    return -1
+  }
+
+  // the text of a file from the client: its diagnostics; when it is opened, the other files of its project are read from the disk
+  fun ->string opened(string uri, string text, bool first) {
+    string path = uriToPath(uri)
+    int at = find(path)
+    if at < 0 {
+      files.add(SourceFile(path, uri, projectRoot(path)))
+      at = (int)files.len - 1
+    }
+    files[(uns)at].uri = uri
+    files[(uns)at].open = true
+    string diagnostics = files[(uns)at].update(text)
+    if first then loadProject(files[(uns)at].root)
+    return diagnostics
+  }
+
+  // a file the client closed: its text comes again from the disk
+  fun closed(string uri) {
+    int at = find(uriToPath(uri))
+    if at < 0 then return
+    files[(uns)at].open = false
+    files[(uns)at].update(File(files[(uns)at].path).readAllText())
+    catch Exception ex { }
+  }
+
+  // the .df files of a project that are not known yet, from the disk (the build folders left out)
+  fun loadProject(string root) {
+    if root == "" then return
+    arr<File> found = File.getAllFiles(root, true, Root.IO.FileSystemObjectsType.Files, "*.df")
+    for f in found {
+      string path = osPath(f.path)
+      string lower = path.toLower()
+      if lower.contains("\\build.") || lower.contains("/build.") || lower.contains(".compilation") then continue
+      if find(path) >= 0 then continue
+      SourceFile file = SourceFile(path, pathToUri(path), root)
+      readFile(&file)
+      files.add(->file)
+    }
+    catch Exception ex {
+      Console.logError("nativecompiler --lsp: " + ex.message)
+    }
+  }
+
+  fun readFile(&SourceFile file) {
+    file.update(File(file.path).readAllText())
+    catch Exception ex { }
+  }
+
+  // the files of the project of files[at]: true for itself and for the files with the same project folder
+  fun bool sameProject(int at, uns other) {
+    if (uns)at == other then return true
+    string root = files[(uns)at].root
+    return root != "" && files[other].root.toLower() == root.toLower()
+  }
+
+  // go to definition: a parameter or a local of the function around the position, then a member of the type around it, then a
+  // declaration of the project; after a dot, the members of the type named before the dot (all the types when it is not one)
+  fun ->string definition(string uri, i32 line, i32 character) {
+    int at = find(uriToPath(uri))
+    if at < 0 then return "[]"
+    var w = files[(uns)at].wordAt(line, character)
+    if w.word == "" then return "[]"
+    i32 l = line + 1
+    string out = ""
+    if w.dot {
+      string typeName = w.before
+      if typeName == "this" then typeName = enclosingType(files[(uns)at].symbols, l)
+      for i in 0..files.len {
+        if sameProject(at, i) then membersOf(files[i].symbols, typeName, w.word, files[i].uri, &out)
+      }
+      if out == "" {
+        for i in 0..files.len {
+          if sameProject(at, i) then membersOf(files[i].symbols, "", w.word, files[i].uri, &out)
+        }
+      }
+      return "[" + out + "]"
+    }
+    i32 bestLine = 0
+    i32 bestCol = 0
+    findLocal(files[(uns)at].symbols, l, w.word, &bestLine, &bestCol)
+    if bestLine == 0 {
+      for v in files[(uns)at].topLocals {
+        if v.name == w.word && v.line <= l && v.line >= bestLine {
+          bestLine = v.line
+          bestCol = v.col
+        }
+      }
+    }
+    if bestLine > 0 then return "[" + location(files[(uns)at].uri, bestLine, bestCol, w.word) + "]"
+    string typeName = enclosingType(files[(uns)at].symbols, l)
+    if typeName != "" then membersOf(files[(uns)at].symbols, typeName, w.word, files[(uns)at].uri, &out)
+    if out != "" then return "[" + out + "]"
+    for i in 0..files.len {
+      if sameProject(at, i) {
+        for s in files[i].symbols {
+          if s.name == w.word {
+            if out != "" then out += ","
+            out += location(files[i].uri, s.line, s.col, s.name)
+          }
+        }
+      }
+    }
+    return "[" + out + "]"
+  }
+
+  // the completion of names: after a dot the members of the type named before it (of all the types when it is not one); otherwise
+  // the parameters and locals declared before the position, the members of the type around it, the declarations of the project,
+  // the keywords and the native types
+  fun ->string completion(string uri, i32 line, i32 character) {
+    int at = find(uriToPath(uri))
+    if at < 0 then return "[]"
+    var w = files[(uns)at].wordAt(line, character)
+    i32 l = line + 1
+    hset<string> seen = []
+    string out = ""
+    if w.dot {
+      string typeName = w.before
+      if typeName == "this" then typeName = enclosingType(files[(uns)at].symbols, l)
+      for i in 0..files.len {
+        if sameProject(at, i) then memberItems(files[i].symbols, typeName, &seen, &out)
+      }
+      if out == "" {
+        for i in 0..files.len {
+          if sameProject(at, i) then memberItems(files[i].symbols, "", &seen, &out)
+        }
+      }
+      return "[" + out + "]"
+    }
+    localItems(files[(uns)at].symbols, l, &seen, &out)
+    for v in files[(uns)at].topLocals {
+      if v.line <= l then addItem(v.name, v.kind, v.detail, &seen, &out)
+    }
+    string typeName = enclosingType(files[(uns)at].symbols, l)
+    if typeName != "" then memberItems(files[(uns)at].symbols, typeName, &seen, &out)
+    for i in 0..files.len {
+      if sameProject(at, i) {
+        for s in files[i].symbols {
+          addItem(s.name, s.kind, s.detail, &seen, &out)
+        }
+      }
+    }
+    for k in Lexer.keywords {
+      addItem(k, 0, "", &seen, &out)
+    }
+    for t in Parser.builtinTypes {
+      addItem(t, SYM_STRUCT, "", &seen, &out)
+    }
+    return "[" + out + "]"
+  }
+
+  fun reply(string id, string result) {
+    send("{\"jsonrpc\":\"2.0\",\"id\":" + id + ",\"result\":" + result + "}")
+  }
+
+  fun publish(string uri, string diagnostics) {
+    send("{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":" + jsonString(uri) + ",\"diagnostics\":" + diagnostics + "}}")
+  }
+
+  fun send(string json) {
+    arr<u8> body = utf8Bytes(json)
+    io.write(utf8Bytes("Content-Length: " + body.len.toStr() + "\r\n\r\n"))
+    io.write(body)
+    io.flush()
+  }
+}
+
+// the outline: the symbols and their members as DocumentSymbol objects
+fun ->string symbolsJson(vec<Symbol> list) {
+  string out = ""
+  for s in list {
+    if s.name == "" then continue
+    if out != "" then out += ","
+    string range = rangeJson(s.line - 1, 0, s.endLine - 1, 10000)
+    string selection = rangeJson(s.line - 1, s.col, s.line - 1, s.col + (i32)s.name.len)
+    out += "{\"name\":" + jsonString(s.name) + ",\"detail\":" + jsonString(s.detail) + ",\"kind\":" + s.kind.toStr() + ",\"range\":" + range
+    out += ",\"selectionRange\":" + selection + ",\"children\":" + symbolsJson(s.children) + "}"
+  }
+  return "[" + out + "]"
+}
+
+fun ->string rangeJson(i32 startLine, i32 startChar, i32 endLine, i32 endChar) {
+  i32 sl = startLine
+  if sl < 0 then sl = 0
+  i32 el = endLine
+  if el < sl then el = sl
+  return "{\"start\":{\"line\":" + sl.toStr() + ",\"character\":" + startChar.toStr() + "},\"end\":{\"line\":" + el.toStr() + ",\"character\":" + endChar.toStr() + "}}"
+}
+
+// a Location of the protocol: the name at its line (from 1) and column (from 0)
+fun ->string location(string uri, i32 line, i32 col, string name) {
+  return "{\"uri\":" + jsonString(uri) + ",\"range\":" + rangeJson(line - 1, col, line - 1, col + (i32)name.len) + "}"
+}
+
+fun bool isType(i32 kind) {
+  return kind == SYM_CLASS || kind == SYM_INTERFACE || kind == SYM_STRUCT || kind == SYM_ENUM
+}
+
+// the name of the type whose body holds the line, "" when there is none
+fun ->string enclosingType(vec<Symbol> list, i32 line) {
+  for s in list {
+    if isType(s.kind) && s.line <= line && line <= s.endLine then return s.name
+  }
+  return ""
+}
+
+// the parameter or the local named name of the functions around the line, declared at or before it (the latest one)
+fun findLocal(vec<Symbol> list, i32 line, string name, &i32 bestLine, &i32 bestCol) {
+  for s in list {
+    if s.line <= line && line <= s.endLine {
+      for v in s.locals {
+        if v.name == name && v.line <= line && v.line >= bestLine {
+          bestLine = v.line
+          bestCol = v.col
+        }
+      }
+      findLocal(s.children, line, name, &bestLine, &bestCol)
+    }
+  }
+}
+
+// the locations of the members named name of the type typeName ("": of every type)
+fun membersOf(vec<Symbol> list, string typeName, string name, string uri, &string out) {
+  for s in list {
+    if isType(s.kind) && (typeName == "" || s.name == typeName) {
+      for m in s.children {
+        if m.name == name {
+          if out != "" then out += ","
+          out += location(uri, m.line, m.col, m.name)
+        }
+      }
+    }
+  }
+}
+
+// the completion items of the members of the type typeName ("": of every type); constructors are left out
+fun memberItems(vec<Symbol> list, string typeName, &hset<string> seen, &string out) {
+  for s in list {
+    if isType(s.kind) && (typeName == "" || s.name == typeName) {
+      for m in s.children {
+        if m.kind != SYM_CONSTRUCTOR then addItem(m.name, m.kind, m.detail, &seen, &out)
+      }
+    }
+  }
+}
+
+// the completion items of the parameters and locals of the functions around the line, declared at or before it
+fun localItems(vec<Symbol> list, i32 line, &hset<string> seen, &string out) {
+  for s in list {
+    if s.line <= line && line <= s.endLine {
+      localItems(s.children, line, &seen, &out)
+      for v in s.locals {
+        if v.line <= line then addItem(v.name, v.kind, v.detail, &seen, &out)
+      }
+    }
+  }
+}
+
+// one CompletionItem, once per name; the kind is a symbol kind (0: a keyword)
+fun addItem(string name, i32 kind, string detail, &hset<string> seen, &string out) {
+  if name == "" then return
+  if !seen.add(name) then return   // already given
+  i32 item = 14   // Keyword
+  if kind == SYM_CLASS then item = 7
+  if kind == SYM_METHOD then item = 2
+  if kind == SYM_PROPERTY then item = 10
+  if kind == SYM_FIELD then item = 5
+  if kind == SYM_CONSTRUCTOR then item = 4
+  if kind == SYM_ENUM then item = 13
+  if kind == SYM_INTERFACE then item = 8
+  if kind == SYM_FUNCTION then item = 3
+  if kind == SYM_VARIABLE then item = 6
+  if kind == SYM_CONSTANT then item = 21
+  if kind == SYM_ENUM_MEMBER then item = 20
+  if kind == SYM_STRUCT then item = 22
+  if kind == SYM_TYPE_PARAMETER then item = 25
+  if out != "" then out += ","
+  out += "{\"label\":" + jsonString(name) + ",\"kind\":" + item.toStr()
+  if detail != "" then out += ",\"detail\":" + jsonString(detail)
+  out += "}"
+}
+
+// one diagnostic: line and column from 1 (the protocol counts from 0); severity 1 error, 2 warning
+fun ->string diagnostic(i32 line, i32 col, i32 severity, string message) {
+  i32 l = line - 1
+  i32 c = col - 1
+  if l < 0 then l = 0
+  if c < 0 then c = 0
+  string start = "{\"line\":" + l.toStr() + ",\"character\":" + c.toStr() + "}"
+  string end = "{\"line\":" + l.toStr() + ",\"character\":" + (c + 1).toStr() + "}"
+  return "{\"range\":{\"start\":" + start + ",\"end\":" + end + "},\"severity\":" + severity.toStr() + ",\"source\":\"dflat\",\"message\":" + jsonString(message) + "}"
+}
+
+// a JSON string literal
+fun ->string jsonString(string text) {
+  string out = "\""
+  StringIterator it = text.getIterator()
+  while !it.ended {
+    char c = it.peek()
+    it.skip()
+    u32 code = (u32)c
+    if c == '"' {
+      out += "\\\""
+    } else if c == '\\' {
+      out += "\\\\"
+    } else if c == '\n' {
+      out += "\\n"
+    } else if c == '\r' {
+      out += "\\r"
+    } else if c == '\t' {
+      out += "\\t"
+    } else if code < 32 {
+      string high = "0"
+      if code >= 16 then high = "1"
+      out += "\\u00" + high +"0123456789abcdef".substr((uns)(code % 16), 1)
+    } else {
+      out += c
+    }
+  }
+  out += "\""
+  return out
+}
+
+// the text of UTF-8 bytes that end with a 0, copied by string(addr!) (spec 4.4.6)
+fun ->string textOf(&arr<u8> bytes) {
+  addr start = [addr]pointer.to(bytes)
+  return string(start!)
+}
+
+// the UTF-8 bytes of a text
+fun ->arr<u8> utf8Bytes(string text) {
+  u64 count = 0
+  StringIterator it = text.getIterator()
+  while !it.ended {
+    u32 code = (u32)it.peek()
+    it.skip()
+    if code < 0x80u {
+      count += 1
+    } else if code < 0x800u {
+      count += 2
+    } else if code < 0x10000u {
+      count += 3
+    } else {
+      count += 4
+    }
+  }
+  arr<u8> out = arr<u8>[count]
+  u64 i = 0
+  StringIterator again = text.getIterator()
+  while !again.ended {
+    u32 code = (u32)again.peek()
+    again.skip()
+    if code < 0x80u {
+      out[i] = (u8)code
+      i++
+    } else if code < 0x800u {
+      out[i] = (u8)(0xC0u | (code >> 6))
+      out[i + 1] = (u8)(0x80u | (code & 0x3Fu))
+      i += 2
+    } else if code < 0x10000u {
+      out[i] = (u8)(0xE0u | (code >> 12))
+      out[i + 1] = (u8)(0x80u | ((code >> 6) & 0x3Fu))
+      out[i + 2] = (u8)(0x80u | (code & 0x3Fu))
+      i += 3
+    } else {
+      out[i] = (u8)(0xF0u | (code >> 18))
+      out[i + 1] = (u8)(0x80u | ((code >> 12) & 0x3Fu))
+      out[i + 2] = (u8)(0x80u | ((code >> 6) & 0x3Fu))
+      out[i + 3] = (u8)(0x80u | (code & 0x3Fu))
+      i += 4
+    }
+  }
+  return out
+}

@@ -1,11 +1,11 @@
 {
   "name": "dflat-syntax",
   "displayName": "DFlat",
-  "description": "Syntax highlighting and debugging for the D♭ (Dflat) programming language",
-  "version": "0.1.1",
+  "description": "Syntax highlighting, errors as you type and debugging for the D♭ (Dflat) programming language",
+  "version": "0.2.0",
   "publisher": "local",
   "engines": {
-    "vscode": "^1.60.0"
+    "vscode": "^1.91.0"
   },
   "categories": [
     "Programming Languages",
@@ -51,6 +51,16 @@
           "type": "string",
           "default": "",
           "description": "The Dflat compiler (dfcompiler.exe). Empty: Compiler/dfcompiler/bin/Debug/net10.0 of the workspace, then dfcompiler on the PATH."
+        },
+        "dflat.languageServer": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run the Dflat language server (nativecompiler --lsp): errors as you type."
+        },
+        "dflat.languageServerPath": {
+          "type": "string",
+          "default": "",
+          "description": "The Dflat language server (nativecompiler.exe). Empty: Compiler/nativeCompiler/build.<os>-<cpu> of the workspace, then nativecompiler on the PATH."
         }
       }
     },
@@ -126,5 +136,8 @@
         ]
       }
     ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "^12.0.0"
   }
 }

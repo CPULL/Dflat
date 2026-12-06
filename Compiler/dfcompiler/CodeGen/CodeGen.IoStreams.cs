@@ -45,6 +45,18 @@ public class promise<T>(u64 handle) {
   }
 """;
 
+  // ConsoleStream.readAsync: the read of the console input (stdlib 6.8.6)
+  const string IoConsoleReadAsync = """
+  replace fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1) {
+    requireOpen()
+    u64 count = span(buffer.len, start, length, 0)
+    if readAtLeast > count && count > 0 then throw InvalidBufferRangeException("the minimum is larger than the length")
+    u64 least = readAtLeast
+    if least > count then least = count
+    return promise<u64?>(Root.IO.Native.StreamReadAsync(input, buffer, start, count, least))
+  }
+""";
+
   const string IoStreamPrelude = """
 public class Stream {
   // the modes the stream was opened with (read-only properties: s.readMode, s.writeMode, s.openMode)
@@ -168,6 +180,81 @@ public class FileStream(string path, Root.IO.StreamReadWriteAccessMode readMode,
     handle = 0
     Root.IO.Native.StreamClose(closing)
     File.check(path)
+  }
+} atEnd {
+  close()
+}
+
+// stdlib 6.8.6: the standard input and output as one stream, in binary mode; closing it leaves them open
+public class ConsoleStream : Stream {
+  u64 input = Root.IO.Native.ConsoleOpen(0)
+  u64 output = Root.IO.Native.ConsoleOpen(1)
+
+  fun requireOpen() {
+    if input == 0 then throw AccessToAClosedStreamException("The stream is closed")
+  }
+
+  fun u64 span(u64 total, u64 start, u64 length, u64 atLeast) {
+    if start > total then throw InvalidBufferRangeException("start is past the end of the buffer")
+    u64 count = length
+    if length == 18446744073709551615ul then count = total - start
+    if count > total - start then throw InvalidBufferRangeException("start and length are outside the buffer")
+    if atLeast > count then throw InvalidBufferRangeException("the minimum is larger than the length")
+    return count
+  }
+
+  replace fun Root.IO.StreamReadWriteAccessMode get_readMode() { Root.IO.StreamReadWriteAccessMode.Shared }
+  replace fun Root.IO.StreamReadWriteAccessMode get_writeMode() { Root.IO.StreamReadWriteAccessMode.Shared }
+  replace fun bool get_canRead() { input != 0 }
+  replace fun bool get_canWrite() { input != 0 }
+  replace fun u64 get_position() {
+    requireOpen()
+    return Root.IO.Native.StreamPosition(input)
+  }
+
+  replace fun u64? read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0) {
+    requireOpen()
+    u64 count = span(buffer.len, start, length, readAtLeast)
+    i64 got = Root.IO.Native.StreamRead(input, buffer, start, count, readAtLeast)
+    File.check("standard input")
+    if got < 0 then return null
+    return (u64)got
+  }
+//ASYNC-CONSOLE
+  replace fun u64 write(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 writeAtLeast = 0) {
+    requireOpen()
+    u64 count = span(buffer.len, start, length, writeAtLeast)
+    i64 put = Root.IO.Native.StreamWrite(output, buffer, start, count)
+    File.check("standard output")
+    return (u64)put
+  }
+  replace fun u8? readByte() {
+    requireOpen()
+    i32 value = Root.IO.Native.StreamReadByte(input)
+    File.check("standard input")
+    if value < 0 then return null
+    return (u8)value
+  }
+  replace fun bool writeByte(u8 value) {
+    requireOpen()
+    bool written = Root.IO.Native.StreamWriteByte(output, value)
+    File.check("standard output")
+    return written
+  }
+  replace fun flush(bool forcePhysical = false) {
+    requireOpen()
+    Root.IO.Native.StreamFlush(output, false)
+    File.check("standard output")
+  }
+  replace fun close() {
+    if input == 0 then return
+    u64 closingIn = input
+    u64 closingOut = output
+    input = 0
+    output = 0
+    Root.IO.Native.ConsoleClose(closingIn)
+    Root.IO.Native.ConsoleClose(closingOut)
+    File.check("standard output")
   }
 } atEnd {
   close()

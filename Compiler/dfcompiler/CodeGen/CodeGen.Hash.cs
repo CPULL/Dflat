@@ -17,7 +17,7 @@ public sealed partial class CodeGen {
   string HashConst(string text) => DfHash.CConst(DfHash.Str(text, UnsBits), UnsBits);
 
   static readonly HashSet<string> IoLibraryNames = new() {
-    "File", "Stream", "FileStream", "TextStream", "DeleteOptions", "OverwriteOptions", "FileSystemObjectsType", "FileWriteMode",
+    "File", "Stream", "FileStream", "ConsoleStream", "TextStream", "DeleteOptions", "OverwriteOptions", "FileSystemObjectsType", "FileWriteMode",
     "StreamReadWriteAccessMode", "StreamOpenMode", "StreamSeekOrigin"
   };
 

@@ -68,6 +68,10 @@ if (-not $clang -and $onWindows) {
   }
 }
 
+# the empty standard input of the programs: with no BOM, which .NET writes from the input encoding when it closes the pipe
+# (ConsoleStream, stdlib 6.8.6, reads every byte)
+[Console]::InputEncoding = New-Object System.Text.UTF8Encoding($false)
+
 # starts the compiler on a file; its output is read while it runs
 function Start-Compiler([string]$file, [string]$option) {
   $info = New-Object System.Diagnostics.ProcessStartInfo

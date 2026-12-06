@@ -1,0 +1,2127 @@
+// The built-in types and the standard library (Root) as the language server sees them: hover and completion.
+// The runtime and the compiler give these members; this file is not compiled. A `///` line documents the declaration below it,
+// or the one on its own line when written at the end; several `///` lines above form one block.
+// Each `namespace` line starts a section: the names after it are in that namespace (Root.IO.File ...).
+
+const string version = "0.0.333alpha"
+
+// ================================================================ numbers (spec 2.1)
+
+/// 8-bit signed integer type (-128 to 127).
+public class i8 {
+  /// The smallest value that can be represented by i8 (-128).
+  public const i8 MIN
+  /// The largest value that can be represented by i8 (127).
+  public const i8 MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of i8 in bytes (1).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+  /// Parses a string into an i8 value. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i8 parse(string text)
+  /// Parses a string into an i8 value, returning default on failure or overflow.
+  public static fun i8 parse(string text, i8 default)
+  /// Parses a string into an i8 value using the specified format, returning default on failure or overflow.
+  public static fun i8 parse(string text, i8 default, string format)
+  /// Parses a string into an i8 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i8 parse(string text, string format)
+}
+
+/// 16-bit signed integer type (-32768 to 32767).
+public class i16 {
+  /// The smallest value that can be represented by i16 (-32768).
+  public const i16 MIN
+  /// The largest value that can be represented by i16 (32767).
+  public const i16 MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of i16 in bytes (2).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+  /// Parses a string into an i16 value. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i16 parse(string text)
+  /// Parses a string into an i16 value, returning default on failure or overflow.
+  public static fun i16 parse(string text, i16 default)
+  /// Parses a string into an i16 value using the specified format, returning default on failure or overflow.
+  public static fun i16 parse(string text, i16 default, string format)
+  /// Parses a string into an i16 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i16 parse(string text, string format)
+}
+
+/// 32-bit signed integer type (-2147483648 to 2147483647).
+public class i32 {
+  /// The smallest value that can be represented by i32 (-2147483648).
+  public const i32 MIN
+  /// The largest value that can be represented by i32 (2147483647).
+  public const i32 MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of i32 in bytes (4).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+  /// Parses a string into an i32 value. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i32 parse(string text)
+  /// Parses a string into an i32 value, returning default on failure or overflow.
+  public static fun i32 parse(string text, i32 default)
+  /// Parses a string into an i32 value using the specified format, returning default on failure or overflow.
+  public static fun i32 parse(string text, i32 default, string format)
+  /// Parses a string into an i32 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i32 parse(string text, string format)
+}
+
+/// 64-bit signed integer type (-9223372036854775808 to 9223372036854775807).
+public class i64 {
+  /// The smallest value that can be represented by i64 (-2^63).
+  public const i64 MIN
+  /// The largest value that can be represented by i64 (2^63 - 1).
+  public const i64 MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of i64 in bytes (8).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+  /// Parses a string into an i64 value. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i64 parse(string text)
+  /// Parses a string into an i64 value, returning default on failure or overflow.
+  public static fun i64 parse(string text, i64 default)
+  /// Parses a string into an i64 value using the specified format, returning default on failure or overflow.
+  public static fun i64 parse(string text, i64 default, string format)
+  /// Parses a string into an i64 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
+  public static fun i64 parse(string text, string format)
+}
+
+/// 128-bit signed integer type (not implemented yet).
+public class i128 {
+  /// The smallest value that can be represented by i128 (-2^127).
+  public const i128 MIN
+  /// The largest value that can be represented by i128 (2^127 - 1).
+  public const i128 MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of i128 in bytes (16).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+
+/// 256-bit signed integer type (not implemented yet).
+public class i256 {
+  /// The smallest value that can be represented by i256 (-2^255).
+  public const i256 MIN
+  /// The largest value that can be represented by i256 (2^255 - 1).
+  public const i256 MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of i256 in bytes (32).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+
+/// Signed integer type; alias for i32 on 32-bit CPUs and i64 on 64-bit CPUs.
+public class int {
+  /// The smallest value that can be represented by int on the current target.
+  public const int MIN
+  /// The largest value that can be represented by int on the current target.
+  public const int MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of int in bytes (4 on 32-bit targets, 8 on 64-bit targets).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+
+/// Native unsigned integer type; alias for u32 on 32-bit CPUs and u64 on 64-bit CPUs.
+public class uns {
+  /// The smallest value that can be represented by uns on the current target.
+  public const uns MIN
+  /// The largest value that can be represented by uns on the current target.
+  public const uns MAX
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of int in bytes (4 on 32-bit targets, 8 on 64-bit targets).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+
+
+/// 16-bit floating-point type (IEEE 754 half precision).
+public class r16 {
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of r16 in bytes (2).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+
+/// 32-bit floating-point type (IEEE 754 single precision).
+public class r32 {
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of r32 in bytes (4).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+  /// Parses a string into an r32 value. On failure, returns 0.0 and raises a silent ParseException.
+  public static fun r32 parse(string text)
+  /// Parses a string into an r32 value, returning default on failure.
+  public static fun r32 parse(string text, r32 default)
+  /// Parses a string into an r32 value using the specified format, returning default on failure.
+  public static fun r32 parse(string text, r32 default, string format)
+  /// Parses a string into an r32 value using the specified format. On failure, returns 0.0 and raises a silent ParseException.
+  public static fun r32 parse(string text, string format)
+}
+
+/// 64-bit floating-point type (IEEE 754 double precision).
+public class r64 {
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of r64 in bytes (8).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+  /// Parses a string into an r64 value. On failure, returns 0.0 and raises a silent ParseException.
+  public static fun r64 parse(string text)
+  /// Parses a string into an r64 value, returning default on failure.
+  public static fun r64 parse(string text, r64 default)
+  /// Parses a string into an r64 value using the specified format, returning default on failure.
+  public static fun r64 parse(string text, r64 default, string format)
+  /// Parses a string into an r64 value using the specified format. On failure, returns 0.0 and raises a silent ParseException.
+  public static fun r64 parse(string text, string format)
+}
+
+/// 128-bit floating-point type (IEEE 754 quadruple precision).
+public class r128 {
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of r128 in bytes (16).
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+
+/// Native floating-point type. Its size depends on the target architecture.
+public class real {
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of real in bytes on the current target.
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+
+/// Fixed-point decimal type intended for high-precision decimal arithmetic.
+public class dec {
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of dec in bytes.
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+}
+/// byte is u8 (spec 2.1)
+
+// ================================================================ scalars (spec 2.2, 3.3, 3.4)
+
+/// Boolean value.
+public class bool {
+  /// A hash code for this value.
+  public readonly uns hash
+
+  /// The size of bool in bytes.
+  public readonly uns sizeof
+
+  /// Converts this value to a string.
+  public fun string toStr()
+}
+
+/// A Unicode code point.
+public class char {
+  /// A hash code for this value.
+  public readonly uns hash
+
+  /// The size of char in bytes.
+  public readonly uns sizeof
+
+  /// Converts this character to a string.
+  public fun string toStr()
+
+  /// Returns true if this character is classified as a letter.
+  public fun bool isLetter()
+
+  /// Returns true if this character is classified as a decimal digit.
+  public fun bool isDigit()
+
+  /// Returns true if this character is classified as a letter or digit.
+  public fun bool isLetterOrDigit()
+
+  /// Returns true if this character is classified as white-space.
+  public fun bool isWhiteSpace()
+
+  /// Returns true if this character is uppercase.
+  public fun bool isUpper()
+
+  /// Returns true if this character is lowercase.
+  public fun bool isLower()
+
+  /// Returns true if this character is a hexadecimal digit.
+  public fun bool isHexDigit()
+
+  /// Returns true if this character is classified as punctuation.
+  public fun bool isPunctuation()
+
+  /// Returns true if this character is classified as a symbol.
+  public fun bool isSymbol()
+
+  /// Returns true if this character is a control character.
+  public fun bool isControl()
+
+  /// Returns true if this character belongs to the ASCII range.
+  public fun bool isAscii()
+
+  /// Converts this character to uppercase.
+  public fun char toUpper()
+
+  /// Converts this character to lowercase.
+  public fun char toLower()
+}
+
+/// A date and time value.
+public class date {
+  /// The year component.
+  public readonly i32 year
+
+  /// The month component.
+  public readonly i32 month
+
+  /// The day-of-month component.
+  public readonly i32 day
+
+  /// The hour component.
+  public readonly i32 hour
+
+  /// The minute component.
+  public readonly i32 minute
+
+  /// The second component.
+  public readonly i32 second
+
+  /// The millisecond component.
+  public readonly i32 millisecond
+
+  /// The day of the week.
+  public readonly DayOfWeek dayOfWeek
+
+  /// The day number within the year.
+  public readonly i32 dayOfYear
+
+  /// The time-of-day portion of this value.
+  public readonly time timeOfDay
+
+  /// Milliseconds since 1 January 1970 UTC.
+  public readonly i64 unixMilliseconds
+
+  /// A hash code for this value.
+  public readonly uns hash
+
+  /// The size of date in bytes.
+  public readonly uns sizeof
+
+  /// Converts this value to a string.
+  public fun string toStr()
+
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+
+  /// Creates a date from its string representation.
+  public date(string text)
+
+  /// Creates a date from milliseconds since 1 January 1970 UTC.
+  public date(i64 text)
+
+  /// Creates a date from milliseconds since 1 January 1970 UTC.
+  public static fun date fromUnixTime(i64 milliseconds)
+
+  /// Parses a string into a date value.
+  public static fun date parse(string text)
+
+  /// Parses a string into a date value using the specified format.
+  public static fun date parse(string text, string format)
+
+  /// Parses a string into a date value, returning default when parsing fails.
+  public static fun date parse(string text, date default)
+
+  /// Parses a string into a date value using the specified format, returning default when parsing fails.
+  public static fun date parse(string text, date default, string format)
+
+  /// Returns a new date offset by the specified number of years.
+  public fun date addYears(i64 years)
+
+  /// Returns a new date offset by the specified number of months.
+  public fun date addMonths(i64 months)
+
+  /// Returns a new date offset by the specified number of days.
+  public fun date addDays(i64 days)
+
+  /// Returns a new date offset by the specified number of hours.
+  public fun date addHours(i64 hours)
+
+  /// Returns a new date offset by the specified number of minutes.
+  public fun date addMinutes(i64 minutes)
+
+  /// Returns a new date offset by the specified number of seconds.
+  public fun date addSeconds(i64 seconds)
+
+  /// Returns a new date offset by the specified number of milliseconds.
+  public fun date addMilliseconds(i64 milliseconds)
+
+  /// Returns this date at midnight.
+  public fun date startOfDay()
+}
+
+/// Days of the week.
+public enum DayOfWeek { Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday }
+
+/// A time of day.
+public class time {
+  /// The hour component.
+  public readonly i32 hour
+
+  /// The minute component.
+  public readonly i32 minute
+
+  /// The second component.
+  public readonly i32 second
+
+  /// The millisecond component.
+  public readonly i32 millisecond
+
+  /// Total milliseconds since midnight.
+  public readonly i32 totalMilliseconds
+
+  /// A hash code for this value.
+  public readonly uns hash
+
+  /// The size of time in bytes.
+  public readonly uns sizeof
+
+  /// Converts this value to a string.
+  public fun string toStr()
+
+  /// Converts this value to a string using the specified format.
+  public fun string toStr(string format)
+
+  /// Creates a time from its string representation.
+  public time(string text)
+
+  /// Creates a time from milliseconds since midnight.
+  public time(i32 text)
+
+  /// Parses a string into a time value.
+  public static fun time parse(string text)
+
+  /// Parses a string into a time value using the specified format.
+  public static fun time parse(string text, string format)
+
+  /// Parses a string into a time value, returning default when parsing fails.
+  public static fun time parse(string text, time default)
+
+  /// Parses a string into a time value using the specified format, returning default when parsing fails.
+  public static fun time parse(string text, time default, string format)
+
+  /// Returns a new time offset by the specified number of hours.
+  public fun time addHours(i64 hours)
+
+  /// Returns a new time offset by the specified number of minutes.
+  public fun time addMinutes(i64 minutes)
+
+  /// Returns a new time offset by the specified number of seconds.
+  public fun time addSeconds(i64 seconds)
+
+  /// Returns a new time offset by the specified number of milliseconds.
+  public fun time addMilliseconds(i64 milliseconds)
+}
+
+/// Clock is a u64 counter that only goes up, with a step of 0.1 ns, and it is meant only for measuring intervals. Null is 0
+public class clock {
+	/// A hash code for this value.
+  public readonly uns hash
+
+  /// The size of clock in bytes.
+  public readonly uns sizeof
+
+  /// Converts this value to a string.
+  public fun string toStr()
+}
+
+/// Identifies an amount of time
+public class lapse {
+  /// Returns the amount of time as milliseconds
+  public readonly i64 totalMilliseconds
+  /// Returns the amount of time in nanoseconds
+  public readonly r64 totalNanoseconds
+  /// Returns the type of the lapse (Year, Date, Clock, ...)
+  public readonly LapseType type
+  /// A hash code for this value.
+  public readonly uns hash
+  /// The size of lapse in bytes.
+  public readonly uns sizeof
+  /// Converts this value to a string.
+  public fun string toStr()
+}
+
+/// Identifies the type of a lapse
+public enum LapseType { NullLapse: 0, DateLapse: 2, ClockLapse: 3, YearLapse: 4, ClockOverflow: 7 }
+
+///
+public class addr {
+  ///
+  public readonly uns hash
+  ///
+  public readonly uns sizeof
+  ///
+  public fun string toStr()
+}
+
+// ================================================================ strings (spec 4)
+
+/// UTF-8 string with value semantics; null and "" are identical, and [pos] indexes characters.
+/// Methods returning a string modify in place when their result is unused or assigned back to the same string, and return a new string otherwise.
+public class string {
+  /// Number of characters in the string.
+  public readonly uns len
+  /// Length of the string in bytes.
+  public readonly uns sizeof
+  /// A hash code for the string's content.
+  public readonly uns hash
+  /// Returns this string.
+  public fun string toStr()
+  /// Removes all non-printable characters and spaces from both ends (in place if unused or assigned back to itself).
+  public fun string trim()
+  /// Removes all characters specified in c from both ends (in place if unused or assigned back to itself).
+  public fun string trim(string c)
+  /// Removes all non-printable characters and spaces from the start (in place if unused or assigned back to itself).
+  public fun string trimLeft()
+  /// Removes all characters specified in c from the start (in place if unused or assigned back to itself).
+  public fun string trimLeft(string c)
+  /// Removes all non-printable characters and spaces from the end (in place if unused or assigned back to itself).
+  public fun string trimRight()
+  /// Removes all characters specified in c from the end (in place if unused or assigned back to itself).
+  public fun string trimRight(string c)
+  /// Extracts up to len characters starting at zero-based index start; clamps safely past the end (in place if unused or assigned back to itself).
+  public fun string substr(uns start, uns len)
+  /// Replaces all occurrences of toFind with replacement (in place if unused or assigned back to itself).
+  public fun string replace(string toFind, string replacement, bool caseSensitive = true)
+  /// Returns the zero-based character index of the first match at or after startPoint, or -1 if not found.
+  public fun int indexOf(string val, uns startPoint = 0, bool caseSensitive = true)
+  /// Returns the zero-based character index of the first matching character at or after startPoint, or -1 if not found.
+  public fun int indexOf(char val, uns startPoint = 0, bool caseSensitive = true)
+  /// Returns the zero-based character index of the last match starting at or before startPoint, or -1 if not found.
+  public fun int lastIndexOf(string val, uns startPoint = uns.MAX, bool caseSensitive = true)
+  /// Returns the zero-based character index of the last matching character at or before startPoint, or -1 if not found.
+  public fun int lastIndexOf(char val, uns startPoint = uns.MAX, bool caseSensitive = true)
+  /// Returns true if val occurs in the string.
+  public fun bool contains(string val, bool caseSensitive = true)
+  /// Returns true if the string begins with val.
+  public fun bool startsWith(string val, bool caseSensitive = true)
+  /// Returns true if the string ends with val.
+  public fun bool endsWith(string val, bool caseSensitive = true)
+	/// Splits the string into an array of substrings separated by separator; returns a single-element array containing this string if separator is empty.
+  public fun arr<string> split(string separator)
+	/// Converts all characters to lowercase, culture-invariant (in place if unused or assigned back to itself).
+  public fun string toLower()
+  /// Converts all characters to uppercase, culture-invariant (in place if unused or assigned back to itself).
+  public fun string toUpper()
+  /// Pads the start with paddingChar until length reaches totalWidth characters (in place if unused or assigned back to itself).
+  public fun string padLeft(uns totalWidth, char paddingChar = ' ')
+  /// Pads the end with paddingChar until length reaches totalWidth characters (in place if unused or assigned back to itself).
+  public fun string padRight(uns totalWidth, char paddingChar = ' ')
+  /// Returns an owned, null-terminated byte array encoding the string as a C string.
+  public fun arr<u8> toCStr(StringEncoding encoding = StringEncoding.UTF8)
+  /// Inserts text before the character at zero-based index pos, or appends at the end if pos is past the end (in place if unused or assigned back to itself).
+  public fun string insert(uns pos, string text)
+  /// Removes len characters starting at zero-based index pos; clamps safely past the end (in place if unused or assigned back to itself).
+  public fun string remove(uns pos, uns len)
+  /// Replaces len characters starting at zero-based index pos with text (in place if unused or assigned back to itself).
+  public fun string replaceAt(uns pos, uns len, string text)
+  /// Appends text to the end (in place if unused or assigned back to itself).
+  public fun string append(string text)
+  /// Prepends text to the start (in place if unused or assigned back to itself).
+  public fun string prepend(string text)
+  /// Empties the string in place.
+  public fun clear()
+  /// Re-stores the string in the smallest internal representation without changing its text.
+  public fun shrink()
+  /// Returns a StringIterator for this string; modifying the string while open raises ModifyingIteratedCollectionException.
+  public fun StringIterator getIterator()
+}
+
+/// Fixed 1024-byte UTF-8 string value (max 1023 bytes of text, null-terminated, matching C char[1024]).
+/// Copied by value; converts to/from string, truncating at a whole character with a silent StringTruncatedException if over 1023 bytes.
+public class string1k {
+  /// Number of characters in the string.
+  public readonly uns len
+  /// Size of the fixed buffer in bytes (always 1024).
+  public readonly uns sizeof
+  /// A hash code matching that of a string with the same text.
+  public readonly uns hash
+  /// Converts this value to a string.
+  public fun string toStr()
+	/// Returns the address of this string1k's internal null-terminated buffer without copying (valid while the string1k lives).
+  public fun addr toCStr()
+}
+
+/// Character iterator over a string (returned by string.getIterator()).
+/// Locks the string against modifications while open; modifying it raises ModifyingIteratedCollectionException.
+public class StringIterator : IndexIterator<char> {
+  /// Returns the character at the current position and advances by one; isValid is false at the end.
+  public fun (char value, bool isValid) next()
+  /// Zero-based index of the character next() would return (0 at the start, len at the end).
+  public readonly uns pos
+  /// True when the iterator is at the end (pos == len).
+  public readonly bool ended
+  /// Returns the character n places ahead without moving (default: next character), or '\0' past the end; use pos/ended to distinguish embedded '\0'.
+  unrestricted fun char peek(uns n = 0)
+  /// Returns the character n places before the current position without moving (default: last character read), or '\0' before the start.
+  unrestricted fun char peekBack(uns n = 1)
+  /// Advances n characters forward, stopping at the end.
+  public fun skip(uns n = 1)
+  /// Moves n characters backward, stopping at the start.
+  public fun back(uns n = 1)
+  /// Advances while test returns true and returns the number of characters skipped.
+  public fun uns skipWhile(bool(char) test)
+  /// Returns true if the text at the current position starts with s, without moving.
+  unrestricted fun bool match(string s)
+  /// Returns true if the text at the current position starts with s, advancing past s on match.
+  public fun bool take(string s)
+  /// Returns a new string with the characters from index start to the current position, or "" if start is past it.
+  unrestricted fun ->string textFrom(uns start)
+  /// Moves the position to index, or to the end if index is past it.
+  public fun moveTo(uns index)
+}
+
+// ================================================================ collections (spec 6)
+
+/// Fixed-size contiguous array of T (size set at initialization; cannot grow or shrink).
+/// Owns its items; == compares identity (use a! to clone, ->a to move).
+public class arr<T> {
+  /// Number of elements in the array.
+  public readonly uns len
+  /// Size in bytes of the array object plus its allocated element block (excluding memory owned by items).
+  public readonly uns sizeof
+  /// Hash code of the array type (independent of elements).
+  public readonly uns hash
+  /// Formats the array as [a, b, c] (showing at most the first 3 items and total count if longer).
+  public fun string toStr()
+  /// Returns true if value exists in the array (objects compared by identity unless equals is overridden).
+  public fun bool has(T value)
+  /// Returns the zero-based index of the first matching item, or uns.MAX if not found.
+  public fun uns indexOf(T value)
+  /// Moves value into pos and returns the previous item (passing ownership to the caller).
+  public fun ->T replace(uns pos, ->T value)
+  /// Swaps the items at posA and posB in place without changing ownership (allowed while iterated).
+  public fun swap(uns posA, uns posB)
+  /// Sets every element to its default value (0, "", or null, dropping owned objects); keeps len unchanged and is allowed while iterated.
+  public fun clear()
+  /// Sets every element to value (value types, strings, or null; class instances are a compile error). Allowed while iterated.
+  public fun fill(T value)
+  /// Sorts the array in ascending order in place (stable TimSort-style merge sort). Forbidden while iterated.
+  public fun sort()
+  /// Sorts the array in the specified direction in place (stable). Forbidden while iterated.
+  public fun sort(SortDirection direction)
+  /// Sorts the array in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (stable). Forbidden while iterated.
+  public fun sort(int(T, T) compare)
+  /// Sorts the array in ascending order in place (unstable pdqsort; no extra memory). Forbidden while iterated.
+  public fun sortUnstable()
+  /// Sorts the array in the specified direction in place (unstable pdqsort). Forbidden while iterated.
+  public fun sortUnstable(SortDirection direction)
+  /// Reverses the order of elements in place. Forbidden while iterated.
+  public fun reverse()
+  /// Copies count elements (cloning objects) from source starting at srcIndex into this array at dstIndex.
+  /// Raises IndexOutOfRangeException if out of bounds, or ModifyingProtectedSourceException if source is this array.
+  public fun copyFrom(uns dstIndex, arr<T> source, uns srcIndex, uns count)
+  /// Copies the elements in range r (cloning objects) from source into this array at dstIndex.
+  /// Raises IndexOutOfRangeException if out of bounds, or ModifyingProtectedSourceException if source is this array.
+  public fun copyFrom(uns dstIndex, arr<T> source, range r)
+  /// Moves all items into a new collection of type C (e.g., transformTo<vec>() or transformTo<list>()) and ends this array.
+  public fun ->C transformTo<C>()
+  /// Returns a new arr<T> with cloned copies of items for which test returns true; leaves this array unchanged.
+  public fun arr<T> filter(bool(T) test)
+  /// Returns a new arr<U> with transform applied to each item; leaves this array unchanged.
+  public fun arr<U> map<U>(U(T) transform)
+  /// Folds elements left to right starting from start using step(acc, item); works on value types only.
+  public fun A reduce(A start, A(A, T) step)
+  /// Returns an iterator over indices 0..len-1; while open, size/order-changing operations raise ModifyingIteratedCollectionException.
+  public fun arrIterator<T> getIterator()
+}
+
+/// Sort order used by collection sorting methods.
+public enum SortDirection { ASC, DESC }
+
+/// Marker base trait for all collection iterators.
+public trait Iterator {
+}
+
+/// Iterator over an indexed collection yielding elements of type Item.
+public trait IndexIterator<Item> : Iterator {
+  /// Returns the current item and advances by one; isValid is false when iteration ends.
+  public fun (Item value, bool isValid) next()
+  /// Returns a writable borrow (&Item) of the current item and advances by one; raises MissingWritableIteratorForCustomCollectionException if unsupported.
+  public fun (&Item value, bool isValid) writableNext()
+}
+
+/// Base trait implemented by all collections holding items of type Item.
+public trait Collection<Item> {
+  /// Number of items in the collection.
+  public readonly uns len
+  /// Returns true if value is present in the collection (searches values on maps).
+  unrestricted fun bool has(Item value)
+  /// Resets items to defaults (on arr/vec) or removes all items (on list, maps, and sets), dropping owned objects.
+  public fun clear()
+}
+
+/// Collection whose items are accessed by zero-based position (0 to len - 1).
+public trait IndexCollection<Item> : Collection<Item> {
+  /// Returns an IndexIterator positioned at the start of the collection.
+  public fun IndexIterator<Item> getIterator()
+}
+
+/// Iterator over a vec<T> from index 0 to len - 1.
+/// Keeps the vector's size locked while open; if the vector ends first, using it raises UsageOfDestroyedObjectException.
+public class vecIterator<T>(vec<T> collection as parent) : IndexIterator<T> {
+  /// Returns the current item and advances by one; isValid is false when iteration ends.
+  public fun (T value, bool isValid) next()
+}
+
+/// Iterator over a list<T> walking nodes from first to last in O(1) per step.
+/// Keeps the list's size locked while open; if the list ends first, using it raises UsageOfDestroyedObjectException.
+public class listIterator<T>(list<T> collection as parent) : IndexIterator<T> {
+  /// Returns the current item and advances to the next node; isValid is false when iteration ends.
+  public fun (T value, bool isValid) next()
+}
+
+/// Read-only slice view over count items of a vec<T> starting at start (no copy; use view! to clone into a vec<T>).
+/// Locks the vector's size while open; if the vector ends first, using the view raises UsageOfDestroyedObjectException.
+public class vecView<T>(vec<T> collection as parent, uns start, uns count) {
+  /// Number of items in the view.
+  public readonly uns len
+  /// Returns the zero-based index within the view of the first matching item, or uns.MAX if not found.
+  public fun uns indexOf(T value)
+  /// Returns true if value exists within the view.
+  public fun bool has(T value)
+}
+
+/// Read-only slice view over count items of a list<T> starting at start (O(start) to create, O(1) per step; use view! to clone into a list<T>).
+/// Locks the list's size while open; if the list ends first, using the view raises UsageOfDestroyedObjectException.
+public class listView<T>(list<T> collection as parent, uns start, uns count) {
+  /// Number of items in the view.
+  public readonly uns len
+  /// Returns the zero-based index within the view of the first matching item, or uns.MAX if not found.
+  public fun uns indexOf(T value)
+  /// Returns true if value exists within the view.
+  public fun bool has(T value)
+}
+
+/// Read-only slice view over count items of an arr<T> starting at start (no copy; use view! to clone into an arr<T>).
+/// Locks the array while open; if the array ends first, using the view raises UsageOfDestroyedObjectException.
+public class arrView<T>(arr<T> items, uns start, uns count) {
+  /// Number of items in the view.
+  public readonly uns len
+  /// Returns the zero-based index within the view of the first matching item, or uns.MAX if not found.
+  public fun uns indexOf(T value)
+  /// Returns true if value exists within the view.
+  public fun bool has(T value)
+}
+
+/// Iterator over an arr<T> from index 0 to len - 1.
+/// Locks the array against size/order changes while open; if the array ends first, using it raises UsageOfDestroyedObjectException.
+public class arrIterator<T>(arr<T> items) : IndexIterator<T> {
+  /// Returns the current item and advances by one; isValid is false when iteration ends.
+  public fun (T value, bool isValid) next()
+}
+
+/// Contiguous, growable vector of T (Rust Vec rules; initial allocation is 16 items on first add unless capacity is given).
+/// Owns its items; == compares identity (use v! to clone, ->v to move).
+public class vec<T> : IndexCollection<T> {
+  /// Number of elements currently in the vector.
+  public readonly uns len
+  /// Returns true if value exists in the vector (objects compared by identity unless equals is overridden).
+  public fun bool has(T value)
+  /// Total number of elements the vector can hold before reallocating.
+  public readonly uns capacity
+  /// Returns an iterator over indices 0..len-1; while open, size/order-changing operations raise ModifyingIteratedCollectionException.
+  public fun IndexIterator<T> getIterator()
+  /// Appends value to the end (amortized O(1)). Forbidden while iterated.
+  public fun add(->T value)
+  /// Inserts value at zero-based index (0..len; len appends); raises IndexOutOfRangeException if index > len. Forbidden while iterated.
+  public fun insert(uns index, ->T value)
+  /// Removes and drops the item at index; raises IndexOutOfRangeException if out of range. Forbidden while iterated.
+  public fun removeAt(uns index)
+  /// Removes the first matching item and returns true, or false if not found. Forbidden while iterated.
+  public fun bool remove(T value)
+  /// Removes all matching items and returns the number removed. Forbidden while iterated.
+  public fun uns removeAll(T value)
+  /// Sets every item up to len to its default value (0, "", or null, dropping owned objects); keeps len unchanged (use truncate(0) to empty). Allowed while iterated.
+  public fun clear()
+  /// Ensures capacity is at least wanted without changing len (no effect if already large enough). Forbidden while iterated.
+  public fun reserve(uns wanted)
+  /// Reduces capacity to match len. Forbidden while iterated.
+  public fun shrinkToFit()
+  /// Fills the entire capacity with value (value types, strings, or null; class instances are a compile error) and sets len to capacity. Forbidden while iterated.
+  public fun fillAtCapacity(T value)
+  /// Sets len to newLength; fills new slots with value and drops excess items. Forbidden while iterated.
+  public fun resize(uns newLength, T value)
+  /// Cuts len down to length and drops removed items (no effect if shorter); keeps capacity unchanged. Forbidden while iterated.
+  public fun truncate(uns length)
+  /// Sorts the vector in ascending order in place (stable TimSort-style merge sort). Forbidden while iterated.
+  public fun sort()
+  /// Sorts the vector in the specified direction in place (stable). Forbidden while iterated.
+  public fun sort(SortDirection direction)
+  /// Sorts the vector in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (stable). Forbidden while iterated.
+  public fun sort(int(T, T) compare)
+  /// Sorts the vector in ascending order in place (unstable pdqsort; no extra memory). Forbidden while iterated.
+  public fun sortUnstable()
+  /// Sorts the vector in the specified direction in place (unstable pdqsort). Forbidden while iterated.
+  public fun sortUnstable(SortDirection direction)
+  /// Reverses the order of elements in place. Forbidden while iterated.
+  public fun reverse()
+  /// Copies count items (cloning objects) from source starting at srcIndex into dstIndex (0..len; items past len are appended).
+  /// Raises IndexOutOfRangeException if out of bounds, or ModifyingProtectedSourceException if source is this vector. Forbidden while iterated.
+  public fun copyFrom(uns dstIndex, IndexCollection<T> source, uns srcIndex, uns count)
+  /// Copies the items in range r (cloning objects) from source into dstIndex (0..len; items past len are appended).
+  /// Raises IndexOutOfRangeException if out of bounds, or ModifyingProtectedSourceException if source is this vector. Forbidden while iterated.
+  public fun copyFrom(uns dstIndex, IndexCollection<T> source, range r)
+  /// Moves all items into a new collection of type C (e.g., transformTo<arr>() or transformTo<list>()) and ends this vector.
+  public fun ->C transformTo<C>()
+  /// Returns a new vec<T> with cloned copies of items for which test returns true; leaves this vector unchanged.
+  public fun vec<T> filter(bool(T) test)
+  /// Returns a new vec<U> with transform applied to each item; leaves this vector unchanged.
+  public fun vec<U> map<U>(U(T) transform)
+  /// Folds elements left to right starting from start using step(acc, item); works on value types only.
+  public fun A reduce(A start, A(A, T) step)
+  /// Returns the zero-based index of the first matching item, or uns.MAX if not found.
+  public fun uns indexOf(T value)
+  /// Sets every item up to len to value (value types, strings, or null; class instances are a compile error). Allowed while iterated.
+  public fun fill(T value)
+  /// Moves value into pos and returns the previous item (passing ownership to the caller).
+  public fun ->T replace(uns pos, ->T value)
+  /// Swaps the items at posA and posB in place without changing ownership (allowed while iterated).
+  public fun swap(uns posA, uns posB)
+  /// Appends items from other (cloning objects; pass ->other to move items and end other).
+  /// Raises ModifyingProtectedSourceException if other is this vector. Forbidden while iterated.
+  public fun add(IndexCollection<T> other)
+  /// Removes the last item, moves it into out (dropping out's previous value), and returns true; returns false and sets out to default when empty. Forbidden while iterated.
+  public fun bool pop(&T out)
+  /// Removes and returns the item at index (passing ownership to the caller); raises IndexOutOfRangeException if out of range. Forbidden while iterated.
+  public fun ->T takeAt(uns index)
+}
+
+/// Singly linked list of T (growable, O(1) append and O(1) insert/remove at head; no capacity).
+/// Owns its items; == compares identity (use l! to clone, ->l to move).
+public class list<T> : IndexCollection<T> {
+  /// Number of elements in the list (O(1)).
+  public readonly uns len
+  /// Appends value to the end in O(1). Forbidden while iterated.
+  public fun add(->T value)
+  /// Inserts value at zero-based index (O(1) at 0 or len, otherwise O(n)); raises IndexOutOfRangeException if index > len. Forbidden while iterated.
+  public fun insert(uns index, ->T value)
+  /// Removes and returns the item at index, passing ownership to the caller (O(1) at 0, otherwise O(n)); raises IndexOutOfRangeException if out of range. Forbidden while iterated.
+  public fun T takeAt(uns index)
+  /// Removes and drops the item at index (O(1) at 0, otherwise O(n)); raises IndexOutOfRangeException if out of range. Forbidden while iterated.
+  public fun removeAt(uns index)
+  /// Returns the zero-based index of the first matching item in O(n), or uns.MAX if not found.
+  public fun uns indexOf(T value)
+  /// Returns true if value exists in the list (O(n); objects compared by identity unless equals is overridden).
+  public fun bool has(T value)
+  /// Removes the first matching item in O(n) and returns true, or false if not found. Forbidden while iterated.
+  public fun bool remove(T value)
+  /// Removes all matching items in O(n) and returns the number removed. Forbidden while iterated.
+  public fun uns removeAll(T value)
+  /// Removes all items from the list in O(n) (shortcut for truncate(0)), dropping owned objects. Forbidden while iterated.
+  public fun clear()
+  /// Sets every existing item to value in O(n) (value types, strings, or null; class instances are a compile error; no effect if empty). Allowed while iterated.
+  public fun fill(T value)
+  /// Appends amount items initialized to value (value types, strings, or null; class instances are a compile error). Forbidden while iterated.
+  public fun fill(uns amount, T value)
+  /// Reverses the node links in place in O(n). Forbidden while iterated.
+  public fun reverse()
+  /// Cuts len down to length in O(n) and drops removed items (no effect if shorter). Forbidden while iterated.
+  public fun truncate(uns length)
+  /// Swaps the items at posA and posB in place in O(n) without changing ownership (allowed while iterated).
+  public fun swap(uns posA, uns posB)
+  /// Moves value into position in O(n) and returns the previous item (passing ownership to the caller). Allowed while iterated.
+  public fun T replace(uns position, ->T value)
+  /// Returns an iterator walking nodes in O(1) per step; while open, size/order changes raise ModifyingIteratedCollectionException.
+  public fun IndexIterator<T> getIterator()
+  /// Sorts the list in ascending order in place (O(n log n) stable bottom-up merge sort relinking nodes). Forbidden while iterated.
+  public fun sort()
+  /// Sorts the list in the specified direction in place (O(n log n) stable merge sort relinking nodes). Forbidden while iterated.
+  public fun sort(SortDirection direction)
+  /// Sorts the list in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (O(n log n) stable merge sort). Forbidden while iterated.
+  public fun sort(int(T, T) compare)
+  /// Sorts the list in ascending order in place (O(n log n) bottom-up merge sort relinking nodes; identical to sort() on list). Forbidden while iterated.
+  public fun sortUnstable()
+  /// Sorts the list in the specified direction in place (O(n log n) bottom-up merge sort relinking nodes; identical to sort() on list). Forbidden while iterated.
+  public fun sortUnstable(SortDirection direction)
+  /// Copies count items (cloning objects) from source starting at srcIndex into dstIndex (0..len; items past len are appended) in O(n + m).
+  /// Raises IndexOutOfRangeException if out of bounds, or ModifyingProtectedSourceException if source is this list. Forbidden while iterated.
+  public fun copyFrom(uns dstIndex, IndexCollection<T> source, uns srcIndex, uns count)
+  /// Copies the items in range r (cloning objects) from source into dstIndex (0..len; items past len are appended) in O(n + m).
+  /// Raises IndexOutOfRangeException if out of bounds, or ModifyingProtectedSourceException if source is this list. Forbidden while iterated.
+  public fun copyFrom(uns dstIndex, IndexCollection<T> source, range r)
+  /// Moves all items into a new collection of type C (e.g., transformTo<arr>() or transformTo<vec>()) and ends this list.
+  public fun ->C transformTo<C>()
+  /// Returns a new list<T> with cloned copies of items for which test returns true; leaves this list unchanged.
+  public fun list<T> filter(bool(T) test)
+  /// Returns a new list<U> with transform applied to each item; leaves this list unchanged.
+  public fun list<U> map<U>(U(T) transform)
+  /// Folds elements left to right starting from start using step(acc, item); works on value types only.
+  public fun A reduce(A start, A(A, T) step)
+  /// Appends items from other in O(m) (cloning objects; pass ->other to move items and end other).
+  /// Raises ModifyingProtectedSourceException if other is this list. Forbidden while iterated.
+  public fun add(IndexCollection<T> other)
+}
+
+/// Collection of Key/Value pairs (null is a valid key; keys are always read-only during iteration).
+public trait MapCollection<Key, Value> : Collection<Value> {
+  /// Returns true if key exists in the map.
+  unrestricted fun bool hasKey(Key key)
+  /// Returns a MapIterator positioned at the start of the map.
+  unrestricted fun ->MapIterator<Key, Value> getIterator()
+}
+
+/// Read-only view over a map's keys (returned by .keys; use .keys! to copy into a vec<K>).
+/// Locks the map's size while open; if the map ends first, using the view raises UsageOfDestroyedObjectException.
+public class customMapKeys<C, K, V>(C collection as parent) {
+  /// Number of keys in the map.
+  public readonly uns len
+  /// Returns true if key exists in the map.
+  public fun bool has(K key)
+  /// Returns an iterator over the map's keys.
+  public fun customMapKeysIterator<K, V> getIterator()
+}
+
+/// Read-only view over a map's values (returned by .values; use .values! to copy into a vec<V>, or for &v in m.values to edit values in place).
+/// Locks the map's size while open; if the map ends first, using the view raises UsageOfDestroyedObjectException.
+public class customMapValues<C, K, V>(C collection as parent) {
+  /// Number of values in the map.
+  public readonly uns len
+  /// Returns true if value exists in the map.
+  public fun bool has(V value)
+  /// Returns an iterator over the map's values.
+  public fun customMapValuesIterator<K, V> getIterator()
+}
+
+/// Iterator over a map's .keys view.
+public class customMapKeysIterator<K, V> {
+  /// Returns the current key and advances by one; isValid is false when iteration ends.
+  public fun (K value, bool isValid) next()
+}
+
+/// Iterator over a map's .values view.
+public class customMapValuesIterator<K, V> {
+  /// Returns the current value and advances by one; isValid is false when iteration ends.
+  public fun (V value, bool isValid) next()
+}
+
+/// Iterator over a map yielding (key, value) pairs.
+public trait MapIterator<Key, Value> : Iterator {
+  /// Returns the current (key, value) pair and advances by one; isValid is false when iteration ends.
+  public fun (Key key, Value value, bool isValid) next()
+  /// Returns the current key and a writable borrow (&Value) of the value, advancing by one; raises MissingWritableIteratorForCustomCollectionException if unsupported.
+  public fun (Key key, &Value value, bool isValid) writableNext()
+}
+
+/// Sorted iterator over a map<K, V> yielding (key, value) pairs in key order (null key first, if present).
+/// Locks the map's structure while open; if the map ends first, using it raises UsageOfDestroyedObjectException.
+public class mapIterator<K, V>(map<K, V> collection as parent) : MapIterator<K, V> {
+  /// Returns the current (key, value) pair and advances in key order; isValid is false when iteration ends.
+  public fun (K key, V value, bool isValid) next()
+}
+
+/// Iterator over a set yielding read-only items of type Item.
+public trait SetIterator<Item> : Iterator {
+  /// Returns the current item and advances by one; isValid is false when iteration ends.
+  public fun (Item value, bool isValid) next()
+}
+
+/// Collection storing unique items of type Item (null is a valid item; items are read-only during iteration).
+public trait SetCollection<Item> : Collection<Item> {
+  /// Returns a SetIterator positioned at the start of the set.
+  public fun SetIterator<Item> getIterator()
+}
+
+/// Sorted iterator over a set<T> yielding items in sorted order (null first, if present).
+/// Locks the set's structure while open; if the set ends first, using it raises UsageOfDestroyedObjectException.
+public class setIterator<T>(set<T> collection as parent) : SetIterator<T> {
+  /// Returns the current item and advances in sorted order; isValid is false when iteration ends.
+  public fun (T value, bool isValid) next()
+}
+
+/// Sorted key/value map (B+ tree; alias bmap). Keys must be valid key types (null is valid and sorts first).
+/// Owns its keys and values; reading a missing key with m[k] returns the null/zero value of V. == compares identity (use clone() or m! to copy).
+public class map<K, V> : MapCollection<K, V> {
+  /// Number of key/value entries in the map.
+  public readonly uns len
+  /// Returns a deep copy of the map (cloning keys and values).
+  public fun map<K, V> clone()
+  /// Returns true if any entry has value (searches values, not keys; use hasKey to test keys).
+  public fun bool has(V value)
+  /// Returns a sorted MapIterator (null key first, if present); structural changes while open raise ModifyingIteratedCollectionException.
+  public fun ->MapIterator<K, V> getIterator()
+  /// Returns true if key exists in the map (O(log n)).
+  public fun bool hasKey(K key)
+  /// Inserts (key, value) or replaces the existing value if key already exists; returns true if key was new, false if replaced. Forbidden while iterated.
+  public fun bool add(->K key, ->V value)
+  /// Merges entries from other into this map (new values overwrite existing keys; clones entries, or pass ->other to move and end other). Forbidden while iterated.
+  public fun add(map<K, V> other)
+  /// Returns (true, value) if key exists (borrowing objects, copying numbers/strings), or (false, default null/zero) if missing.
+  public fun bool, V tryGet(K key)
+  /// Returns (true, value) if key exists (borrowing objects, copying numbers/strings), or (false, otherwise) if missing.
+  public fun bool, V tryGet(K key, V otherwise)
+  /// Removes the entry for key and returns its value (passing ownership to the caller). Forbidden while iterated.
+  public fun ->V takeAt(K key)
+  /// Removes the entry for key, dropping both key and value. Forbidden while iterated.
+  public fun removeAt(K key)
+  /// Exchanges the values of key1 and key2 (if only one exists, moves its value and removes the old key; if neither exists, does nothing).
+  /// Allowed while iterated only when both keys exist; otherwise raises ModifyingIteratedCollectionException.
+  public fun swap(K key1, K key2)
+  /// Removes the first entry whose value equals value and returns true, or false if not found. Forbidden while iterated.
+  public fun bool remove(V value)
+  /// Removes all entries whose value equals value and returns the number removed. Forbidden while iterated.
+  public fun uns removeAll(V value)
+  /// Returns the key of the first entry with value, or the default value of K if not found (raises no exception).
+  public fun K keyOf(V value)
+  /// Removes all entries from the map, dropping owned keys and values. Forbidden while iterated.
+  public fun clear()
+  /// Read-only view over the map's keys in sorted order (use .keys! to copy into a vec<K>); locks the map while held.
+  public readonly mapKeys<K, V> keys
+  /// Read-only view over the map's values in key order (use .values! to copy into a vec<V>, or for &v in m.values to edit values in place); locks the map while held.
+  public readonly mapValues<K, V> values
+}
+
+/// Read-only view over a map<K, V>'s keys in sorted order (use .keys! to copy into a vec<K>).
+/// Locks the map's structure while open; if the map ends first, using the view raises UsageOfDestroyedObjectException.
+public class mapKeys<K, V>(map<K, V> collection as parent) {
+  /// Number of keys in the map.
+  public readonly uns len
+  /// Returns true if key exists in the map.
+  public fun bool has(K key)
+}
+
+/// Read-only view over a map<K, V>'s values in key order (use .values! to copy into a vec<V>, or for &v in m.values to edit values in place).
+/// Locks the map's structure while open; if the map ends first, using the view raises UsageOfDestroyedObjectException.
+public class mapValues<K, V>(map<K, V> collection as parent) {
+  /// Number of values in the map.
+  public readonly uns len
+  /// Returns true if value exists in the map.
+  public fun bool has(V value)
+}
+
+/// Sorted set of unique items of type T (B-tree; alias bset). Items must be valid key types (null is valid and sorts first).
+/// Owns its items; items are read-only while in the set. == compares identity (use clone() or s! to copy).
+public class set<T> : SetCollection<T> {
+  /// Number of items in the set.
+  public readonly uns len
+  /// Returns a deep copy of the set (cloning object items).
+  public fun set<T> clone()
+  /// Returns true if item is in the set (O(log n)).
+  public fun bool has(T item)
+  /// Returns a sorted SetIterator (null first, if present); structural changes while open raise ModifyingIteratedCollectionException.
+  public fun SetIterator<T> getIterator()
+  /// Adds item to the set if not already present; returns true if added, false if already present. Forbidden while iterated.
+  public fun bool add(->T item)
+  /// Adds all items from other (copying values/strings, cloning objects) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(arr<T> other)
+  /// Adds all items from other (copying values/strings, cloning objects) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(vec<T> other)
+  /// Adds all items from other (copying values/strings, cloning objects) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(list<T> other)
+  /// Adds all items from other (cloning objects; pass ->other to move items and end other) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(set<T> other)
+  /// Adds all items from other (cloning objects; pass ->other to move items and end other) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(hset<T> other)
+  /// Removes item if present and returns true, or false if not found. Forbidden while iterated.
+  public fun bool remove(T item)
+  /// Returns a new set<T> containing all items in either this set or other (cloning objects; both originals unchanged).
+  public fun set<T> union(set<T> other)
+  /// Returns a new set<T> containing items present in both this set and other (cloning objects; both originals unchanged).
+  public fun set<T> intersection(set<T> other)
+  /// Returns a new set<T> containing items in this set that are not in other (cloning objects; both originals unchanged).
+  public fun set<T> difference(set<T> other)
+  /// Returns a new set<T> containing items present in exactly one of the two sets (cloning objects; both originals unchanged).
+  public fun set<T> symmetricDifference(set<T> other)
+  /// Returns a new set<T> containing all items in either this set or other (cloning objects; both originals unchanged).
+  public fun set<T> union(hset<T> other)
+  /// Returns a new set<T> containing items present in both this set and other (cloning objects; both originals unchanged).
+  public fun set<T> intersection(hset<T> other)
+  /// Returns a new set<T> containing items in this set that are not in other (cloning objects; both originals unchanged).
+  public fun set<T> difference(hset<T> other)
+  /// Returns a new set<T> containing items present in exactly one of the two sets (cloning objects; both originals unchanged).
+  public fun set<T> symmetricDifference(hset<T> other)
+  /// Returns true if every item of this set is also in other.
+  public fun bool isSubsetOf(set<T> other)
+  /// Returns true if this set contains every item of other.
+  public fun bool isSupersetOf(set<T> other)
+  /// Returns true if this set and other share no items.
+  public fun bool isDisjointFrom(set<T> other)
+  /// Returns true if every item of this set is also in other.
+  public fun bool isSubsetOf(hset<T> other)
+  /// Returns true if this set contains every item of other.
+  public fun bool isSupersetOf(hset<T> other)
+  /// Returns true if this set and other share no items.
+  public fun bool isDisjointFrom(hset<T> other)
+  /// Removes the item matching item from the set and returns it (passing ownership to the caller). Forbidden while iterated.
+  public fun T takeAt(T item)
+  /// Removes all items from the set, dropping owned objects. Forbidden while iterated.
+  public fun clear()
+}
+
+/// Extendible hash map of Key/Value pairs (fast lookup; unspecified iteration order).
+/// Keys must be valid key types (identity by hash + equals; null is valid). Reading a missing key via m[k] returns null/zero; == compares identity (use clone() or m! to copy).
+public class hmap<K, V> : MapCollection<K, V> {
+  /// Number of key/value entries in the map.
+  public readonly uns len
+  /// Returns a deep copy of the map (cloning keys and values).
+  public fun hmap<K, V> clone()
+  /// Returns true if any entry has value (searches values, not keys; use hasKey to test keys).
+  public fun bool has(V value)
+  /// Returns a MapIterator in unspecified order; structural changes while open raise ModifyingIteratedCollectionException.
+  public fun ->MapIterator<K, V> getIterator()
+  /// Returns true if key exists in the map (lookup by hash and equals).
+  public fun bool hasKey(K key)
+  /// Inserts (key, value) or replaces the existing value if key already exists; returns true if key was new, false if replaced. Forbidden while iterated.
+  public fun bool add(->K key, ->V value)
+  /// Merges entries from other into this map (new values overwrite existing keys; clones entries, or pass ->other to move and end other). Forbidden while iterated.
+  public fun add(hmap<K, V> other)
+  /// Returns (true, value) if key exists (borrowing objects, copying numbers/strings), or (false, default null/zero) if missing.
+  public fun bool, V tryGet(K key)
+  /// Returns (true, value) if key exists (borrowing objects, copying numbers/strings), or (false, otherwise) if missing.
+  public fun bool, V tryGet(K key, V otherwise)
+  /// Removes the entry for key and returns its value (passing ownership to the caller). Forbidden while iterated.
+  public fun ->V takeAt(K key)
+  /// Removes the entry for key, dropping both key and value. Forbidden while iterated.
+  public fun removeAt(K key)
+  /// Exchanges the values of key1 and key2 (if only one exists, moves its value and removes the old key; if neither exists, does nothing).
+  /// Allowed while iterated only when both keys exist; otherwise raises ModifyingIteratedCollectionException.
+  public fun swap(K key1, K key2)
+  /// Removes the first entry whose value equals value and returns true, or false if not found. Forbidden while iterated.
+  public fun bool remove(V value)
+  /// Removes all entries whose value equals value and returns the number removed. Forbidden while iterated.
+  public fun uns removeAll(V value)
+  /// Returns the key of the first entry with value, or the default value of K if not found (raises no exception).
+  public fun K keyOf(V value)
+  /// Removes all entries from the map, dropping owned keys and values. Forbidden while iterated.
+  public fun clear()
+  /// Number of entries the map can hold without growing the hash directory (assuming well-spread hashes).
+  public readonly uns capacity
+  /// Sizes the directory so at least wanted entries fit without directory doubling (no effect if already large enough). Forbidden while iterated.
+  public fun reserve(uns wanted)
+  /// Merges buckets/extensions and shrinks the directory as far as possible; returns true if anything changed, false otherwise. Forbidden while iterated.
+  public fun bool shrinkToFit()
+  /// Read-only view over the map's keys in unspecified order (use .keys! to copy into a vec<K>); locks the map while held.
+  public readonly hmapKeys<K, V> keys
+  /// Read-only view over the map's values in unspecified order (use .values! to copy into a vec<V>, or for &v in m.values to edit values in place); locks the map while held.
+  public readonly hmapValues<K, V> values
+}
+
+/// Read-only view over an hmap<K, V>'s keys (use .keys! to copy into a vec<K>).
+/// Locks the map's structure while open; if the map ends first, using the view raises UsageOfDestroyedObjectException.
+public class hmapKeys<K, V>(hmap<K, V> collection as parent) {
+  /// Number of keys in the map.
+  public readonly uns len
+  /// Returns true if key exists in the map.
+  public fun bool has(K key)
+}
+
+/// Read-only view over an hmap<K, V>'s values (use .values! to copy into a vec<V>, or for &v in m.values to edit values in place).
+/// Locks the map's structure while open; if the map ends first, using the view raises UsageOfDestroyedObjectException.
+public class hmapValues<K, V>(hmap<K, V> collection as parent) {
+  /// Number of values in the map.
+  public readonly uns len
+  /// Returns true if value exists in the map.
+  public fun bool has(V value)
+}
+
+/// Iterator over an hmap<K, V> yielding (key, value) pairs in unspecified order.
+/// Locks the map's structure while open; if the map ends first, using it raises UsageOfDestroyedObjectException.
+public class hmapIterator<K, V>(hmap<K, V> collection as parent) : MapIterator<K, V> {
+  /// Returns the current (key, value) pair and advances by one; isValid is false when iteration ends.
+  public fun (K key, V value, bool isValid) next()
+}
+
+/// Iterator over an hset<T> yielding items in unspecified order.
+/// Locks the set's structure while open; if the set ends first, using it raises UsageOfDestroyedObjectException.
+public class hsetIterator<T>(hset<T> collection as parent) : SetIterator<T> {
+  /// Returns the current item and advances by one; isValid is false when iteration ends.
+  public fun (T value, bool isValid) next()
+}
+
+/// Extendible hash set of unique items of type T (fast lookup; unspecified iteration order).
+/// Items must be valid key types (identity by hash + equals; null is valid). Items are read-only; == compares identity (use clone() or s! to copy).
+public class hset<T> : SetCollection<T> {
+  /// Number of items in the set.
+  public readonly uns len
+  /// Returns a deep copy of the set (cloning object items).
+  public fun hset<T> clone()
+  /// Returns true if item is in the set (lookup by hash and equals).
+  public fun bool has(T item)
+  /// Returns a SetIterator in unspecified order; structural changes while open raise ModifyingIteratedCollectionException.
+  public fun SetIterator<T> getIterator()
+  /// Adds item to the set if not already present; returns true if added, false if already present. Forbidden while iterated.
+  public fun bool add(->T item)
+  /// Adds all items from other (copying values/strings, cloning objects) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(arr<T> other)
+  /// Adds all items from other (copying values/strings, cloning objects) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(vec<T> other)
+  /// Adds all items from other (copying values/strings, cloning objects) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(list<T> other)
+  /// Adds all items from other (cloning objects; pass ->other to move items and end other) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(set<T> other)
+  /// Adds all items from other (cloning objects; pass ->other to move items and end other) and returns the number of new items added. Forbidden while iterated.
+  public fun uns add(hset<T> other)
+  /// Removes item if present and returns true, or false if not found. Forbidden while iterated.
+  public fun bool remove(T item)
+  /// Returns a new hset<T> containing all items in either this set or other (cloning objects; both originals unchanged).
+  public fun hset<T> union(set<T> other)
+  /// Returns a new hset<T> containing items present in both this set and other (cloning objects; both originals unchanged).
+  public fun hset<T> intersection(set<T> other)
+  /// Returns a new hset<T> containing items in this set that are not in other (cloning objects; both originals unchanged).
+  public fun hset<T> difference(set<T> other)
+  /// Returns a new hset<T> containing items present in exactly one of the two sets (cloning objects; both originals unchanged).
+  public fun hset<T> symmetricDifference(set<T> other)
+  /// Returns a new hset<T> containing all items in either this set or other (cloning objects; both originals unchanged).
+  public fun hset<T> union(hset<T> other)
+  /// Returns a new hset<T> containing items present in both this set and other (cloning objects; both originals unchanged).
+  public fun hset<T> intersection(hset<T> other)
+  /// Returns a new hset<T> containing items in this set that are not in other (cloning objects; both originals unchanged).
+  public fun hset<T> difference(hset<T> other)
+  /// Returns a new hset<T> containing items present in exactly one of the two sets (cloning objects; both originals unchanged).
+  public fun hset<T> symmetricDifference(hset<T> other)
+  /// Returns true if every item of this set is also in other.
+  public fun bool isSubsetOf(set<T> other)
+  /// Returns true if this set contains every item of other.
+  public fun bool isSupersetOf(set<T> other)
+  /// Returns true if this set and other share no items.
+  public fun bool isDisjointFrom(set<T> other)
+  /// Returns true if every item of this set is also in other.
+  public fun bool isSubsetOf(hset<T> other)
+  /// Returns true if this set contains every item of other.
+  public fun bool isSupersetOf(hset<T> other)
+  /// Returns true if this set and other share no items.
+  public fun bool isDisjointFrom(hset<T> other)
+  /// Removes the item matching item from the set and returns it (passing ownership to the caller). Forbidden while iterated.
+  public fun T takeAt(T item)
+  /// Removes all items from the set, dropping owned objects. Forbidden while iterated.
+  public fun clear()
+  /// Number of entries the set can hold without growing the hash directory (assuming well-spread hashes).
+  public readonly uns capacity
+  /// Sizes the directory so at least wanted entries fit without directory doubling (no effect if already large enough). Forbidden while iterated.
+  public fun reserve(uns wanted)
+  /// Merges buckets/extensions and shrinks the directory as far as possible; returns true if anything changed, false otherwise. Forbidden while iterated.
+  public fun bool shrinkToFit()
+}
+
+/// Represents an asynchronous operation that will produce a value of type T (requires import Root.Tasks).
+public class promise<T> {
+}
+
+// ================================================================ the string encodings (spec 4.3): String.StringEncoding
+
+namespace String
+
+/// Character encodings used for C string interop (string.toCStr() and string(addr, encoding)).
+/// Invalid units decode to U+FFFD; terminators match the unit size (1 byte for UTF8/ASCII/ISO88591, 2 for UTF16/UTF16BE, 4 for UTF32/UTF32BE).
+public enum StringEncoding { UTF8, UTF16, UTF32, UTF16BE, UTF32BE, ASCII, ISO88591 }
+
+// ================================================================ Root (stdlib 1, spec 15)
+
+namespace Root
+
+/// Returns the command-line arguments passed to the program (index 0 is the executable path).
+public fun arr<string> getArgs()
+/// Terminates the program immediately with the given exit status code (flushes console output; atEnd blocks and destructors do not run).
+public fun exit(i64 code)
+
+/// Base class for all runtime exceptions (catch Exception skips SilentException; use catch SilentException or catch all).
+public class Exception {
+  /// Numeric identifier of this exception type (0-255 reserved for Root; hash of full name otherwise).
+  public readonly u64 id
+  /// Error description (max 2 KB; defaults to exception name with spaces; in Release, silent exceptions return the type name).
+  public readonly string message
+  /// Minified signature of the failing function (max 1 KB; null for silent exceptions in Release).
+  public readonly string function
+  /// Source line number where the exception was raised (Debug builds; 0 in Release).
+  public readonly u64 line
+  /// Call stack frames innermost first (Debug builds; null in Release).
+  public readonly arr<DebugLine> stackTrace
+}
+
+/// A single stack frame entry in Exception.stackTrace (file, lineNum, column, and function; Main() for top-level statements).
+public struct DebugLine { string1k file, uns lineNum, uns column, string1k function }
+
+/// Marker trait for silent exceptions: unhandled silent exceptions are discarded at the call site and execution continues with a fallback value.
+public trait SilentException { }
+
+/// Raised when dereferencing or accessing a member on a null reference or object.
+public class NullPointerException : Exception { }   // ID 11
+/// Raised (silent; wraps on fallback) when an arithmetic operation overflows its type.
+public class OverflowException : Exception { }   // ID 12
+/// Raised when a runtime type cast is invalid.
+public class InvalidCastException : Exception { }   // ID 13
+/// Raised when dividing or taking modulo by zero.
+public class DivisionByZeroException : Exception { }   // ID 14
+/// Raised when memory allocation fails (or size calculation overflows uns); catchable in Debug, Panic in Release.
+public class OutOfMemoryException : Exception { }   // ID 15
+/// Raised (silent; saturates to nearest limit, or null for i32 to time) when a cast or conversion value does not fit the target type.
+public class OutOfRangeCastException : Exception { }   // ID 17
+/// Raised (silent; fallback U+0000) when an invalid or malformed Unicode code point is encountered.
+public class InvalidCharacterCodePointException : Exception { }   // ID 18
+/// Raised when a collection index or range is out of bounds; catchable in Debug, Panic in Release.
+public class IndexOutOfRangeException : Exception { }   // ID 19
+/// Raised when an operation modifies a collection while reading from the same collection as its source (e.g., copyFrom or add(self)).
+public class ModifyingProtectedSourceException : Exception { }   // ID 20
+/// Raised (silent; fallback null) when a date or time string/value has an invalid format.
+public class InvalidDateTimeFormatException : Exception { }   // ID 24
+/// Raised when a requested file or path does not exist.
+public class FileNotFoundException : Exception { }   // ID 25
+/// Raised when a file operation is invalid or denied by the operating system.
+public class InvalidFileAccessException : Exception { }   // ID 26
+/// Raised (silent; fallback false, 0, or null date) when checking existence, deleting, or reading file attributes is denied.
+public class FileAccessException : Exception { }   // ID 27
+/// Raised (silent; delete() returns false) when deleting a non-empty directory without Recursive.
+public class DirectoryNotEmptyException : Exception { }   // ID 28
+/// Raised (silent; file skipped on copy/move, or createDirectory() returns existing directory) when the target name already exists.
+public class FileNameAlreadyExistsException : Exception { }   // ID 29
+/// Raised when a path has illegal characters, is empty where disallowed, or createDirectory() has a missing parent folder.
+public class InvalidPathException : Exception { }   // ID 30
+/// Raised when a parent directory in the specified path does not exist.
+public class FullPathNotFoundException : Exception { }   // ID 31
+/// Raised (silent; position clamps to 0) when seeking before the start of a stream.
+public class SeekBeforeBeginException : Exception { }   // ID 32
+/// Raised when creating a file that already exists and overwrite is disallowed.
+public class FileAlreadyExistsException : Exception { }   // ID 33
+/// Raised when opening a FileStream on a directory path.
+public class FileAccessToADirectoryException : Exception { }   // ID 34
+/// Raised when opening a read-only file for writing.
+public class ReadOnlyItemCannotBeWrittenException : Exception { }   // ID 35
+/// Raised when opening a file conflicts with another stream or process's sharing mode.
+public class ConflictingSharingException : Exception { }   // ID 36
+/// Raised when an invalid combination of stream open, read, or write modes is specified.
+public class InvalidStreamModesException : Exception { }   // ID 37
+/// Raised when the OS runs out of file handles, disk space, or other required resources.
+public class NoMoreResourcesException : Exception { }   // ID 38
+/// Raised when calling read, write, seek, or flush on a closed stream.
+public class AccessToAClosedStreamException : Exception { }   // ID 39
+/// Raised when reading with readMode None or writing with writeMode None.
+public class StreamModeNotAllowedException : Exception { }   // ID 40
+/// Raised when calling seek() on a stream with canSeek false (e.g., ConsoleStream).
+public class SeekNotSupportedByStreamException : Exception { }   // ID 41
+/// Raised when buffer start, length, readAtLeast, or writeAtLeast exceed valid bounds.
+public class InvalidBufferRangeException : Exception { }   // ID 42
+/// Raised on an unspecified I/O error while reading, writing, or flushing.
+public class GenericIOErrorException : Exception { }   // ID 43
+/// Raised when an open file is deleted or moved while the stream is open.
+public class FileRemovedWhileOpenException : Exception { }   // ID 44
+/// Raised when closing or flushing a stream fails at the OS level.
+public class StreamCloseFailureException : Exception { }   // ID 45
+/// Raised when changing a collection's size or structure (or replacing it) while an iterator or view is open; catchable in Debug, Panic in Release.
+public class ModifyingIteratedCollectionException : Exception { }   // ID 46
+/// Raised when releasing an iterator on a collection that has no matching active iterator lock.
+public class InvalidIteratorReleaseException : Exception { }   // ID 47
+/// Raised when accessing a child whose parent ended, or a variable released with -> or is atEnd.; catchable in both Debug and Release.
+public class UsageOfDestroyedObjectException : Exception { }   // ID 48
+/// Raised when attempting to clone (!, clone(), or tryClone()) an object or item that is not clonable.
+public class ObjectNotClonableException : Exception { }   // ID 49
+/// Raised when writing to a reference-counted object without holding a write lock.
+public class WritingOnRefCountWithoutLockingException : Exception { }   // ID 50
+/// Raised when calling an unassigned (null) function variable or delegate.
+public class UnassignedFunctionCallException : NullPointerException { }   // ID 51
+/// Raised when a Keyable object's hash changes while stored inside a map, hmap, set, or hset.
+public class ModifiedObjectUsedAsKeyException : Exception { }   // ID 52
+/// Raised when a type switch without default runs on a generic set value that was never assigned.
+public class UnassignedTypeException : Exception { }   // ID 53
+/// Raised when calling a global that does not rank lower than every global lock the thread currently holds.
+public class CallingGlobalDefinedAfterException : Exception { }   // ID 54
+/// Raised when a thread holding a global's read lock requests its write lock.
+public class ReadLockBecameWriteLockException : Exception { }   // ID 55
+/// Raised (silent) when text does not fit in a string1k; cut at the last whole character that fits.
+public class StringTruncatedException : Exception { }   // ID 56
+/// Raised (silent) when an r64 to r32 conversion loses precision; execution continues with the r32 value.
+public class PrecisionLostException : Exception { }   // ID 57
+/// Raised (silent; returns zero or null) when waiting on a task that is no longer running.
+public class TaskAlreadyTerminatedException : Exception { }   // ID 59
+/// Raised (silent; returns zero or null after timeout) when waiting on a task that was never started.
+public class TaskWasNotStartedException : Exception { }   // ID 60
+/// Raised when calling a method through the handle of a task that is not running.
+public class CalledANotRunningTaskException : Exception { }   // ID 61
+/// Raised when calling start() a second time on the same task.
+public class TaskAlreadyStartedException : Exception { }   // ID 62
+/// Raised when executing return! or return? in a taskRun() or lambda called directly outside a task or thread.
+public class ReturnProvidedOutsideATaskException : Exception { }   // ID 63
+/// Raised when start() is called on a thread from inside another thread.
+public class ThreadStartedByAThreadException : Exception { }   // ID 65
+/// Raised when a signal is created or accessed with a mode that conflicts with its existing registration.
+public class SignalModeMismatchException : Exception { }   // ID 66
+/// Raised when a second listener waits on an Exclusive signal.
+public class ExclusiveSignalBusyException : Exception { }   // ID 67
+/// Raised when using a signal number below 4096 not named in KnownSignals.
+public class ReservedSignalException : Exception { }   // ID 68
+/// Raised when an event name is used with a different struct than its registration.
+public class DuplicateEventNameWithDataMismatchException : Exception { }   // ID 69
+/// Raised when a wait on a task is executed by a runnable that neither owns nor borrows its handle.
+public class WaitingOnANotOwnedTaskException : Exception { }   // ID 70
+/// Raised when registering a token with a name that is already registered.
+public class TokenAlreadyRegisteredException : Exception { }   // ID 71
+/// Raised (silent; returns the type's default) when reading a generic set value as a type its current value does not convert to.
+public class IncompatibleTypeInGenericException : Exception { }   // ID 72
+/// Raised when starting a for & loop on a custom collection whose iterator does not implement writableNext().
+public class MissingWritableIteratorForCustomCollectionException : Exception { }   // ID 73
+/// Raised when writing to an array item while a readAsync operation is still filling it (reading is allowed).
+public class WritingOnALockedBufferException : Exception { }   // ID 74
+
+namespace Root.Console
+
+/// Converts value to a string if needed and prints it to stdout followed by a newline.
+public fun log(any value)
+/// Converts value to a string if needed and prints it to stderr followed by a newline.
+public fun logError(any value)
+/// Converts value to a string if needed and prints it to stdout without a trailing newline.
+public fun print(any value)
+/// Non-blocking key read (no echo, no Enter); returns the character pressed, or null if none is waiting or for non-character keys (reads next char on redirected input).
+public fun char? read()
+/// Non-blocking key read like read(), also returning KEY_* constants for arrows, Enter, Esc, Backspace, and Tab (null if none waiting or for other non-character keys).
+public fun char? readKey()
+/// Moves the console cursor to zero-based column x, row y from the top-left corner (negative values count as 0; no-op when stdout is not a console).
+public fun moveCursor(i32 x, i32 y)
+/// Waits for Enter and reads a line from stdin with echo, keeping the trailing newline if present; returns "" at end of input.
+public fun string readLine()
+/// Clears the console screen (filling with the current background color) and moves the cursor to (0, 0); no-op when stdout is not a console.
+public fun clear()
+/// Sets the foreground and background colors for subsequent console output (null resets to the terminal default; no-op when stdout is not a console).
+public fun setColors(Color? text, Color? background)
+/// Left arrow key character returned by readKey() ('←', U+2190).
+public const char KEY_LEFT
+/// Up arrow key character returned by readKey() ('↑', U+2191).
+public const char KEY_UP
+/// Right arrow key character returned by readKey() ('→', U+2192).
+public const char KEY_RIGHT
+/// Down arrow key character returned by readKey() ('↓', U+2193).
+public const char KEY_DOWN
+/// Enter key character returned by readKey() ('\n').
+public const char KEY_ENTER
+/// Escape key character returned by readKey() ('\u001B').
+public const char KEY_ESC
+/// Backspace key character returned by readKey() ('\b').
+public const char KEY_BACKSPACE
+/// Tab key character returned by readKey() ('\t').
+public const char KEY_TAB
+/// Terminal colors supported by Console.setColors().
+public enum Color { Black, Red, Green, Yellow, Blue, Magenta, Cyan, White, Gray, BrightRed, BrightGreen, BrightYellow, BrightBlue, BrightMagenta, BrightCyan, BrightWhite }
+
+namespace Root.Time
+
+/// Returns the current UTC date and time (millisecond precision; prints as ISO 8601).
+public fun date now()
+/// Returns a u64 monotonic counter with 0.1 ns resolution (never returns 0).
+public fun clock clock()
+/// Pauses execution for at least duration (numbers are milliseconds; zero, negative, or null returns immediately). Never acts as a task/thread checkpoint.
+public fun sleep(lapse duration)
+/// Pauses execution for at least duration, acting as a task/thread checkpoint to serve handle calls and cancel signals (equivalent to sleep() without import Root.Tasks).
+public fun wait(lapse duration)
+
+namespace Root.Random
+
+/// Initializes the generator (xoshiro256**) with seed so the same sequence is produced on every target.
+public fun seed(u64 seed)
+/// Returns an unbiased random integer in [min, max] (both inclusive; swaps min and max if min > max).
+public fun i64 int(i64 min, i64 max)
+/// Returns a random real in [min, max) (max excluded).
+public fun r64 realRange(r64 min, r64 max)
+/// Returns a random real in [0, 1] (1 included).
+public fun r64 real()
+
+namespace Root.Math
+
+/// Returns the non-negative square root of v (NaN if v < 0; math functions never raise exceptions).
+public fun r64 sqrt(r64 v)
+/// Returns the cube root of v.
+public fun r64 cbrt(r64 v)
+/// Returns the sine of angle v in radians.
+public fun r64 sin(r64 v)
+/// Returns the cosine of angle v in radians.
+public fun r64 cos(r64 v)
+/// Returns the tangent of angle v in radians.
+public fun r64 tan(r64 v)
+/// Returns the arcsine of v in radians (in [-pi/2, pi/2]).
+public fun r64 asin(r64 v)
+/// Returns the arcsine of v in radians (in [-pi/2, pi/2]); alias of asin().
+public fun r64 aSin(r64 v)
+/// Returns the arccosine of v in radians (in [0, pi]).
+public fun r64 acos(r64 v)
+/// Returns the arccosine of v in radians (in [0, pi]); alias of acos().
+public fun r64 aCos(r64 v)
+/// Returns the arctangent of v in radians (in [-pi/2, pi/2]).
+public fun r64 atan(r64 v)
+/// Returns the arctangent of v in radians (in [-pi/2, pi/2]); alias of atan().
+public fun r64 aTan(r64 v)
+/// Returns the hyperbolic sine of v.
+public fun r64 sinh(r64 v)
+/// Returns the hyperbolic cosine of v.
+public fun r64 cosh(r64 v)
+/// Returns the hyperbolic tangent of v.
+public fun r64 tanh(r64 v)
+/// Returns e raised to the power v (e^v).
+public fun r64 exp(r64 v)
+/// Returns the natural logarithm (base e) of v (-∞ at 0, NaN if v < 0).
+public fun r64 ln(r64 v)
+/// Returns the common logarithm (base 10) of v.
+public fun r64 log10(r64 v)
+/// Rounds v down to the largest integer <= v.
+public fun r64 floor(r64 v)
+/// Rounds v up to the smallest integer >= v.
+public fun r64 ceil(r64 v)
+/// Rounds v to the nearest integer, halves away from zero.
+public fun r64 round(r64 v)
+/// Truncates the fractional part of v, rounding toward zero.
+public fun r64 trunc(r64 v)
+/// Returns the absolute (non-negative) value of v.
+public fun r64 abs(r64 v)
+/// Returns the absolute (non-negative) value of v.
+public fun i8 abs(i8 v)
+/// Returns the absolute (non-negative) value of v.
+public fun i16 abs(i16 v)
+/// Returns the absolute (non-negative) value of v.
+public fun i32 abs(i32 v)
+/// Returns the absolute (non-negative) value of v.
+public fun i64 abs(i64 v)
+/// Returns the 4-quadrant arctangent of y / x in radians using the signs of both arguments.
+public fun r64 atan2(r64 y, r64 x)
+/// Returns the 4-quadrant arctangent of y / x in radians using the signs of both arguments; alias of atan2().
+public fun r64 aTan2(r64 y, r64 x)
+/// Raises v to the power e.
+public fun r64 pow(r64 v, r64 e)
+/// Returns the floating-point remainder of v / d.
+public fun r64 fmod(r64 v, r64 d)
+/// Returns the logarithm of x in the given base.
+public fun r64 log(r64 x, r64 base)
+/// Returns the sign of v (1 if positive, -1 if negative, 0 if zero).
+public fun r64 sign(r64 v)
+/// Returns the sign of v (1 if positive, -1 if negative, 0 if zero).
+public fun i8 sign(i8 v)
+/// Returns the sign of v (1 if positive, -1 if negative, 0 if zero).
+public fun i16 sign(i16 v)
+/// Returns the sign of v (1 if positive, -1 if negative, 0 if zero).
+public fun i32 sign(i32 v)
+/// Returns the sign of v (1 if positive, -1 if negative, 0 if zero).
+public fun i64 sign(i64 v)
+/// Clamps v to [min, max] (NaN stays NaN; undefined if min > max).
+public fun r64 clamp(r64 v, r64 min, r64 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun i8 clamp(i8 v, i8 min, i8 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun i16 clamp(i16 v, i16 min, i16 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun i32 clamp(i32 v, i32 min, i32 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun i64 clamp(i64 v, i64 min, i64 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun u8 clamp(u8 v, u8 min, u8 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun u16 clamp(u16 v, u16 min, u16 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun u32 clamp(u32 v, u32 min, u32 max)
+/// Clamps v to [min, max] (undefined if min > max).
+public fun u64 clamp(u64 v, u64 min, u64 max)
+/// Linearly interpolates between a and b by factor t (0.0 to 1.0).
+public fun r64 lerp(r64 a, r64 b, r64 t)
+/// Returns the interpolation factor t for value v between a and b.
+public fun r64 inverseLerp(r64 a, r64 b, r64 v)
+/// Returns the smallest of two or more arguments (NaN if any argument is NaN).
+public fun r64 min(r64 v...)
+/// Returns the smallest of two or more arguments.
+public fun i8 min(i8 v...)
+/// Returns the smallest of two or more arguments.
+public fun i16 min(i16 v...)
+/// Returns the smallest of two or more arguments.
+public fun i32 min(i32 v...)
+/// Returns the smallest of two or more arguments.
+public fun i64 min(i64 v...)
+/// Returns the smallest of two or more arguments.
+public fun u8 min(u8 v...)
+/// Returns the smallest of two or more arguments.
+public fun u16 min(u16 v...)
+/// Returns the smallest of two or more arguments.
+public fun u32 min(u32 v...)
+/// Returns the smallest of two or more arguments.
+public fun u64 min(u64 v...)
+/// Returns the largest of two or more arguments (NaN if any argument is NaN).
+public fun r64 max(r64 v...)
+/// Returns the largest of two or more arguments.
+public fun i8 max(i8 v...)
+/// Returns the largest of two or more arguments.
+public fun i16 max(i16 v...)
+/// Returns the largest of two or more arguments.
+public fun i32 max(i32 v...)
+/// Returns the largest of two or more arguments.
+public fun i64 max(i64 v...)
+/// Returns the largest of two or more arguments.
+public fun u8 max(u8 v...)
+/// Returns the largest of two or more arguments.
+public fun u16 max(u16 v...)
+/// Returns the largest of two or more arguments.
+public fun u32 max(u32 v...)
+/// Returns the largest of two or more arguments.
+public fun u64 max(u64 v...)
+/// Returns the Euclidean norm sqrt(sum(v_i^2)) of its arguments.
+public fun r64 hypot(r64 v...)
+/// Mathematical constant Pi (approx. 3.141592653589793).
+public const r64 PI
+/// Mathematical constant Pi / 2 (approx. 1.5707963267948966).
+public const r64 PI_HALF
+/// Mathematical constant 2 * Pi (approx. 6.283185307179586).
+public const r64 PI2
+/// Euler's number e (approx. 2.718281828459045).
+public const r64 E
+/// Square root of 2 (approx. 1.4142135623730951).
+public const r64 SQRT2
+/// Conversion factor from radians to degrees (180 / Pi).
+public const r64 R2D
+/// Conversion factor from degrees to radians (Pi / 180).
+public const r64 D2R
+
+// 32-bit (r32) math functions and constants, equivalent to Mathf in other languages.
+namespace Root.Math32
+
+/// Returns the non-negative square root of v (32-bit r32, like Mathf; NaN if v < 0; never raises exceptions).
+public fun r32 sqrt(r32 v)
+/// Returns the cube root of v (32-bit r32, like Mathf).
+public fun r32 cbrt(r32 v)
+/// Returns the sine of angle v in radians (32-bit r32, like Mathf).
+public fun r32 sin(r32 v)
+/// Returns the cosine of angle v in radians (32-bit r32, like Mathf).
+public fun r32 cos(r32 v)
+/// Returns the tangent of angle v in radians (32-bit r32, like Mathf).
+public fun r32 tan(r32 v)
+/// Returns the arcsine of v in radians in [-pi/2, pi/2] (32-bit r32, like Mathf).
+public fun r32 asin(r32 v)
+/// Returns the arcsine of v in radians in [-pi/2, pi/2]; alias of asin() (32-bit r32, like Mathf).
+public fun r32 aSin(r32 v)
+/// Returns the arccosine of v in radians in [0, pi] (32-bit r32, like Mathf).
+public fun r32 acos(r32 v)
+/// Returns the arccosine of v in radians in [0, pi]; alias of acos() (32-bit r32, like Mathf).
+public fun r32 aCos(r32 v)
+/// Returns the arctangent of v in radians in [-pi/2, pi/2] (32-bit r32, like Mathf).
+public fun r32 atan(r32 v)
+/// Returns the arctangent of v in radians in [-pi/2, pi/2]; alias of atan() (32-bit r32, like Mathf).
+public fun r32 aTan(r32 v)
+/// Returns the hyperbolic sine of v (32-bit r32, like Mathf).
+public fun r32 sinh(r32 v)
+/// Returns the hyperbolic cosine of v (32-bit r32, like Mathf).
+public fun r32 cosh(r32 v)
+/// Returns the hyperbolic tangent of v (32-bit r32, like Mathf).
+public fun r32 tanh(r32 v)
+/// Returns e raised to the power v (e^v) (32-bit r32, like Mathf).
+public fun r32 exp(r32 v)
+/// Returns the natural logarithm (base e) of v (-∞ at 0, NaN if v < 0) (32-bit r32, like Mathf).
+public fun r32 ln(r32 v)
+/// Returns the common logarithm (base 10) of v (32-bit r32, like Mathf).
+public fun r32 log10(r32 v)
+/// Rounds v down to the largest integer <= v (32-bit r32, like Mathf).
+public fun r32 floor(r32 v)
+/// Rounds v up to the smallest integer >= v (32-bit r32, like Mathf).
+public fun r32 ceil(r32 v)
+/// Rounds v to the nearest integer, halves away from zero (32-bit r32, like Mathf).
+public fun r32 round(r32 v)
+/// Truncates the fractional part of v, rounding toward zero (32-bit r32, like Mathf).
+public fun r32 trunc(r32 v)
+/// Returns the absolute (non-negative) value of v (32-bit r32, like Mathf).
+public fun r32 abs(r32 v)
+/// Returns the 4-quadrant arctangent of y / x in radians using the signs of both arguments (32-bit r32, like Mathf).
+public fun r32 atan2(r32 y, r32 x)
+/// Returns the 4-quadrant arctangent of y / x in radians using the signs of both arguments; alias of atan2() (32-bit r32, like Mathf).
+public fun r32 aTan2(r32 y, r32 x)
+/// Raises v to the power e (32-bit r32, like Mathf).
+public fun r32 pow(r32 v, r32 e)
+/// Returns the floating-point remainder of v / d (32-bit r32, like Mathf).
+public fun r32 fmod(r32 v, r32 d)
+/// Returns the logarithm of x in the given base (32-bit r32, like Mathf).
+public fun r32 log(r32 x, r32 base)
+/// Returns the sign of v (1 if positive, -1 if negative, 0 if zero) (32-bit r32, like Mathf).
+public fun r32 sign(r32 v)
+/// Clamps v to [min, max] (NaN stays NaN; undefined if min > max) (32-bit r32, like Mathf).
+public fun r32 clamp(r32 v, r32 min, r32 max)
+/// Linearly interpolates between a and b by factor t (0.0 to 1.0) (32-bit r32, like Mathf).
+public fun r32 lerp(r32 a, r32 b, r32 t)
+/// Returns the interpolation factor t for value v between a and b (32-bit r32, like Mathf).
+public fun r32 inverseLerp(r32 a, r32 b, r32 v)
+/// Returns the smallest of two or more arguments (NaN if any argument is NaN) (32-bit r32, like Mathf).
+public fun r32 min(r32 v...)
+/// Returns the largest of two or more arguments (NaN if any argument is NaN) (32-bit r32, like Mathf).
+public fun r32 max(r32 v...)
+/// Returns the Euclidean norm sqrt(sum(v_i^2)) of its arguments (32-bit r32, like Mathf).
+public fun r32 hypot(r32 v...)
+/// Mathematical constant Pi as r32 (approx. 3.1415927).
+public const r32 PI
+/// Mathematical constant Pi / 2 as r32 (approx. 1.5707964).
+public const r32 PI_HALF
+/// Mathematical constant 2 * Pi as r32 (approx. 6.2831855).
+public const r32 PI2
+/// Euler's number e as r32 (approx. 2.7182817).
+public const r32 E
+/// Square root of 2 as r32 (approx. 1.4142135).
+public const r32 SQRT2
+/// Conversion factor from radians to degrees (180 / Pi) as r32.
+public const r32 R2D
+/// Conversion factor from degrees to radians (Pi / 180) as r32.
+public const r32 D2R
+
+namespace Root.Alignment
+
+/// Returns the required memory alignment in bytes for type T.
+public fun u64 type<T>()
+/// Default alignment in bytes for the target architecture.
+public const u64 arch
+/// CPU cache line size in bytes for the target architecture.
+public const u64 cache
+/// Returns true if pointer p is aligned to Root.Alignment.arch.
+public fun bool isAligned(pointer p)
+/// Returns true if pointer p is aligned for type T (Root.Alignment.type<T>()).
+public fun bool isAligned<T>(pointer p)
+/// Returns true if pointer p is aligned to a CPU cache line boundary (Root.Alignment.cache).
+public fun bool isAlignedCache(pointer p)
+
+namespace Root.ExecProcess
+
+/// Result returned by ExecProcess.run(), holding exit status, captured output, timeout state, and any startup error.
+public class RunResult(int code, string outputText, string errorText, bool stopped, Exception failure) {
+  /// Exit code of the process (-1 if it failed to start or timed out; 128 + signal on Linux/macOS when killed by a signal).
+  public readonly int exitCode
+  /// Captured standard output as UTF-8 text.
+  public readonly string output
+  /// Captured standard error as UTF-8 text.
+  public readonly string errors
+  /// True if the process was killed because it exceeded the timeout.
+  public readonly bool timedOut
+  /// Startup failure exception (FileNotFoundException, InvalidFileAccessException, FullPathNotFoundException, or GenericIOErrorException), or null if the process started.
+  public readonly Exception error
+}
+
+/// Runs external programs and waits for them to complete.
+public class ExecProcess {
+  /// Runs program (searched in PATH if no folder; no shell expansion), writes input to stdin, waits up to timeout (ms, or null for no limit), and returns captured output.
+  /// Never throws on startup failure; sets RunResult.error instead.
+  public static fun ->RunResult run(string program, arr<string> args = [], string workDir = "", string input = "", lapse timeout = null)
+  /// Runs program attached to the current console (inheriting stdin/stdout/stderr; nothing captured), waits for exit, and returns its exit code.
+  /// Raises FileNotFoundException, InvalidFileAccessException, FullPathNotFoundException, or GenericIOErrorException if it fails to start.
+  public static fun int exec(string program, arr<string> args = [], string workDir = "")
+}
+
+/// Returns the value of environment variable name, or "" if it does not exist (case-insensitive on Windows).
+public fun string getEnv(string name)
+
+namespace Root.IO
+
+/// Options for File.delete() (None and All are built in; combine flags with |).
+public bitfield8 DeleteOptions { Recursive: 0, ForceDelete: 1 }
+
+/// Controls whether copy/move operations overwrite existing destination files.
+public enum OverwriteOptions { None, Overwrite }
+
+/// Filters which filesystem entries File.getAllFiles() returns.
+public enum FileSystemObjectsType { Files, Dirs, Both }
+
+/// Controls how File.writeAll() and File.writeAllText() handle missing or existing files.
+public enum FileWriteMode { CreateOnly, ReplaceOnly, CreateReplace, AppendOnly, CreateAppend }
+
+/// Controls read or write access and sharing for streams (None disables that direction).
+public enum StreamReadWriteAccessMode { None, Exclusive, Shared }
+
+/// Controls how opening a stream handles missing or existing files.
+public enum StreamOpenMode { OpenExisting, CreateOrOpen, CreateIfMissing, CreateOrTruncate, TruncateExisting, CreateOrAppend, AppendExisting }
+
+/// Reference position used by Stream.seek().
+public enum StreamSeekOrigin { Begin, CurrentPosition, End }
+
+/// Result returned when checking whether a filesystem item exists.
+public enum ExistResult { None, Exists, AccessDenied, Unknown }
+
+/// Returns the program's current working directory as a File.
+public fun ->File getCurrentDir()
+/// Changes the current working directory; raises FileNotFoundException if missing, InvalidPathException if a file, or InvalidFileAccessException if access is denied.
+public fun setCurrentDir(string path)
+/// Changes the current working directory; raises FileNotFoundException if missing, InvalidPathException if a file, or InvalidFileAccessException if access is denied.
+public fun setCurrentDir(File directory)
+/// Returns the absolute normalized path (resolves relative paths and removes . and ..; item need not exist).
+public fun ->string getFullPath(string path)
+/// Returns the relative path from directory from to to ("." if equal, or absolute to if on different drives).
+public fun ->string getRelativePath(string from, string to)
+
+/// Refers to a file or directory path (normalized with '/' separators); does not open anything on disk.
+/// Raises InvalidPathException if path contains illegal characters.
+public class File(string path) {
+  /// Normalizes a path string (converting separators to '/' and resolving path syntax).
+  public static fun ->string fixPath(string path)
+  /// Checks the filesystem status of path and returns a status code.
+  public static fun u64 check(string path)
+  /// Normalized path of this file or directory.
+  public readonly string path
+  /// Name of the file or directory.
+  public readonly string name
+  /// File extension without the leading dot.
+  public readonly string extension
+  /// Containing parent directory as a File.
+  public readonly File parent
+  /// True if this item is a directory.
+  public readonly bool isDirectory
+  /// True if this item is a file.
+  public readonly bool isFile
+  /// Size of the file in bytes (0 if missing; raises silent FileAccessException and returns 0 if inaccessible).
+  public readonly u64 size
+  /// Creation date in UTC (null if missing; raises silent FileAccessException and returns null if inaccessible).
+  public readonly date created
+  /// Last modification date in UTC (null if missing; raises silent FileAccessException and returns null if inaccessible).
+  public readonly date modified
+  /// Last access date in UTC (null if missing; raises silent FileAccessException and returns null if inaccessible).
+  public readonly date accessed
+  /// True if the item is read-only (false if missing; raises silent FileAccessException and returns false if inaccessible).
+  public readonly bool isReadOnly
+  /// Returns true if the file or directory exists (raises silent FileAccessException and returns false if inaccessible).
+  public static fun bool exists(string path)
+  /// Deletes a file or directory and returns true if deleted (false if missing; non-empty directory without Recursive raises silent DirectoryNotEmptyException and returns false).
+  public static fun bool delete(string path, Root.IO.DeleteOptions options = Root.IO.DeleteOptions.NONE)
+  /// Copies a file or directory (merging existing directories) to to and returns the target File, or null if skipped with OverwriteOptions.None (silent FileNameAlreadyExistsException).
+  /// Raises FileNotFoundException if from is missing, or InvalidFileAccessException on access failure.
+  public static fun ->File copy(string from, string to, Root.IO.OverwriteOptions options = Root.IO.OverwriteOptions.None)
+  /// Moves a file or directory (merging existing directories) to to and returns the target File, or null if skipped with OverwriteOptions.None (silent FileNameAlreadyExistsException).
+  /// Raises FileNotFoundException if from is missing, or InvalidFileAccessException on access failure.
+  public static fun ->File move(string from, string to, Root.IO.OverwriteOptions options = Root.IO.OverwriteOptions.None)
+  /// Creates the directory at path and returns it (raises InvalidPathException if a parent is missing, or silent FileNameAlreadyExistsException and returns existing directory if it already exists).
+  public static fun ->File createDirectory(string path)
+  /// Lists matching items in directory path in no defined order (match supports * and ?, case-insensitive).
+  /// Empty path raises InvalidPathException; missing path raises FileNotFoundException.
+  public static fun ->arr<File> getAllFiles(string path, bool recursive = false, Root.IO.FileSystemObjectsType itemType = Root.IO.FileSystemObjectsType.Files, string match = "*")
+  /// Returns a File for a temporary file (not auto-deleted; use atEnd if cleanup is needed).
+  public static fun ->File getTempFile()
+  /// Returns the full path of a temporary file without creating it on disk.
+  public static fun ->string getTempFileName()
+  /// Returns the path of the system temporary directory.
+  public static fun ->string getTempDir()
+  /// Joins two path segments into a normalized path string.
+  public static fun ->string combinePaths(string path1, string path2)
+  /// Returns the program's current working directory as a File.
+  public static fun ->File getCurrentDir()
+  /// Changes the current working directory; raises FileNotFoundException if missing, InvalidPathException if a file, or InvalidFileAccessException if access is denied.
+  public static fun setCurrentDir(string path)
+  /// Changes the current working directory; raises FileNotFoundException if missing, InvalidPathException if a file, or InvalidFileAccessException if access is denied.
+  public static fun setCurrentDir(File directory)
+  /// Returns the absolute normalized path (resolves relative paths and removes . and ..; item need not exist).
+  public static fun ->string getFullPath(string path)
+  /// Returns the relative path from directory from to to ("." if equal, or absolute to if on different drives).
+  public static fun ->string getRelativePath(string from, string to)
+  /// Returns true if this file or directory exists (raises silent FileAccessException and returns false if inaccessible).
+  public fun bool exists()
+  /// Deletes this file or directory and returns true if deleted (false if missing; non-empty directory without Recursive raises silent DirectoryNotEmptyException and returns false).
+  public fun bool delete(Root.IO.DeleteOptions options = Root.IO.DeleteOptions.NONE)
+  /// Copies this file or directory to to and returns the target File, or null if skipped with OverwriteOptions.None (silent FileNameAlreadyExistsException).
+  public fun ->File copyTo(string to, Root.IO.OverwriteOptions options = Root.IO.OverwriteOptions.None)
+  /// Moves this file or directory to to and returns the target File, or null if skipped with OverwriteOptions.None (silent FileNameAlreadyExistsException).
+  public fun ->File moveTo(string to, Root.IO.OverwriteOptions options = Root.IO.OverwriteOptions.None)
+  /// Creates the directory for this path and returns it (raises InvalidPathException if a parent is missing, or silent FileNameAlreadyExistsException if it already exists).
+  public fun ->File createDirectory()
+  /// Lists matching items in this directory in no defined order (match supports * and ?, case-insensitive).
+  public fun ->arr<File> getAllFiles(bool recursive = false, Root.IO.FileSystemObjectsType itemType = Root.IO.FileSystemObjectsType.Files, string match = "*")
+  /// Reads the entire file as an array of bytes (raises FileNotFoundException if missing, InvalidFileAccessException on access failure).
+  public fun arr<u8> readAll()
+  /// Reads the entire file as text decoded with encoding (raises FileNotFoundException if missing, InvalidFileAccessException on access failure).
+  public fun ->string readAllText(String.StringEncoding encoding = String.StringEncoding.UTF8)
+  /// Writes buffer to this file according to mode (raises FullPathNotFoundException if parent is missing, FileNotFoundException or FileAlreadyExistsException per mode).
+  public fun writeAll(arr<u8> buffer, Root.IO.FileWriteMode mode = Root.IO.FileWriteMode.CreateReplace)
+  /// Opens a FileStream on path with the given read, write, and open modes; returns null and raises an exception on failure.
+  public static fun ->FileStream open(string path, Root.IO.StreamReadWriteAccessMode readMode, Root.IO.StreamReadWriteAccessMode writeMode, Root.IO.StreamOpenMode openMode)
+  /// Opens a FileStream on this file with the given read, write, and open modes; returns null and raises an exception on failure.
+  public fun ->FileStream open(Root.IO.StreamReadWriteAccessMode readMode, Root.IO.StreamReadWriteAccessMode writeMode, Root.IO.StreamOpenMode openMode)
+  /// Writes text in encoding to this file according to mode (raises FullPathNotFoundException if parent is missing, FileNotFoundException or FileAlreadyExistsException per mode).
+  public fun writeAllText(string text, String.StringEncoding encoding = String.StringEncoding.UTF8, Root.IO.FileWriteMode mode = Root.IO.FileWriteMode.CreateReplace)
+}
+
+/// Base class for binary streams. Automatically closes when its owner ends (or earlier via close() / is atEnd.).
+public class Stream {
+  /// Read access and sharing mode set when the stream was opened (cannot be changed).
+  public readonly Root.IO.StreamReadWriteAccessMode readMode
+  /// Write access and sharing mode set when the stream was opened (cannot be changed).
+  public readonly Root.IO.StreamReadWriteAccessMode writeMode
+  /// Open mode set when the stream was opened (cannot be changed).
+  public readonly Root.IO.StreamOpenMode openMode
+  /// True if the stream currently supports reading.
+  public readonly bool canRead
+  /// True if the stream currently supports writing.
+  public readonly bool canWrite
+  /// True if the stream supports seeking.
+  public readonly bool canSeek
+  /// True if the stream can report its length.
+  public readonly bool hasLength
+  /// Current byte position (always available; grows as data arrives on non-seekable streams).
+  public readonly u64 position
+  /// Total length of the stream in bytes, or 0 if hasLength is false.
+  public readonly u64 length
+  /// Reads up to length bytes into buffer (or view) starting at start, waiting for readAtLeast bytes (0 returns what is available now, possibly 0).
+  /// Returns the number of bytes read, 0 on timeout (silent), or null at end of stream.
+  public fun u64? read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0)
+  /// Non-blocking read (requires import Root.Tasks); locks buffer for writing until the promise fires (WritingOnALockedBufferException if written).
+  /// Fires with the number of bytes read once at least readAtLeast bytes arrive (0 fires immediately), null at end of stream, or fails with GenericIOErrorException.
+  public fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1)
+  /// Writes up to length bytes from buffer (or view) starting at start (writeAtLeast = 0 writes what is possible); returns the number of bytes written.
+  public fun u64 write(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 writeAtLeast = 0)
+  /// Reads and returns one byte, or null at end of stream.
+  public fun u8? readByte()
+  /// Writes one byte; returns true if it was written.
+  public fun bool writeByte(u8 value)
+  /// Moves the stream position relative to origin (when canSeek is true) and returns the new absolute position.
+  /// Raises SeekNotSupportedByStreamException if unseekable, or silent SeekBeforeBeginException (clamping to 0) if before start.
+  public fun u64 seek(i64 position, Root.IO.StreamSeekOrigin origin)
+  /// Flushes buffered data to the OS; when forcePhysical is true, also requests a physical device sync.
+  public fun flush(bool forcePhysical = false)
+  /// Closes the stream (subsequent close() calls do nothing; using the stream afterward raises AccessToAClosedStreamException).
+  public fun close()
+}
+
+/// Binary stream over a file on disk; returns null and raises a file/stream exception if opening fails.
+/// Automatically closes when its owner ends (or earlier via close() / is atEnd.).
+public class FileStream(string path, Root.IO.StreamReadWriteAccessMode readMode, Root.IO.StreamReadWriteAccessMode writeMode, Root.IO.StreamOpenMode openMode) : Stream {
+  /// Read access and sharing mode set when the file was opened (cannot be changed).
+  public readonly Root.IO.StreamReadWriteAccessMode readMode
+  /// Write access and sharing mode set when the file was opened (cannot be changed).
+  public readonly Root.IO.StreamReadWriteAccessMode writeMode
+  /// Open mode set when the file was opened (cannot be changed).
+  public readonly Root.IO.StreamOpenMode openMode
+  /// True while open and readMode is not None.
+  public readonly bool canRead
+  /// True while open and writeMode is not None.
+  public readonly bool canWrite
+  /// Always true while open (file streams support seeking).
+  public readonly bool canSeek
+  /// Always true while open (file streams report their length).
+  public readonly bool hasLength
+  /// Current byte position in the file.
+  public readonly u64 position
+  /// Current size of the file in bytes.
+  public readonly u64 length
+  /// Reads up to length bytes from the file into buffer (or view) starting at start, waiting for readAtLeast bytes (0 returns what is available now).
+  /// Returns the number of bytes read, 0 on timeout (silent), or null at end of file.
+  public fun u64? read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0)
+  /// Non-blocking file read (requires import Root.Tasks); locks buffer for writing until the promise fires (WritingOnALockedBufferException if written).
+  /// Fires with the number of bytes read once at least readAtLeast bytes arrive (0 fires immediately), null at end of file, or fails with GenericIOErrorException.
+  public fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1)
+  /// Writes up to length bytes from buffer (or view) starting at start to the file (writeAtLeast = 0 writes what is possible); returns the number of bytes written.
+  public fun u64 write(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 writeAtLeast = 0)
+  /// Reads and returns one byte from the file, or null at end of file.
+  public fun u8? readByte()
+  /// Writes one byte to the file; returns true if it was written.
+  public fun bool writeByte(u8 value)
+  /// Moves the file position relative to origin and returns the new absolute position (seeking past the end is allowed; silent SeekBeforeBeginException clamps to 0).
+  public fun u64 seek(i64 position, Root.IO.StreamSeekOrigin origin)
+  /// Flushes buffered writes to the OS; when forcePhysical is true, also requests a physical device sync.
+  public fun flush(bool forcePhysical = false)
+  /// Flushes and closes the file stream (subsequent close() calls do nothing; using it afterward raises AccessToAClosedStreamException).
+  public fun close()
+}
+
+/// The standard input and output as one stream, in binary mode: no byte is changed (on Windows \n is not turned into \r\n and \r is not dropped).
+/// Closing it leaves standard input and output open; Console.log writes to the same output (in binary mode), and mixing the two interleaves their bytes.
+public class ConsoleStream : Stream {
+  /// Opens the standard input for reading and the standard output for writing in binary mode.
+  public ConsoleStream()
+  /// Always Shared.
+  public readonly Root.IO.StreamReadWriteAccessMode readMode
+  /// Always Shared.
+  public readonly Root.IO.StreamReadWriteAccessMode writeMode
+  /// True until the stream is closed.
+  public readonly bool canRead
+  /// True until the stream is closed.
+  public readonly bool canWrite
+  /// Always false: the console cannot seek.
+  public readonly bool canSeek
+  /// Always false: the console has no length.
+  public readonly bool hasLength
+  /// Number of bytes read from standard input.
+  public readonly u64 position
+  /// Always 0.
+  public readonly u64 length
+  /// Reads standard input; waits until at least one byte arrives (or readAtLeast bytes, when larger) and returns the number of bytes read up to length, or null at end of input.
+  public fun u64? read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0)
+  /// Reads standard input without blocking (requires import Root.Tasks); locks buffer for writing until the promise fires.
+  /// Fires with the number of bytes read once at least readAtLeast bytes arrive (0 fires immediately), null at end of input, or fails with GenericIOErrorException.
+  public fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1)
+  /// Writes up to length bytes from buffer (or view) starting at start to standard output (writeAtLeast = 0 writes what is possible); returns the number of bytes written.
+  public fun u64 write(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 writeAtLeast = 0)
+  /// Reads one byte from standard input, waiting for it; returns null at end of input.
+  public fun u8? readByte()
+  /// Writes one byte to standard output; returns true if it was written.
+  public fun bool writeByte(u8 value)
+  /// Not supported: raises SeekNotSupportedByStreamException.
+  public fun u64 seek(i64 position, Root.IO.StreamSeekOrigin origin)
+  /// Flushes buffered standard output bytes immediately; forcePhysical has no additional effect.
+  public fun flush(bool forcePhysical = false)
+  /// Flushes standard output and closes the stream; standard input and output stay open for Console. A second close() does nothing.
+  public fun close()
+}
+
+/// Trait applicable to streams to provide text reading and writing methods (not yet defined).
+public trait TextStream { }
+
+namespace Root.Tasks
+
+/// Execution state of a Runnable (Task, Thread, or Process).
+public enum RunStatus { Ready, Running, Completed, Failed, Killed }
+
+/// Kind of execution unit represented by a Runnable.
+public enum RunKind { Process, Task, Thread }
+
+/// Handle to an isolated task running a class's taskRun() in its own memory space (created via Task(MyClass, args..., timeout:, linked:)).
+/// Cannot be cloned; only the owner (or a & borrower) can wait on it.
+public class Task {
+  /// Starts taskRun() and returns this handle (optional timeout overrides the constructor's blocking return/return! timeout).
+  /// Raises TaskAlreadyStartedException if called more than once.
+  public fun &Task start(lapse timeout = null)
+  /// Current execution state of the task.
+  public readonly RunStatus status
+  /// Always RunKind.Task.
+  public readonly RunKind kind
+  /// Name of the task's class.
+  public readonly string name
+  /// True if linked to its parent runnable (soft-killed when parent ends); false if linked to the main program.
+  public readonly bool linked
+  /// Timestamp when start() was called, or null before starting.
+  public readonly date startTime
+  /// Sends the cooperative cancel signal (KnownSignals.Cancel) to this task and its descendants level-by-level, waiting up to timeout.
+  /// Returns true if all ended within timeout, false otherwise (never escalates to hardKill()).
+  unrestricted fun bool kill(lapse timeout)
+}
+
+/// Handle to a lightweight function or lambda running in parallel within its parent task's memory space (created via Thread(fn, args..., timeout:)).
+/// The handle cannot leave its parent task; only the parent can wait on it.
+public class Thread {
+  /// Starts the thread function and returns this handle (optional timeout overrides the constructor's blocking return/return! timeout).
+  /// Raises TaskAlreadyStartedException if already started, or ThreadStartedByAThreadException if started from inside another thread.
+  public fun &Thread start(lapse timeout = null)
+  /// Current execution state of the thread.
+  public readonly RunStatus status
+  /// Always RunKind.Thread.
+  public readonly RunKind kind
+  /// Name of the thread function (or signature for a lambda).
+  public readonly string name
+  /// Timestamp when start() was called, or null before starting.
+  public readonly date startTime
+  /// Sends the cooperative cancel signal (KnownSignals.Cancel) to the thread and waits up to timeout; returns true if it ended cleanly.
+  unrestricted fun bool kill(lapse timeout)
+}
+
+/// Delivery mode for a Signal: Broadcast (all waiters), Exclusive (one waiter), Single (one FIFO waiter), or ExclusiveSafe (one waiter, never lost).
+public enum SignalMode { Broadcast, Exclusive, Single, ExclusiveSafe }
+
+/// Reserved runtime signal numbers (below 4096).
+public enum KnownSignals { Cancel: 666 }
+
+/// Payload-free alert identified globally by string name or unsigned number (>= 4096 for custom numeric signals; < 4096 reserved for KnownSignals).
+/// == compares signal identity rather than object references.
+public class Signal {
+  /// Gets or registers a Single-mode signal identified by name (raises SignalModeMismatchException if already registered with another mode).
+  public Signal(string name)
+  /// Gets or registers a Single-mode signal identified by number (>= 4096; raises ReservedSignalException if < 4096, or SignalModeMismatchException on conflict).
+  public Signal(uns number)
+  /// Gets or registers a signal with the specified mode and string name (raises SignalModeMismatchException on conflict).
+  public Signal(SignalMode mode, string name)
+  /// Gets or registers a signal with the specified mode and number (>= 4096; raises ReservedSignalException if < 4096, or SignalModeMismatchException on conflict).
+  public Signal(SignalMode mode, uns number)
+  /// Creates a handle to a reserved runtime signal (such as KnownSignals.Cancel).
+  public Signal(KnownSignals known)
+  /// Fires this signal (waking waiters according to mode; lost if nobody is waiting, except ExclusiveSafe).
+  unrestricted fun send()
+  /// Gets or registers a Single-mode signal by name and immediately fires it (raises SignalModeMismatchException on mode conflict).
+  public static fun send(string name)
+  /// Gets or registers a Single-mode signal by number (>= 4096) and immediately fires it (raises ReservedSignalException if < 4096, or SignalModeMismatchException on conflict).
+  public static fun send(uns number)
+  /// Gets or registers a signal with mode and name and immediately fires it (raises SignalModeMismatchException on mode conflict).
+  public static fun send(SignalMode mode, string name)
+  /// Gets or registers a signal with mode and number (>= 4096) and immediately fires it (raises ReservedSignalException if < 4096, or SignalModeMismatchException on conflict).
+  public static fun send(SignalMode mode, uns number)
+  /// Returns the existing signal registered for name with mode, or null if not registered (raises SignalModeMismatchException if registered with a different mode).
+  public static fun Signal tryGet(SignalMode mode, string name)
+  /// Returns the existing signal registered for number with mode, or null if not registered (raises SignalModeMismatchException if registered with a different mode).
+  public static fun Signal tryGet(SignalMode mode, uns number)
+  /// Delivery mode of this signal.
+  public readonly SignalMode mode
+  /// String name of this signal, or "" if created with a number.
+  public readonly string name
+  /// Numeric identifier of this signal, or null if created with a string name.
+  public readonly uns? number
+}
+
+/// Waitable group of Signals (cannot hold Tokens and cannot be sent directly); waiting on it yields the first member Signal that fires, or null on timeout.
+public class SignalGroup(->arr<Signal> members) {
+}
+
+/// Counting waitable for producer/consumer work: produce() adds tokens and each wait consumes one in FIFO order without loss.
+/// Names without '.' are prefixed with the file's namespace; cannot be placed in a SignalGroup or sent via runnable.signal().
+public class Token {
+  /// Finds a Token by name (if not registered yet, produce() and waits are skipped until register() is called).
+  public Token(string name)
+  /// Creates and registers a Token owned by the calling runnable (freed when the owner ends); raises TokenAlreadyRegisteredException if already registered.
+  public static fun ->Token register(string name)
+  /// Adds n tokens (0 does nothing; skipped if unregistered), waking waiting runnables in FIFO order (one token per waiter).
+  unrestricted fun produce(uns n = 1)
+  /// Number of unconsumed tokens currently available (excludes tokens already handed to an active wait).
+  public readonly uns count
+  /// Full resolved name of the token.
+  public readonly string name
+}
+
+/// Retention mode for an Event: Volatile drops events when no waiter is registered; Static queues them for future waiters.
+public enum EventMode { Volatile, Static }
+
+/// Overflow policy when a Static event queue is full (keep limit reached with no already-processed event to evict).
+public enum EventQueueFullMode { DiscardNewest, DiscardOldest, BlockSender }
+
+/// In-process waitable carrying a read-only struct payload (Event<T>), identified by string name (names without '.' get the file's namespace).
+/// Waiters receive events in FIFO order; inside the wait block, processed, setProcessed(), and stopPropagation() control propagation.
+public class Event {
+  /// Full resolved name of the event.
+  public readonly string name
+}

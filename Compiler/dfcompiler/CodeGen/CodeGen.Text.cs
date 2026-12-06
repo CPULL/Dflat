@@ -500,8 +500,8 @@ public sealed partial class CodeGen {
     // Root.IO.File (spec 17.6.3) is a class written in Dflat (IoPrelude); it needs the string encodings and some Root.IO enums
     var userTypes = program.Children.Where(child => child.Kind is "Class" or "Trait" or "Enum").Select(child => child.Text).ToHashSet();
     // Stream and FileStream (spec 6.8) use File for its exception check and add File.open
-    bool usesStreams = !userTypes.Contains("FileStream")
-      && Mentions(program, node => node.Text is "FileStream" or "Stream" or "open");
+    bool usesStreams = !userTypes.Contains("FileStream") && !userTypes.Contains("ConsoleStream")
+      && Mentions(program, node => node.Text is "FileStream" or "ConsoleStream" or "Stream" or "open");
     bool usesFile = !userTypes.Contains("File")
       && (usesStreams || Mentions(program, node => node.Text == "File" || (node.Kind == "Member" && node.Text is string member && (member == "File" || IoPathFunctions.Contains(member)))));
     var fileEnums = new HashSet<string> { "DeleteOptions", "OverwriteOptions", "FileSystemObjectsType", "FileWriteMode" };
@@ -533,7 +533,8 @@ public sealed partial class CodeGen {
       bool readAsync = promises;
       source.AppendLine(IoStreamPrelude
         .Replace("//READ-ASYNC-BASE", readAsync ? IoReadAsyncBase : "")
-        .Replace("//READ-ASYNC", readAsync ? IoReadAsync : ""));
+        .Replace("//READ-ASYNC", readAsync ? IoReadAsync : "")
+        .Replace("//ASYNC-CONSOLE", readAsync ? IoConsoleReadAsync : ""));
     }
     // Root.ExecProcess (stdlib 7): RunResult and the run and exec functions are a class written in Dflat (ExecPrelude)
     if (!userTypes.Contains("ExecProcess") && !userTypes.Contains("RunResult")

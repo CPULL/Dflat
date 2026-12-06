@@ -11,6 +11,7 @@ public static class RuntimeIO {
 #include <errno.h>
 #ifdef _WIN32
 #include <io.h>
+#include <fcntl.h>
 typedef wchar_t df_ochar;
 #else
 #include <dirent.h>
@@ -1047,8 +1048,9 @@ static bool df_io_write_all_text(df_string path, df_string text, int32_t encodin
 #define DF_FTELL ftello
 #endif
 
-/* last: 0 none, 1 read, 2 write; pending: the async reads not done yet (RuntimeIoAsync, with DF_TASKS) */
-typedef struct { FILE* f; int last; int64_t pending; } df_io_stream;
+/* last: 0 none, 1 read, 2 write; pending: the async reads not done yet (RuntimeIoAsync, with DF_TASKS);
+   fd: the descriptor a console input reads with (-1 for a file and the console output); count: the bytes the console input read */
+typedef struct { FILE* f; int last; int64_t pending; int fd; uint64_t count; } df_io_stream;
 
 /* C needs a seek between a read and a write on the same file */
 static void df_io_direction(df_io_stream* s, int op) {
@@ -1090,7 +1092,50 @@ static uint64_t df_io_stream_open(df_string path, int32_t readMode, int32_t writ
   s->f = f;
   s->last = 0;
   s->pending = 0;
+  s->fd = -1;
+  s->count = 0;
   return (uint64_t)(uintptr_t)s;
+}
+
+/* ConsoleStream (6.8.6): which 0 the standard input, 1 the standard output, both put in binary mode (no 
+ translation) */
+static uint64_t df_io_console_open(int32_t which) {
+  FILE* f = which == 0 ? stdin : stdout;
+#ifdef _WIN32
+  _setmode(_fileno(f), _O_BINARY);
+#endif
+  df_io_stream* s = (df_io_stream*)df_alloc(sizeof(df_io_stream));
+  s->f = f;
+  s->last = which == 0 ? 1 : 2;
+  s->pending = 0;
+  s->fd = which == 0 ? 0 : -1;   /* the descriptor of the standard input */
+  s->count = 0;
+  return (uint64_t)(uintptr_t)s;
+}
+
+/* the read of the console input: with the descriptor, so it returns what has arrived once there is at least one byte (or atLeast);
+   -1 at the end of the input; *failed on an error of the OS */
+static int64_t df_io_console_read(df_io_stream* s, uint8_t* p, uint64_t length, uint64_t atLeast, bool* failed) {
+  uint64_t least = atLeast == 0 ? 1 : atLeast;
+  uint64_t total = 0;
+  bool end = false;
+  *failed = false;
+  while (total < length) {
+    uint64_t chunk = length - total;
+    if (chunk > 0x40000000u) chunk = 0x40000000u;
+#ifdef _WIN32
+    int got = _read(s->fd, p + total, (unsigned)chunk);
+#else
+    ssize_t got = read(s->fd, p + total, (size_t)chunk);
+    if (got < 0 && errno == EINTR) continue;
+#endif
+    if (got < 0) { *failed = true; break; }
+    if (got == 0) { end = true; break; }
+    total += (uint64_t)got;
+    if (total >= least) break;
+  }
+  s->count += total;
+  return total == 0 && end ? -1 : (int64_t)total;
 }
 
 /* the stream of a sync operation: the async reads given before it end first (in order, and never under a close) */
@@ -1113,6 +1158,12 @@ static df_io_stream* df_io_s(uint64_t handle) {
 static int64_t df_io_stream_read(uint64_t handle, df_arr_u8 buffer, uint64_t start, uint64_t length, uint64_t atLeast) {
   df_io_stream* s = df_io_s(handle);
   if (length == 0) return 0;
+  if (s->fd >= 0) {
+    bool failed;
+    int64_t got = df_io_console_read(s, buffer.p + start, length, atLeast, &failed);
+    if (failed) { df_io_fail(DF_IO_GENERIC); return 0; }
+    return got;
+  }
   df_io_direction(s, 1);
   uint64_t total = 0;
   while (total < length) {
@@ -1136,6 +1187,13 @@ static int64_t df_io_stream_write(uint64_t handle, df_arr_u8 buffer, uint64_t st
 
 static int32_t df_io_stream_read_byte(uint64_t handle) {
   df_io_stream* s = df_io_s(handle);
+  if (s->fd >= 0) {
+    uint8_t value;
+    bool failed;
+    int64_t got = df_io_console_read(s, &value, 1, 1, &failed);
+    if (failed) { df_io_fail(DF_IO_GENERIC); return 0; }
+    return got < 0 ? -1 : value;
+  }
   df_io_direction(s, 1);
   int c = fgetc(s->f);
   if (c == EOF) {
@@ -1163,7 +1221,9 @@ static uint64_t df_io_stream_length(uint64_t handle) {
 }
 
 static uint64_t df_io_stream_position(uint64_t handle) {
-  int64_t at = DF_FTELL(df_io_s(handle)->f);
+  df_io_stream* s = df_io_s(handle);
+  if (s->fd >= 0) return s->count;
+  int64_t at = DF_FTELL(s->f);
   return at < 0 ? 0 : (uint64_t)at;
 }
 
@@ -1189,6 +1249,15 @@ static bool df_io_stream_flush(uint64_t handle, bool physical) {
 #endif
   }
   return true;
+}
+
+/* the end of a console stream: the output is flushed, the standard input and output stay open */
+static bool df_io_console_close(uint64_t handle) {
+  df_io_stream* s = df_io_s(handle);
+  bool ok = s->fd >= 0 || fflush(s->f) == 0;
+  free(s);
+  if (!ok) df_io_fail(45);
+  return ok;
 }
 
 static bool df_io_stream_close(uint64_t handle) {

@@ -1,5 +1,5 @@
 **Standard library**
-Version 0.0.11 2026/11/06 by CPU
+Version 0.0.12 2026/12/06 by CPU
 - Type members live on the types: `d.year`, `d.addDays(3)`, `s.split(",")`, `c.isDigit`, `list.sort()`.
 - The library is the namespace `Root` (spec 16). Its names are written in full (`Root.Console.log("x")`), or imported: `import Root` for all the names directly inside `Root` (`Console`, `Math`, `Random` ...), `import Root.IO` for files and streams, or one name alone (`import Root.Console`). The examples below write the full names.
 - Only what a program uses goes into its executable (spec 16.2.1): importing `Root` adds nothing, and a class or a function of the library that is not called is not there.
@@ -135,7 +135,7 @@ A simple random number generator is included in the standard library. The algori
 
 # 6 IO - Files, Directories and Streams
 
-The `File` manager class and the `Stream` base class with `FileStream` are specified. Memory, console and text streams, network streams and the async syntax are not [6.9](#69-open-items).
+The `File` manager class and the `Stream` base class with `FileStream` and `ConsoleStream` are specified. Memory and text streams, network streams and the async syntax are not [6.9](#69-open-items).
 
 ## 6.1 Scope and general decisions
 
@@ -342,12 +342,12 @@ if input != null {
 
 ## 6.8 Streams
 
-Status: the base class and `FileStream` are defined. Memory, console and text streams, network streams and the async syntax are not.
+Status: the base class, `FileStream` and `ConsoleStream` are defined. Memory and text streams, network streams and the async syntax are not.
 
 ### 6.8.1 Stream Classes
 
 - `Stream` is the base class. It offers only the basics: close, flush, seek (if supported), read and write.
-- `FileStream : Stream` accesses the contents of a file. `MemoryStream` and `ConsoleStream` are other subclasses (later).
+- `FileStream : Stream` accesses the contents of a file. `ConsoleStream : Stream` reads the standard input and writes the standard output [6.8.6](#686-consolestream). `MemoryStream` is another subclass (later).
 - `TextStream` is a trait applicable to any stream; it adds the specific text methods (later).
 - All streams are binary; helpers convert them to text.
 - Sync and async are both supported. The async version is real async: it returns a `promise<T>` (spec 20.18) that fires when the OS completes the operation.
@@ -403,9 +403,23 @@ Status: the base class and `FileStream` are defined. Memory, console and text st
 - `seek` to a position before the start raises the silent `SeekBeforeBeginException` and the position becomes `0`, which is returned. `seek` to a position past the end is allowed, as in C# and Rust: reads return the end of the stream and a write extends the file.
 - `flush()` pushes the library buffers to the OS, as in C# and Rust. `flush(forcePhysical: true)` also asks the OS to write the data to the physical device (C# `Flush(true)`, Rust `sync_all`).
 
+### 6.8.6 ConsoleStream
+
+`ConsoleStream()` opens the standard input for reading and the standard output for writing, as one stream.
+
+- Both are switched to binary mode: no byte is changed (on Windows `
+` is not turned into `
+` and `` is not dropped). This is for protocols that count bytes, such as a `Content-Length` header.
+- `read`, `readByte` and `readAsync` read the standard input. `read` waits until at least one byte arrived (or `readAtLeast` bytes, when larger) and returns what is there, up to `length`; `null` at the end of the input. `readAsync` fires the same way.
+- `write`, `writeByte` and `flush` write the standard output; `flush` sends the buffered bytes at once (`forcePhysical` does nothing more).
+- `canRead` and `canWrite` are true until the stream is closed. `canSeek` and `hasLength` are false: `seek` raises `SeekNotSupportedByStreamException` and `length` is `0`. `position` is the number of bytes read.
+- `readMode` and `writeMode` are `Shared`; there is no constructor parameter.
+- `close()` (or the end of its owner) flushes the output and closes the stream object; the standard input and output stay open, so `Console` still works after it.
+- `Console.log` and the other `Console` functions write the same standard output, which stays in binary mode. Using both on the same output mixes their bytes: nothing keeps them apart.
+
 ## 6.9 Open items
 
-- Memory streams, console as streams (standard input and output), text streams (`TextStream` trait), network streams: later
+- Memory streams, text streams (`TextStream` trait), network streams: later
 - Async: `writeAsync` and the async forms of the other members (only `readAsync` is defined)
 - Streams: exact meaning of `Exclusive` and `Shared` (for example, with an exclusive write can others still read?); other invalid mode combinations (for example creating a file with the write mode `None`)
 - Streams: silent or not for each stream exception (for now all not silent); exceptions of the memory and text streams

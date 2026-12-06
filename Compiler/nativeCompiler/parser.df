@@ -12,7 +12,7 @@ class ModList {
 }
 
 public class Parser {
-  static hset<string> builtinTypes = [
+  public static hset<string> builtinTypes = [   // also the types of the completion (lspindex.df)
     "i8", "i16", "i32", "i64", "i128", "i256",
     "u8", "u16", "u32", "u64", "u128", "u256",
     "r16", "r32", "r64", "r128", "int", "uns", "real",

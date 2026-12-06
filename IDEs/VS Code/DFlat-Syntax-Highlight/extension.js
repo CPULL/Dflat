@@ -1,21 +1,58 @@
 // The Dflat extension: the debug type "dflat" (spec 19.4). The debugging itself is done by CodeLLDB (vadimcn.vscode-lldb), with the
-// Dflat debug adapter in between (dflatDebug.js).
+// Dflat debug adapter in between (dflatDebug.js). The language server (nativecompiler --lsp, written in Dflat) gives the errors as you type.
 'use strict';
 
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
 const { DflatDebugSession } = require('./dflatDebug');
+const { LanguageClient } = require('vscode-languageclient/node');
 
 const CODELLDB = 'vadimcn.vscode-lldb';
+
+let client = null;
 
 function activate(context) {
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider('dflat', new DflatConfigurationProvider()),
     vscode.debug.registerDebugAdapterDescriptorFactory('dflat', new DflatAdapterFactory()));
+  startLanguageServer();
 }
 
 function deactivate() {
+  return client ? client.stop() : undefined;
+}
+
+// the language server: the setting dflat.languageServerPath, then the nativecompiler of a Dflat repository in the workspace
+// (Compiler/nativeCompiler/build.<os>-<cpu>), then nativecompiler on the PATH; it runs with --lsp on its standard input and output
+function findLanguageServer() {
+  const setting = vscode.workspace.getConfiguration('dflat').get('languageServerPath');
+  if (setting) {
+    return setting;
+  }
+  const exe = process.platform === 'win32' ? 'nativecompiler.exe' : 'nativecompiler';
+  const os = process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'osx' : 'linux';
+  for (const workspace of vscode.workspace.workspaceFolders ?? []) {
+    const candidate = path.join(workspace.uri.fsPath, 'Compiler', 'nativeCompiler', `build.${os}-${process.arch}`, exe);
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return 'nativecompiler';
+}
+
+function startLanguageServer() {
+  if (!vscode.workspace.getConfiguration('dflat').get('languageServer', true)) {
+    return;
+  }
+  const command = findLanguageServer();
+  client = new LanguageClient('dflat', 'Dflat language server', { command, args: ['--lsp'] }, {
+    documentSelector: [{ scheme: 'file', language: 'dflat' }, { scheme: 'untitled', language: 'dflat' }]
+  });
+  client.start().catch(error => {
+    vscode.window.showWarningMessage(`The Dflat language server (${command}) does not start: ${error.message}. Set dflat.languageServerPath, or dflat.languageServer to false.`);
+    client = null;
+  });
 }
 
 // the compiler: the launch configuration, then the setting dflat.compilerPath, then the compiler of a Dflat repository in the

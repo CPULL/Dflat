@@ -1,0 +1,44 @@
+namespace listwalk
+import Root
+
+// x = x.member in a loop (a linked list walked): the borrows of the strings (CodeGen.StringValues.cs) end, and the texts stay values
+class Item(string name) {
+  public string name
+  public Item next = null
+}
+
+fun i32 count(Item first) {
+  Item at = first
+  i32 n = 0
+  while at != null {
+    at = at.next
+    n++
+  }
+  return n
+}
+
+fun ->string names(Item first) {
+  string all = ""
+  Item at = first
+  while at != null {
+    string label = at.name
+    at = at.next
+    all += label + " "
+  }
+  return all
+}
+
+Item a = Item("a")
+a.next = Item("b")
+a.next.next = Item("c")
+Console.log($"count {count(a)}")
+Console.log(names(a))
+// the text taken from the last item walked to stays the same when that item changes
+Item at = a
+string kept = ""
+while at != null {
+  kept = at.name
+  at = at.next
+}
+a.next.next.name += "!"
+Console.log($"kept {kept}, after: {a.name} {a.next.name} {a.next.next.name}")

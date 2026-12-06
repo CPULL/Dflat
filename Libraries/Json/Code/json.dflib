@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.289alpha
+ compiler: 0.0.334alpha
  library: json
  namespace: serialization.json
- runtime: arriter,numfmt,text
- stdlib: vec<JsonNode>,vecIterator<JsonNode>
+ runtime: arriter,numfmt,ptrack,text
+ stdlib: StringIterator,vec<JsonNode>,vecIterator<JsonNode>
 }
 namespace serialization.json
 public bitfield32 JsonOptions { PrettyPrint: 0, AllowCommentsInSerialization: 1, NoStrict: 2, AllowCommentsInParsing: 3 }

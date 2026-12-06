@@ -19,6 +19,7 @@ public sealed partial class CodeGen {
   string ArrCType(string elem) {
     string name = "df_arr_" + Regex.Replace(Mangle(elem), @"[^A-Za-z0-9_]", "_");
     string elemC = CType(elem);
+    debugArrays[name] = elem;   // the debugger shows its items (CodeGen.DebugMap.cs)
     if (definedTypes.Add(name)) {
       typeDefs.Append($"typedef struct {{\n  {elemC}* p;\n  df_uns len;\n}} {name};\n\n");
     }

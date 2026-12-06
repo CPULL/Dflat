@@ -3,13 +3,15 @@
 //   nativecompiler --ast <file.df>        prints the syntax tree of the file, as dfcompiler --ast does
 //   nativecompiler --time <n> <file.df>   runs the preprocessor, the lexer and the parser n times on the file and prints the time they take
 //   nativecompiler --version              prints the version of the compiler
+//   nativecompiler --lsp                  runs the language server on the standard input and output (lsp.df)
 namespace dflat.compiler
 
 import Root
 import Root.IO
+import lib json
 
 // the version of this compiler; it has its own numbers, not the ones of dfcompiler or of the spec
-const string compilerVersion = "0.0.1"
+const string compilerVersion = "0.0.3"
 
 // the language version the compiler supports (dfcompiler Program.cs LanguageVersion), given to the preprocessor as version
 const string languageVersion = "0.0.42"
@@ -21,6 +23,9 @@ if args.len == 2 && args[1] == "--version" {
   dumpFile(args[2], false)
 } else if args.len == 3 && args[1] == "--ast" {
   dumpFile(args[2], true)
+} else if args.len == 2 && args[1] == "--lsp" {
+  LanguageServer server = LanguageServer()
+  server.run()
 } else if args.len == 4 && args[1] == "--time" {
   i32 runs = 0
   if !i32.tryParse(args[2], &runs) || runs < 1 {
@@ -29,7 +34,7 @@ if args.len == 2 && args[1] == "--version" {
   }
   timeStages(args[3], runs)
 } else {
-  Console.logError("usage: nativecompiler --tokens <file.df> | --ast <file.df> | --time <runs> <file.df> | --version")
+  Console.logError("usage: nativecompiler --tokens <file.df> | --ast <file.df> | --time <runs> <file.df> | --lsp | --version")
   Root.exit(2)
 }
 

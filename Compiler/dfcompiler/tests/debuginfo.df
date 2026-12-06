@@ -34,3 +34,11 @@ for i in 0..4 {
 Console.log(sum)
 i32(i32) double = (i32 x) { x * 2 }
 Console.log(double(21))
+// the collections: a debug build adds the functions the debugger calls to list their items (spec 19.4.2)
+list<string> names = ["a", "b"]
+map<string, i32> ages = ["rex": 3]
+hmap<i32, string> labels = [1: "one"]
+set<i32> seen = [4, 5]
+vec<Dog> pack = []
+pack.add(Dog("fido", 2))
+Console.log($"{names.len} {ages.len} {labels.len} {seen.len} {pack.len}")

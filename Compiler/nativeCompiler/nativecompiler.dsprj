@@ -1,3 +1,4 @@
 ; the Dflat compiler written in Dflat (spec 16)
 name=nativecompiler
 source=main.df
+libdirs=../../Libraries/Json/Code

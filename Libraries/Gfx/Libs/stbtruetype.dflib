@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.325alpha
+ compiler: 0.0.329alpha
  library: stbtruetype
  namespace: gfx.stbtt
  runtime: arriter,ptrack

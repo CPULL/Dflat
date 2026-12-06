@@ -1,0 +1,4 @@
+count 3
+a b c 
+kept c, after: a b c!
+---- exit code 0 ----

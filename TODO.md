@@ -17,8 +17,9 @@ Things we should do
 
 ### Next build
 - IDE supporrt and debugging with vs code, probably vs code plugin to also provide intellisense
-  - debugger: arrays, vec/list and maps shown as items; frame names in Dflat (f_Dog_bark is Dog.bark)
-  - intellisense: the language server on the C# compiler
+  - intellisense: the language server written in Dflat (user 2026-12-06, option B: it pushes nativeCompiler toward the full compiler), over ConsoleStream and nativeCompiler; its errors grow as nativeCompiler grows (today: syntax only, the first error of a file). Steps (1 errors as you type, 2 outline / go to definition / names: built, nativecompiler 0.0.3 --lsp): 3 parser error recovery (both compilers); 4 types by position (member completion, hover); 5 doc comments. Doc comment (user, 2026-12-06): `///` on the line above a declaration or at the end of its line; several `///` lines above form one block; not in the spec yet. Built-ins documented in IDEs/VS Code/Intellisense/native_documentation.df (made 2026-12-06 from the compiler tables, the Dflat preludes and the spec; descriptions by the user); keep it in step with the compiler (a check or a generator: open)
+  - spec 4.3 says `toCStr()` returns `arr<byte>`, the compiler gives an `addr` (4.5 says addr for string1k)
+  - compiler bug (2026-12-06): when a function takes pointer.to(x) of a plain arr parameter x, the caller's &array is refused ("'body' only borrows its array"), even a & before the call; repro: fun u64 first(arr<u8> bytes) { pointer p = pointer.to(bytes) return 0 } then fill(&body) and first(body). lsp.df works around it with textOf(&arr<u8>). Also string([addr]pointer.to(b)!) inline gives "feature not supported: Ownership" (an addr variable works)
 - Cross build for Linux from Windows (2026-12-05): `--target linux-x64` fails at `#include <stdio.h>` (glfw.c of the gfx bindings, any program): the compiler gives clang only `--target=x86_64-unknown-linux-gnu`, no Linux headers and libraries. Checked by hand: the Visual Studio clang + its ld.lld cross builds a C program with `--sysroot=<folder> -fuse-ld=lld` and it runs in WSL. Needed:
   - compiler: option `--sysroot <folder>` (project `sysroot=`), passed with `-fuse-ld=lld` when building for Linux on another OS, also for the libraries and bindings built for the target (Program.cs, where `--target=` + Triples is added); write it in Compiler_Options.md
   - a sysroot folder kept outside the repo (user chooses where): from WSL Ubuntu 24.04, usr/include, usr/lib/gcc/x86_64-linux-gnu/13, lib64/ld-linux-x86-64.so.2, and from usr/lib/x86_64-linux-gnu crt1.o crti.o crtn.o Scrt1.o libc.so libc.so.6 libc_nonshared.a libm.so libm.so.6 libmvec.so* libm.a libmvec.a libpthread* libdl* (symlinks resolved, ~160 MB); the same files also in lib/x86_64-linux-gnu, because libm.so names /lib/x86_64-linux-gnu/libm.so.6. A first copy is in the scratchpad (sysroot-linux-x64), not kept
@@ -35,6 +36,7 @@ Things we should do
 - Test suite on Linux (2026-12-05): 1407/1428, the 21 failures are Windows expectations (!: per-OS expected files or masking in run-tests.ps1): exit code -1000 is 24 on Linux (9 tests), args3 (.exe), files (InvalidPathException), process (working-directory message), dflibout ("windows"), layout-win-x64 in libraries/counters, forms, packed, the win-x32 cross build (no stdio.h), target names in lib_dfc_no_target, lib_missing_binary, lib_no_binary, lib_old_version (the missing binary is reported first)
 - Left from step 4 (done 2026-12-05): Label.size is a tuple, not a field group, because a group named size clashes with Font.size (compiler: "a group name cannot be the name of another member yet" for a member of a class; a struct field with a group name works since 0.0.314alpha, CodeGen.FieldGroups.cs); labels: no vertical alignment, no height limit, no kerning; sheets: no pivot per frame, no frame names; the Labels example does not show align/width yet
 - Canvas: not a priority now
+- Check performance of dfcompiler (low priority): building nativeCompiler (5,800 lines) takes ~37 s to C plus ~13 s of clang, ~50 times slower per line than dotnet build of dfcompiler; sample with dotnet-stack (installed) to find the slow spots; dfcompiler runs as a Debug build
 
 
 ## Details
@@ -133,6 +135,6 @@ Not now
 - 128/256-bit ints, r16/r128 (i128 exists only inside the compiler, for i64 with u64 calculations)
 - dec, and its parse
 - real (native size), --native-real, --native-addr; --native-int with 8, 16, 128, 256; the cpus of spec 19.1 other than x86, x64, arm64 (int and uns are done: native size, main may return int and gives an i32 exit code)
-- Streams: TextStream, MemoryStream, ConsoleStream, async write, array views as buffers (Stream, FileStream and readAsync are built)
+- Streams: TextStream, MemoryStream, async write, array views as buffers (Stream, FileStream, ConsoleStream and readAsync are built)
 - DateTime library (CalendarDate, ZonedDateTime); date, time, clock and lapse are built
 - Runtime without C library

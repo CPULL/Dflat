@@ -5,11 +5,14 @@ import Root.io
 
 Generic JsonType { JsonNull, JsonNum, string, bool, JsonArray, JsonObject, JsonComment }
 
+/// Provides static methods to parse JSON text into a JsonNode tree and serialize a JsonNode tree back to JSON text (import lib json).
 public class JSON {
+  /// Parses JSON text into a JsonNode tree according to options (use JsonOptions.NONE for strict JSON); raises JsonParsingException on syntax errors.
   public static fun JsonNode parse(string json, JsonOptions options) { 
     JsonParser parser = JsonParser(json, 0, options)
     return parser.parseDocument()
   }
+  /// Serializes a JsonNode tree into JSON text according to options, preserving object member and array element order.
   public static fun string serialize(JsonNode node, JsonOptions options) {
     JsonWriter writer = JsonWriter(options)
 	string res = writer.writeNode(node, 0)
@@ -62,55 +65,65 @@ class JsonComment(string comment) {
 
 // Main Json node class
 
+/// Represents a value in a parsed JSON document (null, integer or float number, string, bool, array, object, or comment).
 public class JsonNode internal(string? key, JsonType value) {
   internal string? key
   internal JsonType value
   
   
+  /// Returns true if this node represents a JSON null value.
   unrestricted fun bool isNull() { 
     value is ? {
 			JsonNull: true,
 		  default: false 
 		} 
   }
+  /// Returns true if this node represents an integer JSON number (i64).
   unrestricted fun bool isNumberInt() { 
     if value is JsonNum n then return !n.isFloat
 		return false 
   }
+  /// Returns true if this node represents a floating-point JSON number (r64).
   unrestricted fun bool isNumberFloat() { 
     if value is JsonNum n then return n.isFloat
 		return false 
   }
+  /// Returns true if this node represents any JSON number (integer or floating-point).
   unrestricted fun bool isNumber() { 
     value is ? {
 	  	JsonNum: true,
 			default: false 
 		} 
   }
+  /// Returns true if this node represents a JSON string.
   unrestricted fun bool isString() { 
     value is ? {
 			string: true,
 			default: false 
 		} 
   }
+  /// Returns true if this node represents a JSON boolean.
   unrestricted fun bool isBool() { 
     value is ? {
 			bool: true,
 			default: false 
 		} 
   }
+  /// Returns true if this node represents a JSON object.
   unrestricted fun bool isObject() { 
     value is ? {
 			JsonObject: true,
 			default: false 
 		} 
   }
+  /// Returns true if this node represents a JSON array.
   unrestricted fun bool isArray() { 
     value is ? {
 			JsonArray: true,
 			default: false 
 		} 
   }
+  /// Returns true if this node represents a comment (retained when AllowCommentsInParsing is set).
   unrestricted fun bool isComment() { 
     value is ? {
 			JsonComment: true,
@@ -119,6 +132,7 @@ public class JsonNode internal(string? key, JsonType value) {
   }
   
   
+  /// Returns the first direct child node whose key matches targetKey, or null if not found or this node is not an object (non-recursive).
   unrestricted fun JsonNode get(string targetKey) {
     if value is JsonObject jo {
       for child in jo.obj {
@@ -130,39 +144,47 @@ public class JsonNode internal(string? key, JsonType value) {
     return null
   }
   
+  /// Returns true if this node is an object containing a direct child with targetKey (non-recursive).
   unrestricted fun bool hasKey(string targetKey) {
     get(targetKey) != null
   }
   
 
+	/// Returns this node's member key, or null if it has no key (root, array elements, and comments).
 	unrestricted fun string? getKey() { key }
 
+	/// Returns the i64 value if this node is an integer number; otherwise returns 0.
 	unrestricted fun i64 getIntValue() {
 		if value is JsonNum n {
 			if !n.isFloat then return n.intValue
 		}
 		return 0
 	}
+	/// Returns the r64 value if this node is a floating-point number; otherwise returns 0.0.
 	unrestricted fun r64 getFloatValue() {
 		if value is JsonNum n {
 			if n.isFloat then return n.floatValue
 		}
 		return 0.0
 	}
+	/// Returns a copy of the string value if this node is a string; otherwise returns "".
 	unrestricted fun string getStringValue() {
 		if value is string v then return v!
 		return ""
 	}
+	/// Returns the bool value if this node is a boolean; otherwise returns false.
 	unrestricted fun bool getBoolValue() {
 		if value is bool v then return v
 		return false
 	}
 	// the elements of an array node, lent; an empty array when the node is not an array
+	/// Returns a lent, read-only array of this node's elements in document order (comments included if parsed with AllowCommentsInParsing), or an empty array if not an array.
 	unrestricted fun arr<JsonNode> getArrayValue() {
 		if value is JsonArray a then return a.arr
 		return noNodes
 	}
 	// the members of an object node (key from getKey()), lent; an empty array when the node is not an object
+	/// Returns a lent, read-only array of this node's members in document order (read keys via getKey(); comments have null key), or an empty array if not an object.
 	unrestricted fun arr<JsonNode> getObjectValue() {
 		if value is JsonObject o then return o.obj
 		return noNodes
@@ -170,14 +192,20 @@ public class JsonNode internal(string? key, JsonType value) {
 	static arr<JsonNode> noNodes = []    // lent by the two getters above when the node has no children
 }
 
+/// Options controlling JSON.parse() and JSON.serialize() (NONE and ALL are built in; combine flags with |):
+/// PrettyPrint (2-space indentation), AllowCommentsInSerialization (emit /*...*/ comments), NoStrict (unquoted/single-quoted keys, single-quoted strings, trailing commas, comments), AllowCommentsInParsing (keep comments in tree).
 public bitfield32 JsonOptions { PrettyPrint:0, AllowCommentsInSerialization:1, NoStrict:2, AllowCommentsInParsing:3 }
 
 
 
 // a parsing error: where it happened and the text that was parsed
+/// Raised by JSON.parse() when invalid JSON syntax is encountered.
 public class JsonParsingException(uns position) : Exception {
+  /// Zero-based character index in the input JSON string where parsing failed.
   public uns position
+  /// Context snippet of up to 32 characters around position.
   public string1k part
+  /// Creates a JsonParsingException with the error position, source JSON text, and error description.
   public JsonParsingException(uns pos, string json, string msg) : JsonParsingException("", pos) {
     part = pos > 16 ? { json.substr(pos-16, 32), json.substr(0, 32) }
     replace message = $"JSON Error: {msg} at position {pos}: {part}\n{json}"

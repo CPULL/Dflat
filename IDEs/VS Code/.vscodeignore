@@ -1,0 +1,4 @@
+package.ps1
+packages/**
+*.vsix
+.gitignore

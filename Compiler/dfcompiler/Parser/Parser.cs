@@ -41,6 +41,18 @@ public sealed class Parser {
   bool noBrace; // true while parsing if/while/for/switch headers: '{' starts the block
   bool noAngle; // true while parsing a value inside <...>: '>' closes the list
 
+  // error recovery: a statement that fails is recorded and skipped, the parsing goes on with the next one. Not while a reading is only
+  // tried (speculating > 0): there an error means "not this reading" and must reach the try
+  public const int MaxErrors = 10;
+  // the errors ParseAll records before it stops; the language server reads the documentation of the built-ins with a higher one
+  public int ErrorLimit { get; set; } = MaxErrors;
+  int speculating;
+  bool recovering;    // ParseAll is running: a parser of an interpolation hole or of a type alone throws its first error
+  bool Recovering => recovering && speculating == 0;
+  bool endReported;   // an error was recorded at the end of the text: the blocks still open close without one more error each
+
+  sealed class StopParsing : Exception { }   // more than ErrorLimit errors: the parsing stops
+
   public Parser(List<Token> tokens) {
     toks = tokens;
   }
@@ -284,22 +296,103 @@ public sealed class Parser {
 
   // ---------------------------------------------------------------- program and statements
 
+  // the tree of the text; the first error is thrown, with the next ones in its Others (DfException)
   public Node ParseProgram() {
-    var root = new Node("Program", Peek);
-    SkipTerminators();
-    while (!AtEnd) {
-      var statement = ParseStatement();
-      if (statement.Kind == "ImportGroup") {
-        foreach (var import in statement.Children) {
-          root.Add(import);   // import a, b: the same as two lines
-        }
-      } else {
-        root.Add(statement);
-      }
-      SkipTerminators();
+    var root = ParseAll();
+    if (Errors.Count > 0) {
+      var first = Errors[0];
+      first.Others.AddRange(Errors.Skip(1).Take(MaxErrors - 1));
+      first.More = Errors.Count > MaxErrors;
+      throw first;
     }
-    CheckFinalizers(root, null);
     return root;
+  }
+
+  // the errors of ParseAll, in the order of the text; one more than ErrorLimit when there were more
+  public List<DfException> Errors { get; } = new();
+
+  // the tree of everything that parses (the statements with an error are left out) and the errors in Errors: for the language server
+  public Node ParseAll() {
+    var root = new Node("Program", Peek);
+    recovering = true;
+    try {
+      SkipTerminators();
+      while (!AtEnd) {
+        int start = pos;
+        var flags = (noBrace, noAngle, switchSubject, inTimeout);
+        Node statement;
+        try {
+          statement = ParseStatement();
+        } catch (DfException ex) {
+          if (Recover(ex, start, flags)) {
+            throw new StopParsing();
+          }
+          continue;
+        }
+        if (statement.Kind == "ImportGroup") {
+          foreach (var import in statement.Children) {
+            root.Add(import);   // import a, b: the same as two lines
+          }
+        } else {
+          root.Add(statement);
+        }
+        SkipTerminators();
+      }
+      if (Errors.Count == 0) {
+        CheckFinalizers(root, null);
+      }
+    } catch (StopParsing) {
+      // more than ErrorLimit errors
+    } catch (DfException ex) {
+      Errors.Add(ex);   // CheckFinalizers
+    }
+    return root;
+  }
+
+  // a statement that started at start failed: the error is recorded, the statement skipped; the flags that a statement sets and restores
+  // are put back as they were at its start (a failed if header leaves noBrace on). True when there are more than ErrorLimit errors: the
+  // catch that called it throws StopParsing (as the Dflat port must: there a call that raises inside a catch body is a panic, spec 15)
+  bool Recover(DfException ex, int start, (bool, bool, bool, bool) flags) {
+    (noBrace, noAngle, switchSubject, inTimeout) = flags;
+    if (AtEnd) {
+      endReported = true;
+    }
+    Errors.Add(ex);
+    if (Errors.Count > ErrorLimit) {
+      return true;
+    }
+    SkipStatement(start);
+    SkipTerminators();
+    return false;
+  }
+
+  // from the start of the statement to the end of its line, past the brackets it opens and never before the place of the error (a
+  // statement can go on over several lines: } else { ... } on the next ones); stops before a '}' that it did not open (the end of the
+  // block around it)
+  void SkipStatement(int start) {
+    int errorAt = pos;
+    pos = start;
+    int depth = 0;
+    while (!AtEnd) {
+      var t = Peek;
+      bool past = pos >= errorAt;
+      if (past && depth == 0 && (t.Kind == TokenKind.Newline || t.Is(";"))) {
+        break;
+      }
+      if (t.Is("{") || t.Is("(") || t.Is("[")) {
+        depth++;
+      } else if (t.Is("}") || t.Is(")") || t.Is("]")) {
+        if (depth > 0) {
+          depth--;
+        } else if (past && t.Is("}")) {
+          break;
+        }
+      }
+      Next();
+    }
+    if (pos == start && !AtEnd) {
+      Next();   // a '}' at the top level
+    }
   }
 
   // "f is atEnd." releases an object: a statement only, never part of an expression (spec 12.4)
@@ -761,9 +854,30 @@ public sealed class Parser {
     SkipTerminators();
     while (!IsOp("}")) {
       if (AtEnd) {
-        throw ErrorAt("unclosed '{'", open);
+        if (!Recovering) {
+          throw ErrorAt("unclosed '{'", open);
+        }
+        // the block is kept (a function still being written stays in the tree); the blocks around it close without one more error
+        if (!endReported) {
+          endReported = true;
+          Errors.Add(ErrorAt("unclosed '{'", open));
+          if (Errors.Count > ErrorLimit) {
+            throw new StopParsing();
+          }
+        }
+        noBrace = saved;
+        return block;
       }
-      block.Add(ParseStatement(ownerName));
+      int start = pos;
+      var flags = (noBrace, noAngle, switchSubject, inTimeout);
+      try {
+        block.Add(ParseStatement(ownerName));
+      } catch (DfException ex) when (Recovering) {
+        if (Recover(ex, start, flags)) {
+          throw new StopParsing();
+        }
+        continue;
+      }
       SkipTerminators();
     }
     Next();
@@ -1224,6 +1338,7 @@ public sealed class Parser {
     }
     int save = pos;
     bool saved = noBrace;
+    speculating++;   // only tried: an error means "not this reading" (ParseAll)
     try {
       while (true) {
         ParseType(false);
@@ -1238,6 +1353,7 @@ public sealed class Parser {
     } catch (DfException) {
       return false;
     } finally {
+      speculating--;
       pos = save;
       noBrace = saved;
     }
@@ -1261,6 +1377,7 @@ public sealed class Parser {
     }
     int save = pos;
     bool saved = noBrace;
+    speculating++;   // only tried: an error means "not this reading" (ParseAll)
     try {
       ParseExpr();
       while (AcceptOp(",")) {
@@ -1271,6 +1388,7 @@ public sealed class Parser {
     } catch (DfException) {
       return false;
     } finally {
+      speculating--;
       pos = save;
       noBrace = saved;
     }
@@ -1622,6 +1740,7 @@ public sealed class Parser {
       return null;   // (i32 a) { ... }(42): a lambda called where it is written (spec 13.3)
     }
     int save = pos;
+    speculating++;   // only tried: an error means "not this reading" (ParseAll)
     try {
       if (readWrite) {
         Next();
@@ -1671,6 +1790,8 @@ public sealed class Parser {
       }
     } catch (DfException) {
       // not a declaration
+    } finally {
+      speculating--;
     }
     pos = save;
     return null;
@@ -1777,6 +1898,7 @@ public sealed class Parser {
       return new Node("WritableType", marker).Add(ParseType());
     }
     int save = pos;
+    speculating++;   // only tried: an error means "not this reading" (ParseAll)
     try {
       var type = ParseType();
       if (IsOp(",") || IsOp(">")) {
@@ -1784,6 +1906,8 @@ public sealed class Parser {
       }
     } catch (DfException) {
       // not a type
+    } finally {
+      speculating--;
     }
     pos = save;
     var start = Peek;
@@ -2855,6 +2979,7 @@ public sealed class Parser {
     int save = pos;
     var open = Next();
     if (Peek.Kind == TokenKind.Ident || IsOp("*") || IsOp("&") && PeekAt(1).Is("*")) {
+      speculating++;   // only tried: an error means "not this reading" (ParseAll)
       try {
         var type = ParseType(false);
         if (IsOp("]") && StartsCastOperand(PeekAt(1))) {
@@ -2863,6 +2988,8 @@ public sealed class Parser {
         }
       } catch (DfException) {
         // not a transmute
+      } finally {
+        speculating--;
       }
     }
     pos = save;
@@ -2879,6 +3006,7 @@ public sealed class Parser {
     bool pointerType = IsOp("*") || IsOp("&") && PeekAt(1).Is("*");
     if (Peek.Kind == TokenKind.Ident || pointerType) {
       bool builtin = !pointerType && BuiltinTypes.Contains(Peek.Text);
+      speculating++;   // only tried: an error means "not this reading" (ParseAll)
       try {
         type = ParseType(false);
         if (IsOp(")")) {
@@ -2887,6 +3015,8 @@ public sealed class Parser {
         }
       } catch (DfException) {
         isCast = false;
+      } finally {
+        speculating--;
       }
     }
     if (!isCast || type == null) {
@@ -2967,6 +3097,7 @@ public sealed class Parser {
     int save = pos;
     var open = Next();
     var generic = new Node("GenericRef", open).Add(target);
+    speculating++;   // only tried: an error means "not this reading" (ParseAll)
     try {
       do {
         SkipNewlines();
@@ -2998,6 +3129,8 @@ public sealed class Parser {
       }
     } catch (DfException) {
       // not a generic call
+    } finally {
+      speculating--;
     }
     pos = save;
     return null;
@@ -3251,6 +3384,7 @@ public sealed class Parser {
   // when the argument is not one. A pointer to the result of a call is never valid, so a name followed by types is always a function
   Node? TryParseFunRef() {
     int save = pos;
+    speculating++;   // only tried: an error means "not this reading" (ParseAll)
     try {
       var open = ExpectOp("(");
       SkipNewlines();
@@ -3275,6 +3409,8 @@ public sealed class Parser {
     } catch (DfException) {
       pos = save;
       return null;
+    } finally {
+      speculating--;
     }
   }
 

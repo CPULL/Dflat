@@ -1,9 +1,19 @@
 {
-  "name": "dflat-syntax",
-  "displayName": "DFlat",
-  "description": "Syntax highlighting, errors as you type and debugging for the D♭ (Dflat) programming language",
-  "version": "0.2.0",
-  "publisher": "local",
+  "name": "dflat-language-support",
+  "displayName": "DFlat (D♭) Language Support",
+  "description": "Syntax highlighting, errors as you type, completion, hover and debugging for the D♭ (Dflat) programming language",
+  "version": "0.2.1",
+  "publisher": "DFlat-CPU",
+  "icon": "icon.png",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CPULL/Dflat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/CPULL/Dflat/issues"
+  },
+  "homepage": "https://github.com/CPULL/Dflat",
   "engines": {
     "vscode": "^1.91.0"
   },
@@ -50,7 +60,7 @@
         "dflat.compilerPath": {
           "type": "string",
           "default": "",
-          "description": "The Dflat compiler (dfcompiler.exe). Empty: Compiler/dfcompiler/bin/Debug/net10.0 of the workspace, then dfcompiler on the PATH."
+          "description": "The Dflat compiler (dfcompiler). Empty: Compiler/dfcompiler/bin/Debug/net10.0 of the workspace, then dfcompiler on the PATH."
         },
         "dflat.languageServer": {
           "type": "boolean",
@@ -60,7 +70,12 @@
         "dflat.languageServerPath": {
           "type": "string",
           "default": "",
-          "description": "The Dflat language server (nativecompiler.exe). Empty: Compiler/nativeCompiler/build.<os>-<cpu> of the workspace, then nativecompiler on the PATH."
+          "description": "The Dflat language server (nativecompiler). Empty: the one in the extension, then Compiler/nativeCompiler/build.<os>-<cpu> of the workspace, then nativecompiler on the PATH."
+        },
+        "dflat.documentationPath": {
+          "type": "string",
+          "default": "",
+          "description": "The documentation of the built-in types and of Root that the language server reads (members for completion and hover). Empty: the native_documentation.df of the extension."
         }
       }
     },
@@ -137,6 +152,9 @@
       }
     ]
   },
+  "extensionPack": [
+    "vadimcn.vscode-lldb"
+  ],
   "dependencies": {
     "vscode-languageclient": "^12.0.0"
   }

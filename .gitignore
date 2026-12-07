@@ -27,6 +27,11 @@ bld/
 .compilation/
 build.*/
 
+# VS Code extension packaging (IDEs/VS Code/package.ps1)
+IDEs/VS Code/server/
+IDEs/VS Code/packages/
+*.vsix
+
 # .NET Core
 project.lock.json
 project.fragment.lock.json

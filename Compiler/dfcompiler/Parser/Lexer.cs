@@ -49,6 +49,10 @@ public sealed class DfException : Exception {
 
   public int Line { get; }
   public int Col { get; }
+  // the parser recovers from its errors: the first one is thrown, the next ones (up to Parser.MaxErrors in all) come with it, and More says
+  // that there were more than that
+  public List<DfException> Others { get; } = new();
+  public bool More { get; set; }
 }
 
 public sealed class Lexer {

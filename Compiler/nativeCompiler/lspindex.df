@@ -1,14 +1,16 @@
 // The index of the language server (step 2): the declarations of each file, for the outline, go to definition and the completion of
-// names. A file is parsed with the preprocessor, the lexer and the parser; while its text has an error, its last good index stays.
+// names. A file is parsed with the preprocessor, the lexer and the parser; the index is made of what parses (the parser recovers from its
+// errors); after an error of the preprocessor or the lexer the last index stays.
 // A file belongs to the project of the nearest folder above it (its own included) that holds main.df, program.df or lib.df (spec 16):
-// all the .df files of that folder and its subfolders. Without one, the file is alone. There are no types yet (step 4): a name after
-// a dot is looked up in the type named before the dot, or else in the members of every type.
+// all the .df files of that folder and its subfolders. Without one, the file is alone. Each symbol keeps its written type, so the types
+// of expressions can be worked out (lsptypes.df, step 4).
 namespace dflat.compiler
 
 import Root
 import Root.IO
 
 // the symbol kinds of the protocol (SymbolKind)
+const i32 SYM_NAMESPACE = 3
 const i32 SYM_CLASS = 5
 const i32 SYM_METHOD = 6
 const i32 SYM_PROPERTY = 7
@@ -30,7 +32,17 @@ public class Symbol(string name, i32 kind, i32 line, i32 col) {
   public i32 line      // from 1
   public i32 col       // from 0
   public i32 endLine   // from 1: the last line of its body (its own line for a one-line declaration)
-  public string detail = ""
+  public string detail = ""   // what hover and completion show: the signature (fun i32 grow(i32 by)), the type and name (i32 count)
+  public string type = ""     // the written type of a variable, field, property or parameter, the result of a function ("": none)
+  public string params = ""   // a function or a constructor: its parameters as written, (i32 a, string b)
+  public bool isStatic = false   // a static member, a constant or an enum entry: reached through the type
+  public string ns = ""       // a declaration of the top level: its namespace
+  public string doc = ""      // its documentation comment: the /// lines above it, then a /// at the end of its line (spec 1.1)
+  // a var: its initializer, "" when its type cannot be worked out from it; "=T" when the type is T (a cast, a literal); "in:x" for the
+  // variable of a for over x; otherwise the initializer as text (box.items[0].next), read again when its type is needed
+  public string init = ""
+  public vec<string> parents = []    // a type: its parent classes and traits
+  public vec<string> generics = []   // a type: its type parameters
   public vec<Symbol> children = []   // the members of a type, the entries of an enum
   public vec<Symbol> locals = []     // the parameters and the locals of a function, with the lines where they are declared
 }
@@ -43,19 +55,37 @@ public class SourceFile(string path, string uri, string root) {
   public arr<string> lines = []
   public vec<Symbol> symbols = []
   public vec<Symbol> topLocals = []   // the variables of the top-level code (for, catch ...)
+  public bool docs = false    // the documentation of the built-ins (native_documentation.df): its types are known in every project
+  // the line of the '}' that closes the first '{' of a line, by the line of that '{': where a body ends, also when statements of it
+  // have errors (they are not in the tree)
+  hmap<i32, i32> closing = []
 
-  // a new text: the diagnostics as a JSON array (the first error, or the warnings of the preprocessor); the index changes only when
-  // the text parses
+  // a new text: the diagnostics as a JSON array (the errors of the parser, up to Parser.maxErrors, and the warnings of the
+  // preprocessor); the index is made of what parses, so it stays current while the text has errors. An error of the preprocessor or the
+  // lexer stops them: then it is the only diagnostic and the last index stays
   public fun ->string update(string text) {
     lines = text.split("\n")
     Preprocessor pp = Preprocessor(hostVariables())
     string code = pp.process(text)
     Lexer lexer = Lexer(code, 1)
     arr<Token> tokens = lexer.tokenize()
+    findClosings(tokens)
     Parser parser = Parser(->tokens)
-    Node tree = parser.parseProgram()
+    if docs then parser.errorLimit = 1000   // a declaration it cannot read is left out, the others stay
+    Node tree = parser.parseAll()
     index(tree)
     string items = ""
+    i32 shown = 0
+    for error in parser.errors {
+      if items != "" then items += ","
+      if shown < Parser.maxErrors {
+        items += diagnostic(error.srcLine, error.srcCol, 1, error.message)
+      } else {
+        // at the first error not shown, as information
+        items += diagnostic(error.srcLine, error.srcCol, 3, "Only the first " + Parser.maxErrors + " errors are shown")
+      }
+      shown++
+    }
     for warning in pp.warnings {
       // "(line): warning ...: message"
       i32 line = 1
@@ -74,11 +104,51 @@ public class SourceFile(string path, string uri, string root) {
     }
   }
 
+  // the closing lines of the braces (closing)
+  fun findClosings(arr<Token> tokens) {
+    closing = []
+    vec<i32> open = []   // the lines of the open braces; negative for a brace that is not the first one of its line
+    i32 lastLine = -1
+    for t in tokens {
+      if t.isText("{") {
+        if t.line != lastLine {
+          open.add(t.line)
+          lastLine = t.line
+        } else {
+          open.add(-t.line)
+        }
+      } else if t.isText("}") && open.len > 0 {
+        i32 from = open[open.len - 1]
+        open.truncate(open.len - 1)
+        if from > 0 && !closing.hasKey(from) then closing[from] = t.line
+      }
+    }
+  }
+
+  // the last line of a body: its closing brace; the end of the text when it is not closed; one line after its last statement when
+  // it has no block
+  fun i32 bodyEnd(@Node n) {
+    for c in n.children {
+      if c.kind == "Block" {
+        bool hit, i32 close = closing.tryGet(c.line, 0)
+        if hit then return close
+        return (i32)lines.len
+      }
+    }
+    return lastLine(n) + 1
+  }
+
   fun index(Node tree) {
     symbols = []
     topLocals = []
+    string ns = ""
     for c in tree.children {
-      if !declare(c, false, &symbols) then collectLocals(c, &topLocals)
+      if c.kind == "Namespace" then ns = c.text ?? ""
+      if declare(c, false, &symbols) {
+        symbols[symbols.len - 1].ns = ns
+      } else {
+        collectLocals(c, &topLocals)
+      }
     }
     clampEnds(&symbols)
   }
@@ -94,7 +164,7 @@ public class SourceFile(string path, string uri, string root) {
       if kind == "Struct" then k = SYM_STRUCT
       if kind == "Enum" then k = SYM_ENUM
       Symbol s = make(name, k, n.line)
-      s.endLine = lastLine(n) + 1
+      s.endLine = bodyEnd(n)
       for c in n.children {
         if c.kind == "Block" {
           for m in c.children {
@@ -102,26 +172,50 @@ public class SourceFile(string path, string uri, string root) {
           }
         } else if c.kind == "PrimaryCtor" {
           for p in c.children {
-            if p.kind == "Param" && p.text != null {
+            if p.text != null {
               Symbol field = make(p.text ?? "", SYM_FIELD, p.line)
-              field.detail = typeText(p)
+              if p.line == n.line then field.doc = ""   // on the line of the class: its comment is the class's
+              field.type = firstType(p)
+              field.detail = field.type + " " + field.name
               s.children.add(->field)
             }
           }
         } else if c.kind == "Field" {
           Symbol field = make(c.text ?? "", SYM_FIELD, c.line)
-          field.detail = typeText(c)
+          field.type = firstType(c)
+          field.detail = field.type + " " + field.name
           s.children.add(->field)
         } else if c.kind == "Entry" {
-          s.children.add(make(c.text ?? "", SYM_ENUM_MEMBER, c.line))
+          Symbol entry = make(c.text ?? "", SYM_ENUM_MEMBER, c.line)
+          if c.line == n.line then entry.doc = ""   // on the line of the enum: its comment is the enum's
+          entry.type = name
+          entry.isStatic = true
+          entry.detail = name + "." + entry.name
+          s.children.add(->entry)
+        } else if c.kind == "GenericParams" {
+          for g in c.children {
+            if g.text != null then s.generics.add(g.text ?? "")
+          }
+        } else if c.kind == "Bases" {
+          for b in c.children {
+            string parent = typeString(b)
+            if parent != "" then s.parents.add(parent)
+          }
         } else if c.kind == "AtEnd" {
           Symbol ending = make("atEnd", SYM_METHOD, c.line)
           ending.col = findName(c.line, "atEnd")
-          ending.endLine = lastLine(c) + 1
+          ending.endLine = bodyEnd(c)
           collectLocals(c, &ending.locals)
           s.children.add(->ending)
         }
       }
+      string word = "class "
+      if kind == "Trait" then word = "trait "
+      if kind == "Struct" then word = "struct "
+      if kind == "Enum" then word = "enum "
+      s.detail = word + name
+      if s.generics.len > 0 then s.detail += "<" + joined(s.generics) + ">"
+      if s.parents.len > 0 then s.detail += " : " + joined(s.parents)
       out.add(->s)
       return true
     }
@@ -130,10 +224,20 @@ public class SourceFile(string path, string uri, string root) {
       if inType then k = SYM_METHOD
       if kind == "Constructor" then k = SYM_CONSTRUCTOR
       Symbol s = make(name, k, n.line)
-      s.endLine = lastLine(n) + 1
+      s.endLine = bodyEnd(n)
+      s.isStatic = hasMod(n, "static")
       for c in n.children {
-        if c.kind == "Returns" then s.detail = typeText(c)
+        if c.kind == "Returns" then s.type = firstType(c)
+        if c.kind == "Params" then s.params = paramsText(c)
         collectLocals(c, &s.locals)
+      }
+      if kind == "Constructor" {
+        s.detail = name + s.params
+      } else {
+        s.detail = "fun "
+        if s.isStatic then s.detail = "static fun "
+        if s.type != "" then s.detail += s.type + " "
+        s.detail += name + s.params
       }
       out.add(->s)
       return true
@@ -142,12 +246,11 @@ public class SourceFile(string path, string uri, string root) {
       i32 k = SYM_VARIABLE
       if inType then k = SYM_FIELD
       if n.hasKind("Accessors") then k = SYM_PROPERTY
-      for c in n.children {
-        if c.kind == "Mods" && (c.text ?? "").contains("const") then k = SYM_CONSTANT
-      }
+      if hasMod(n, "const") then k = SYM_CONSTANT
       Symbol s = make(name, k, n.line)
-      s.detail = typeText(n)
       s.endLine = lastLine(n)
+      describeVariable(n, &s)
+      s.isStatic = hasMod(n, "static") || k == SYM_CONSTANT
       for c in n.children {
         if c.kind == "Accessors" then collectLocals(c, &s.locals)
       }
@@ -156,7 +259,8 @@ public class SourceFile(string path, string uri, string root) {
     }
     if kind == "Alias" {
       Symbol s = make(name, SYM_TYPE_PARAMETER, n.line)
-      s.detail = typeText(n)
+      s.type = firstType(n)
+      s.detail = "alias " + s.type + " as " + name
       out.add(->s)
       return true
     }
@@ -165,9 +269,30 @@ public class SourceFile(string path, string uri, string root) {
 
   // the parameters and locals inside a node: declarations, parameters, for variables, catch variables
   fun collectLocals(@Node n, &vec<Symbol> out) {
-    if (n.kind == "Decl" || n.kind == "Param" || n.kind == "Var" || n.kind == "Catch") && n.text != null {
+    if n.kind == "For" {
+      // for item in box.items: the variables take their type from the items of what the loop goes over
+      string over = ""
+      for c in n.children {
+        if c.kind == "In" && c.children.len > 0 then over = exprText(c.children[0])
+      }
+      for c in n.children {
+        if c.kind == "Var" && c.text != null {
+          Symbol s = make(c.text ?? "", SYM_VARIABLE, c.line)
+          s.type = firstType(c)
+          if s.type == "" && over != "" then s.init = "in:" + over
+          s.detail = c.text ?? ""
+          if s.type != "" then s.detail = s.type + " " + s.detail
+          out.add(->s)
+        } else {
+          collectLocals(c, &out)
+        }
+      }
+      return
+    }
+    if (n.kind == "Decl" || n.kind == "Param" || n.kind == "Var" || n.kind == "Catch" || n.kind == "GiftParam") && n.text != null {
       Symbol s = make(n.text ?? "", SYM_VARIABLE, n.line)
-      s.detail = typeText(n)
+      describeVariable(n, &s)
+      if n.kind == "Param" || n.kind == "GiftParam" then s.doc = ""   // on the line of its function: the comment is the function's
       out.add(->s)
     }
     for c in n.children {
@@ -175,11 +300,51 @@ public class SourceFile(string path, string uri, string root) {
     }
   }
 
+  // the type of a declaration, a parameter or a variable, and its initializer when the type is var
+  fun describeVariable(@Node n, &Symbol s) {
+    s.type = firstType(n)
+    if s.type == "var" {
+      for c in n.children {
+        if c.kind == "Init" && c.children.len > 0 then s.init = initText(c.children[0])
+      }
+    }
+    s.detail = s.name
+    if s.type != "" then s.detail = s.type + " " + s.name
+  }
+
   fun ->Symbol make(string name, i32 kind, i32 line) {
     Symbol s = Symbol(name, kind, line, findName(line, name))
     s.endLine = line
+    s.doc = docAt(line)
     return s
   }
+
+  // the documentation comment of the declaration at a line (spec 1.1): the /// lines right above it form one block; a /// at the end
+  // of its own line comes after it. The text without the /// and the space after it; "" when there is none
+  public fun ->string docAt(i32 line) {
+    if line < 1 || (u64)line > lines.len then return ""
+    string above = ""
+    i32 count = 0
+    i32 l = line - 1
+    while l >= 1 {
+      string text = lines[(u64)(l - 1)].trim()
+      if !text.startsWith("///") then break
+      string part = text.substr(3, text.len - 3)
+      if part.startsWith(" ") then part = part.substr(1, part.len - 1)
+      if count == 0 {
+        above = part
+      } else {
+        above = part + "\n" + above
+      }
+      count++
+      l--
+    }
+    string own = endOfLineDoc(lines[(u64)(line - 1)])
+    if own == "" then return above
+    if above == "" then return own
+    return above + "\n\n" + own
+  }
+
 
   // the column of a name on a line: its first whole-word match, 0 when it is not there
   public fun i32 findName(i32 line, string name) {
@@ -246,13 +411,6 @@ fun i32 lastLine(@Node n) {
   return last
 }
 
-// the type written in a declaration (its child Type), "" when there is none
-fun ->string typeText(@Node n) {
-  for c in n.children {
-    if c.kind == "Type" then return c.text ?? ""
-  }
-  return ""
-}
 
 // the folder of the project of a file: the nearest folder above it, its own included, that holds main.df, program.df or lib.df;
 // "" when there is none
@@ -342,4 +500,28 @@ fun ->string pathToUri(string path) {
     }
   }
   return out
+}
+
+// the text of a /// at the end of a line, "" when there is none: the first // outside a string decides (/// documents, // is a comment)
+fun ->string endOfLineDoc(string line) {
+  bool inString = false
+  uns i = 0
+  while i + 1 < line.len {
+    char c = line[i]
+    if inString {
+      if c == '\\' {
+        i += 2
+        continue
+      }
+      if c == '"' then inString = false
+    } else if c == '"' {
+      inString = true
+    } else if c == '/' && line[i + 1] == '/' {
+      if i + 2 >= line.len || line[i + 2] != '/' then return ""
+      if line.substr(0, i).trim() == "" then return ""   // a line of its own: it documents what is below it
+      return line.substr(i + 3, line.len - i - 3).trim()
+    }
+    i++
+  }
+  return ""
 }

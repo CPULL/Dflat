@@ -1,0 +1,7 @@
+parse_recovery.df(6,13): error: expected end of statement, found '2'
+parse_recovery.df(8,8): error: expected '{', found 'b'
+parse_recovery.df(15,14): error: expected expression, found ')'
+parse_recovery.df(16,27): error: expected expression, found '}'
+parse_recovery.df(23,3): error: else is valid only when the enforce has no other clause (spec 7.2.1), found 'null'
+parse_recovery.df(26,15): error: expected end of statement, found '4'
+parse_recovery.df(30,11): error: unclosed '{'

@@ -1,5 +1,4 @@
-alias Root.Console as console
-alias Root.Time as time
+import Root
 
 const i32 W = 64
 const i32 H = 20
@@ -23,10 +22,9 @@ fun main() {
     s += 1
   }
 
-  console.print($"{esc()}[?25l")          // hide cursor
   i32 frame = 0
   while frame < FRAMES {
-    console.print($"{esc()}[H")            // cursor home, no flicker
+    Console.print($"{esc()}[H")            // cursor home, no flicker
     i32 barTop = (i32)((Root.Math.sin(frame * 0.08) + 1.0) * (H - 6) / 2.0)
     i32 y = 0
     while y < H {
@@ -51,10 +49,10 @@ fun main() {
       i32 bi = y - barTop
       bool inBar = bi >= 0 && bi < 6
       i32 col = inBar ? { bars[(bi * 3 + frame / 4) % (i32)bars.len], 16 }
-      console.print($"{esc()}[48;5;{col}m{esc()}[97m{line}{esc()}[0m\n")
+      Console.print($"{esc()}[48;5;{col}m{esc()}[97m{line}{esc()}[0m\n")
       y += 1
     }
-    time.sleep(30)
+    Time.sleep(30)
     frame += 1
     // scroll stars
     s = 0
@@ -63,7 +61,7 @@ fun main() {
       s += 1
     }
   }
-  console.print($"{esc()}[?25h{esc()}[0m")
+  Console.print($"{esc()}[?25h{esc()}[0m")
 } atEnd {
-  console.log("Demo over. Press RESET.")
+  Console.log("Demo over. Press RESET.")
 }

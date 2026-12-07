@@ -11,7 +11,7 @@ import Root.IO
 import lib json
 
 // the version of this compiler; it has its own numbers, not the ones of dfcompiler or of the spec
-const string compilerVersion = "0.0.3"
+const string compilerVersion = "0.0.6"
 
 // the language version the compiler supports (dfcompiler Program.cs LanguageVersion), given to the preprocessor as version
 const string languageVersion = "0.0.42"
@@ -71,7 +71,17 @@ fun dumpFile(string path, bool ast) {
     return
   }
   Parser parser = Parser(->tokens)
-  Node tree = parser.parseProgram()
+  Node tree = parser.parseAll()
+  if parser.errors.len > 0 {
+    // the errors the parser recovered from, up to Parser.maxErrors (as dfcompiler prints them)
+    i32 shown = 0
+    for error in parser.errors {
+      if shown < Parser.maxErrors then Console.logError(path + "(" + error.srcLine + "," + error.srcCol + "): error: " + error.message)
+      shown++
+    }
+    if shown > Parser.maxErrors then Console.logError("Only the first " + Parser.maxErrors + " errors are shown")
+    Root.exit(1)
+  }
   for warning in pp.warnings {
     Console.logError(path + warning)
   }

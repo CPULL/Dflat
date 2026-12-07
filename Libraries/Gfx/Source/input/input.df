@@ -5,13 +5,15 @@ namespace gfx.input
 import Root
 import gfx.core
 
+/// Specifies the input evaluation and value mode for an InputAction.
 public enum ActionType { Immediate, Press, Analog, Vector2, Bits }
 
+/// Identifies the input source for an InputEvent (currently implemented: Keyboard, MouseButton, MouseMove, MousePosition, and MousePositionNormalized).
 public enum u8 InputDevice {
   Keyboard, MouseButton, MouseWheel, MouseMove, MousePosition, MousePositionNormalized, JoypadButton, JoypadAxis, Touch, TouchDrag, Pen, Gesture, MotionSensor, Text
 }
 
-// the keys: the values are the GLFW key codes (glfw.dflib)
+/// Identifies keyboard keys using standard GLFW key codes.
 public enum Key {
   Space: 32, Apostrophe: 39, Comma: 44, Minus: 45, Period: 46, Slash: 47,
   Num0: 48, Num1: 49, Num2: 50, Num3: 51, Num4: 52, Num5: 53, Num6: 54, Num7: 55, Num8: 56, Num9: 57,
@@ -24,29 +26,41 @@ public enum Key {
   LeftShift: 340, LeftControl: 341, LeftAlt: 342, RightShift: 344, RightControl: 345, RightAlt: 346
 }
 
+/// Identifies standard mouse buttons (Left, Right, Middle).
 public enum MouseButton { Left: 0, Right: 1, Middle: 2 }
 
+/// Represents a physical or pointer input binding passed to InputAction.add() and InputAction.remove().
 public struct<fixed> InputEvent {
   InputDevice device,
   u32 code
 
+  /// Creates an InputEvent bound to keyboard key k.
   public static fun InputEvent key(Key k) { return InputEvent(InputDevice.Keyboard, (u32)k) }
+  /// Creates an InputEvent bound to mouse button b.
   public static fun InputEvent mouse(MouseButton b) { return InputEvent(InputDevice.MouseButton, (u32)b) }
+  /// Creates an InputEvent tracking relative mouse movement delta since the previous frame.
   public static fun InputEvent mouseMove() { return InputEvent(InputDevice.MouseMove, 0) }
+  /// Creates an InputEvent tracking the cursor position in window coordinates.
   public static fun InputEvent mousePosition() { return InputEvent(InputDevice.MousePosition, 0) }
+  /// Creates an InputEvent tracking the cursor position normalized by window width and height.
   public static fun InputEvent mousePositionNormalized() { return InputEvent(InputDevice.MousePositionNormalized, 0) }
 }
 
+/// Represents a named input action and its bound InputEvent triggers.
 public class InputAction(string name, ActionType type) {
+  /// Unique name identifying this action.
   public readonly string name
+  /// Evaluation mode configured for this action.
   public readonly ActionType type
   internal vec<InputEvent> events = vec<InputEvent>()
   internal bool pressed
   internal bool wasPressed
 
+  /// Binds event to this action if it is not already present.
   public fun add(InputEvent event) {
     if !events.has(event) { events.add(event) }
   }
+  /// Removes event from this action, returning true if it was bound and removed.
   public fun bool remove(InputEvent event) {
     if !events.has(event) { return false }
     events.remove(event)
@@ -54,6 +68,7 @@ public class InputAction(string name, ActionType type) {
   }
 }
 
+/// Provides static methods to register input actions and query their per-frame state (import gfx.input).
 public class Input {
   static map<string, InputAction> actions = map<string, InputAction>()
   static arr<bool> keys = arr<bool>[512]
@@ -66,32 +81,45 @@ public class Input {
   static r64 windowHeight = 1
 
   // the actions (8.3)
+  /// Registers an action named actionName with type if it does not exist, returning a reference to the InputAction.
   public static fun &InputAction defineAction(string actionName, ActionType type) {
     if !actions.hasKey(actionName) {
       actions[actionName] = InputAction(actionName, type)
     }
     return actions[actionName]
   }
+  /// Removes the action named actionName, returning true if it existed and was removed.
   public static fun bool removeAction(string actionName) {
     if !actions.hasKey(actionName) { return false }
     actions.removeAt(actionName)
     return true
   }
+  /// Removes action from the registered actions, returning true if it existed and was removed.
   public static fun bool removeAction(InputAction action) { return removeAction(action.name) }
 
   // the queries (8.6)
+  /// Returns true while action a is currently held down.
   public static fun bool isActionPressed(InputAction a) { return a.pressed }
+  /// Returns true if action a exists and is currently held down.
   public static fun bool isActionPressed(string a) { return actions.hasKey(a) && actions[a].pressed }
+  /// Returns true on the frame action a transitions from unpressed to pressed.
   public static fun bool isActionJustPressed(InputAction a) { return a.pressed && !a.wasPressed }
+  /// Returns true if action a exists and transitioned from unpressed to pressed on the current frame.
   public static fun bool isActionJustPressed(string a) { return actions.hasKey(a) && isActionJustPressed(actions[a]) }
+  /// Returns true on the frame action a transitions from pressed to unpressed.
   public static fun bool isActionReleased(InputAction a) { return !a.pressed && a.wasPressed }
+  /// Returns true if action a exists and transitioned from pressed to unpressed on the current frame.
   public static fun bool isActionReleased(string a) { return actions.hasKey(a) && isActionReleased(actions[a]) }
+  /// Returns the x-component of the first bound pointer/analog event for action a, or 0 if none is active.
   public static fun r64 getAnalogActionValue(InputAction a) { return (r64)vectorOf(a).x }
+  /// Returns the x-component of the first bound pointer/analog event for action a, or 0 if undefined or unbound.
   public static fun r64 getAnalogActionValue(string a) {
     if !actions.hasKey(a) { return 0 }
     return getAnalogActionValue(actions[a])
   }
+  /// Returns the 2D vector of the first bound pointer/analog event for action a, or Vec2(0, 0) if none is bound.
   public static fun Vec2 getVectorActionValue(InputAction a) { return vectorOf(a) }
+  /// Returns the 2D vector of the first bound pointer/analog event for action a, or Vec2(0, 0) if undefined or unbound.
   public static fun Vec2 getVectorActionValue(string a) {
     if !actions.hasKey(a) { return Vec2(0, 0) }
     return vectorOf(actions[a])

@@ -11,6 +11,17 @@ class ModList {
   public i32 col = 0
 }
 
+// an error that the parser recovered from (Parser.errors)
+public class ParseError(i32 srcLine, i32 srcCol, string message) {
+  public i32 srcLine
+  public i32 srcCol
+  public string message
+}
+
+// more than Parser.errorLimit errors: the parsing stops
+class StopParsing : Exception {
+}
+
 public class Parser {
   public static hset<string> builtinTypes = [   // also the types of the completion (lspindex.df)
     "i8", "i16", "i32", "i64", "i128", "i256",
@@ -39,6 +50,17 @@ public class Parser {
   // the value after timeout (enforce p timeout n, @T() timeout n, wait t timeout n): a time, never a wait, so a variable named wait
   // stays a name there (enforce timeout wait player.bump(2))
   bool inTimeout = false
+
+  // error recovery: a statement that fails is recorded and skipped, the parsing goes on with the next one. Not while a reading is only
+  // tried (speculating > 0): there an error means "not this reading" and must reach the try
+  public static i32 maxErrors = 10
+  // the errors parseAll records before it stops; the language server reads the documentation of the built-ins with a higher one
+  public i32 errorLimit = 10
+  i32 speculating = 0
+  bool recovering = false   // parseAll is running: a parser of an interpolation hole or of a type alone throws its first error
+  bool endReported = false   // an error was recorded at the end of the text: the blocks still open close without one more error each
+  // the errors of parseAll, in the order of the text; one more than errorLimit when there were more
+  public vec<ParseError> errors = []
 
   // a .dflib (spec 22): native declarations, named results and the -> mappings of the wrapper functions are allowed
   public bool dflibMode = false
@@ -314,22 +336,91 @@ public class Parser {
 
   // ---------------------------------------------------------------- program and statements
 
+  // the tree of the text; the first error is thrown, all of them are in errors
   public fun ->Node parseProgram() {
-    Node root = Node("Program", cl())
-    skipTerminators()
-    while !atEof() {
-      Node statement = parseStatement("", false)
-      if statement.kind == "ImportGroup" {
-        for imp in statement.children {
-          root.share(imp)   // import a, b: the same as two lines
-        }
-      } else {
-        root.add(->statement)
-      }
-      skipTerminators()
-    }
-    root.checkFinalizers("")   // "f is atEnd." releases an object: a statement only, never part of an expression (spec 12.4)
+    Node root = parseAll()
+    if errors.len > 0 then throw SourceException(errors[0].message, errors[0].srcLine, errors[0].srcCol)
     return ->root
+  }
+
+  // the tree of everything that parses (the statements with an error are left out) and the errors in errors: for the language server
+  public fun ->Node parseAll() {
+    Node root = Node("Program", cl())
+    recovering = true
+    {
+      skipTerminators()
+      while !atEof() {
+        i32 start = pos
+        bool brace = noBrace
+        bool angle = noAngle
+        bool subject = switchSubject
+        bool timeout = inTimeout
+        bool failed = false
+        {
+          Node statement = parseStatement("", false)
+          if statement.kind == "ImportGroup" {
+            for imp in statement.children {
+              root.share(imp)   // import a, b: the same as two lines
+            }
+          } else {
+            root.add(->statement)
+          }
+          catch SourceException ex {
+            failed = true
+            if recover(ex.srcLine, ex.srcCol, ex.message, start, brace, angle, subject, timeout) then throw StopParsing("too many errors")
+          }
+        }
+        if !failed then skipTerminators()
+      }
+      // "f is atEnd." releases an object: a statement only, never part of an expression (spec 12.4)
+      if errors.len == 0 then root.checkFinalizers("")
+      catch StopParsing { }   // more than errorLimit errors
+      catch SourceException ex {
+        errors.add(ParseError(ex.srcLine, ex.srcCol, ex.message))   // checkFinalizers
+      }
+    }
+    return ->root
+  }
+
+  // a statement that started at start failed: the error is recorded, the statement skipped; the flags that a statement sets and restores
+  // are put back as they were at its start (a failed if header leaves noBrace on). True when there are more than errorLimit errors: the
+  // catch that called it throws StopParsing (an exception raised by a call inside a catch body would be a panic, spec 15)
+  fun bool recover(i32 line, i32 col, string message, i32 start, bool brace, bool angle, bool subject, bool timeout) {
+    noBrace = brace
+    noAngle = angle
+    switchSubject = subject
+    inTimeout = timeout
+    if atEof() then endReported = true
+    errors.add(ParseError(line, col, message))
+    if (i32)errors.len > errorLimit then return true
+    skipStatement(start)
+    skipTerminators()
+    return false
+  }
+
+  // from the start of the statement to the end of its line, past the brackets it opens and never before the place of the error (a
+  // statement can go on over several lines: } else { ... } on the next ones); stops before a '}' that it did not open (the end of the
+  // block around it)
+  fun skipStatement(i32 start) {
+    i32 errorAt = pos
+    pos = start
+    i32 depth = 0
+    while !atEof() {
+      Token t = peek()
+      bool past = pos >= errorAt
+      if past && depth == 0 && (t.kind == TokenKind.Newline || t.isText(";")) then break
+      if t.isText("{") || t.isText("(") || t.isText("[") {
+        depth++
+      } else if t.isText("}") || t.isText(")") || t.isText("]") {
+        if depth > 0 {
+          depth--
+        } else if past && t.isText("}") {
+          break
+        }
+      }
+      skip()
+    }
+    if pos == start && !atEof() then skip()   // a '}' at the top level
   }
 
   // readonly and replace are modifiers only before a declaration and extern only before fun, so they are not reserved words
@@ -789,9 +880,32 @@ public class Parser {
     noBrace = false
     skipTerminators()
     while !isOp("}") {
-      if atEof() then throw SourceException("unclosed '{'", openLine, openCol)
-      block.add(parseStatement(ownerName, false))
-      skipTerminators()
+      if atEof() {
+        if !recovering || speculating > 0 then throw SourceException("unclosed '{'", openLine, openCol)
+        // the block is kept (a function still being written stays in the tree); the blocks around it close without one more error
+        if !endReported {
+          endReported = true
+          errors.add(ParseError(openLine, openCol, "unclosed '{'"))
+          if (i32)errors.len > errorLimit then throw StopParsing("too many errors")
+        }
+        noBrace = saved
+        return ->block
+      }
+      i32 start = pos
+      bool brace = noBrace
+      bool angle = noAngle
+      bool subject = switchSubject
+      bool timeout = inTimeout
+      bool failed = false
+      {
+        block.add(parseStatement(ownerName, false))
+        catch SourceException ex {
+          if !recovering || speculating > 0 then throw SourceException(ex.message, ex.srcLine, ex.srcCol)
+          failed = true
+          if recover(ex.srcLine, ex.srcCol, ex.message, start, brace, angle, subject, timeout) then throw StopParsing("too many errors")
+        }
+      }
+      if !failed then skipTerminators()
     }
     skip()
     noBrace = saved
@@ -1266,6 +1380,7 @@ public class Parser {
     i32 save = pos
     bool saved = noBrace
     bool found = false
+    speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
     {
       while true {
         Node type = parseType(false)
@@ -1278,6 +1393,7 @@ public class Parser {
       }
       catch SourceException { }
     }
+    speculating--
     pos = save
     noBrace = saved
     return found
@@ -1305,6 +1421,7 @@ public class Parser {
     i32 save = pos
     bool saved = noBrace
     bool found = false
+    speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
     {
       Node first = parseExpr()
       while acceptOp(",") {
@@ -1314,6 +1431,7 @@ public class Parser {
       found = isOp(":")
       catch SourceException { }
     }
+    speculating--
     pos = save
     noBrace = saved
     return found
@@ -1689,6 +1807,7 @@ public class Parser {
       if close >= 0 && nextNonNewline(close + 1).isText("{") then return null   // (i32 a) { ... }(42): a lambda called where it is written (spec 13.3)
     }
     i32 save = pos
+    speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
     {
       if readWrite then skip()
       if weak || counted then skip()
@@ -1726,11 +1845,13 @@ public class Parser {
           if counted then decl.add(Node("Counted", nameLine))
           if readWrite then decl.add(Node("ReadWrite", nameLine))
           if size != null then decl.add(->size)
+          speculating--
           return ->decl
         }
       }
       catch SourceException { }   // not a declaration
     }
+    speculating--
     pos = save
     return null
   }
@@ -1846,11 +1967,16 @@ public class Parser {
       return wrap("WritableType", markerLine, parseType(true))
     }
     i32 save = pos
+    speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
     {
       Node type = parseType(true)
-      if isOp(",") || isOp(">") then return ->type
+      if isOp(",") || isOp(">") {
+        speculating--
+        return ->type
+      }
       catch SourceException { }   // not a type
     }
+    speculating--
     pos = save
     i32 startLine = cl()
     bool savedAngle = noAngle
@@ -2985,16 +3111,19 @@ public class Parser {
     i32 save = pos
     i32 openLine = next().line
     if peek().kind == TokenKind.Ident || isOp("*") || isOp("&") && peekAt(1).isText("*") {
+      speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
       {
         Node type = parseType(false)
         if isOp("]") && startsCastOperand(peekAt(1)) {
           skip()
           Node transmute = wrap("Transmute", openLine, ->type)
           transmute.add(parseUnary())
+          speculating--
           return ->transmute
         }
         catch SourceException { }   // not a transmute
       }
+      speculating--
     }
     pos = save
     return null
@@ -3010,6 +3139,7 @@ public class Parser {
     bool pointerType = isOp("*") || isOp("&") && peekAt(1).isText("*")
     if peek().kind == TokenKind.Ident || pointerType {
       bool builtin = !pointerType && builtinTypes.has(peek().text)
+      speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
       {
         type = parseType(false)
         if isOp(")") {
@@ -3024,6 +3154,7 @@ public class Parser {
           isCast = false
         }
       }
+      speculating--
     }
     if !isCast || type == null {
       pos = save
@@ -3113,6 +3244,7 @@ public class Parser {
   fun ->Node tryParseGenericArgs(string targetKind, string targetText) {
     i32 save = pos
     Node generic = Node("GenericRef", next().line)
+    speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
     {
       while true {
         skipNewlines()
@@ -3124,6 +3256,7 @@ public class Parser {
         targetText == "bset"
       if targetKind == "Name" && sizedName && isOp(">") && peekAt(1).isText("[") {
         skip()
+        speculating--
         return ->generic
       }
       // Stack<i32>.create(): a static member of a generic class (only plain types between the angle brackets)
@@ -3134,6 +3267,7 @@ public class Parser {
         }
         if plainTypes {
           skip()
+          speculating--
           return ->generic
         }
       }
@@ -3148,10 +3282,12 @@ public class Parser {
           if !valueLike then ambiguous = false
         }
         if ambiguous then generic.text = "ambiguous"
+        speculating--
         return ->generic
       }
       catch SourceException { }   // not a generic call
     }
+    speculating--
     pos = save
     return null
   }
@@ -3399,31 +3535,37 @@ public class Parser {
   // when the argument is not one. A pointer to the result of a call is never valid, so a name followed by types is always a function
   fun ->Node tryParseFunRef() {
     i32 save = pos
+    speculating++   // only tried: an error means "not this reading" (parseAll); every way out of the block takes it back
     {
       expect("(")
       skipNewlines()
       if peek().kind != TokenKind.Ident {
         pos = save
+        speculating--
         return null
       }
       i32 startLine = cl()
       string name = parseQualifiedName(false)
       if !isOp("(") {
         pos = save
+        speculating--
         return null
       }
       Node types = parseTypeList()
       skipNewlines()
       if !isOp(")") {
         pos = save
+        speculating--
         return null
       }
       skip()
       Node funRef = Node("FunRef", startLine, name)
       funRef.add(->types)
+      speculating--
       return ->funRef
       catch SourceException { }
     }
+    speculating--
     pos = save
     return null
   }

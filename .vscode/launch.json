@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      // the Dflat debugger of the DFlat extension (IDEs/VS Code/DFlat-Syntax-Highlight, spec 19.4): builds the open file with --debug,
+      // the Dflat debugger of the DFlat extension (IDEs/VS Code, spec 19.4): builds the open file with --debug,
       // shows the Dflat names of the variables; needs the CodeLLDB extension (vadimcn.vscode-lldb)
       "name": "Dflat: debug current file",
       "type": "dflat",

@@ -1,1 +1,2 @@
 name_underscore_variable.df(1,8): error: a name cannot start with '_': _myPrivateField (spec 1.1)
+name_underscore_variable.df(2,18): error: a weak reference is made with %: %myPrivateField (spec 12.7)

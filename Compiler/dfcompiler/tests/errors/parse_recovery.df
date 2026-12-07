@@ -1,0 +1,31 @@
+// the parser recovers from its errors: each statement with an error is skipped and the next ones are read
+namespace parse_recovery
+import Root
+
+fun first() {
+  i32 a = 1 2
+  i32 b = 3
+  if a b {
+    b = 4
+  }
+  Console.log(b)
+}
+
+class Box {
+  i32 size = )
+  fun grow() { return 1 + }
+}
+
+fun later(i32 a) {
+  enforce a {
+  } else {
+  }
+  null on a { }
+}
+
+i32 total = 3 4
+Console.log("not reached")
+
+fun unfinished() {
+  if true {
+    Console.log("open")

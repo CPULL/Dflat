@@ -1,0 +1,11 @@
+parse_recovery_cap.df(3,16): error: expected end of statement, found '1'
+parse_recovery_cap.df(4,16): error: expected end of statement, found '2'
+parse_recovery_cap.df(5,16): error: expected end of statement, found '3'
+parse_recovery_cap.df(6,16): error: expected end of statement, found '4'
+parse_recovery_cap.df(7,16): error: expected end of statement, found '5'
+parse_recovery_cap.df(8,16): error: expected end of statement, found '6'
+parse_recovery_cap.df(9,16): error: expected end of statement, found '7'
+parse_recovery_cap.df(10,16): error: expected end of statement, found '8'
+parse_recovery_cap.df(11,16): error: expected end of statement, found '9'
+parse_recovery_cap.df(12,18): error: expected end of statement, found '10'
+Only the first 10 errors are shown

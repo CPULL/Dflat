@@ -16,21 +16,29 @@ function activate(context) {
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider('dflat', new DflatConfigurationProvider()),
     vscode.debug.registerDebugAdapterDescriptorFactory('dflat', new DflatAdapterFactory()));
-  startLanguageServer();
+  startLanguageServer(context);
 }
 
 function deactivate() {
   return client ? client.stop() : undefined;
 }
 
-// the language server: the setting dflat.languageServerPath, then the nativecompiler of a Dflat repository in the workspace
-// (Compiler/nativeCompiler/build.<os>-<cpu>), then nativecompiler on the PATH; it runs with --lsp on its standard input and output
-function findLanguageServer() {
+// the language server: the setting dflat.languageServerPath, then the nativecompiler in the extension (server/), then the
+// nativecompiler of a Dflat repository in the workspace (Compiler/nativeCompiler/build.<os>-<cpu>), then nativecompiler on the PATH;
+// it runs with --lsp on its standard input and output
+function findLanguageServer(context) {
   const setting = vscode.workspace.getConfiguration('dflat').get('languageServerPath');
   if (setting) {
     return setting;
   }
   const exe = process.platform === 'win32' ? 'nativecompiler.exe' : 'nativecompiler';
+  const bundled = path.join(context.extensionPath, 'server', exe);
+  if (fs.existsSync(bundled)) {
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(bundled, 0o755); } catch { }   // a package made on Windows keeps no execute permission
+    }
+    return bundled;
+  }
   const os = process.platform === 'win32' ? 'win' : process.platform === 'darwin' ? 'osx' : 'linux';
   for (const workspace of vscode.workspace.workspaceFolders ?? []) {
     const candidate = path.join(workspace.uri.fsPath, 'Compiler', 'nativeCompiler', `build.${os}-${process.arch}`, exe);
@@ -41,13 +49,21 @@ function findLanguageServer() {
   return 'nativecompiler';
 }
 
-function startLanguageServer() {
+// the documentation of the built-in types and of Root that the server reads at the start (their members, for completion and hover):
+// the setting dflat.documentationPath, else the copy of native_documentation.df in the extension
+function findDocumentation(context) {
+  const setting = vscode.workspace.getConfiguration('dflat').get('documentationPath');
+  return setting || path.join(context.extensionPath, 'native_documentation.df');
+}
+
+function startLanguageServer(context) {
   if (!vscode.workspace.getConfiguration('dflat').get('languageServer', true)) {
     return;
   }
-  const command = findLanguageServer();
+  const command = findLanguageServer(context);
   client = new LanguageClient('dflat', 'Dflat language server', { command, args: ['--lsp'] }, {
-    documentSelector: [{ scheme: 'file', language: 'dflat' }, { scheme: 'untitled', language: 'dflat' }]
+    documentSelector: [{ scheme: 'file', language: 'dflat' }, { scheme: 'untitled', language: 'dflat' }],
+    initializationOptions: { documentationPath: findDocumentation(context) }
   });
   client.start().catch(error => {
     vscode.window.showWarningMessage(`The Dflat language server (${command}) does not start: ${error.message}. Set dflat.languageServerPath, or dflat.languageServer to false.`);

@@ -24,9 +24,9 @@ public class i8 {
   /// Parses a string into an i8 value. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i8 parse(string text)
   /// Parses a string into an i8 value, returning default on failure or overflow.
-  public static fun i8 parse(string text, i8 default)
+  public static fun i8 parse(string text, i8 defaultvalue)
   /// Parses a string into an i8 value using the specified format, returning default on failure or overflow.
-  public static fun i8 parse(string text, i8 default, string format)
+  public static fun i8 parse(string text, i8 defaultvalue, string format)
   /// Parses a string into an i8 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i8 parse(string text, string format)
 }
@@ -48,9 +48,9 @@ public class i16 {
   /// Parses a string into an i16 value. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i16 parse(string text)
   /// Parses a string into an i16 value, returning default on failure or overflow.
-  public static fun i16 parse(string text, i16 default)
+  public static fun i16 parse(string text, i16 defaultvalue)
   /// Parses a string into an i16 value using the specified format, returning default on failure or overflow.
-  public static fun i16 parse(string text, i16 default, string format)
+  public static fun i16 parse(string text, i16 defaultvalue, string format)
   /// Parses a string into an i16 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i16 parse(string text, string format)
 }
@@ -72,9 +72,9 @@ public class i32 {
   /// Parses a string into an i32 value. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i32 parse(string text)
   /// Parses a string into an i32 value, returning default on failure or overflow.
-  public static fun i32 parse(string text, i32 default)
+  public static fun i32 parse(string text, i32 defaultvalue)
   /// Parses a string into an i32 value using the specified format, returning default on failure or overflow.
-  public static fun i32 parse(string text, i32 default, string format)
+  public static fun i32 parse(string text, i32 defaultvalue, string format)
   /// Parses a string into an i32 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i32 parse(string text, string format)
 }
@@ -96,9 +96,9 @@ public class i64 {
   /// Parses a string into an i64 value. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i64 parse(string text)
   /// Parses a string into an i64 value, returning default on failure or overflow.
-  public static fun i64 parse(string text, i64 default)
+  public static fun i64 parse(string text, i64 defaultvalue)
   /// Parses a string into an i64 value using the specified format, returning default on failure or overflow.
-  public static fun i64 parse(string text, i64 default, string format)
+  public static fun i64 parse(string text, i64 defaultvalue, string format)
   /// Parses a string into an i64 value using the specified format. On failure or overflow, returns 0 and raises a silent ParseException.
   public static fun i64 parse(string text, string format)
 }
@@ -193,9 +193,9 @@ public class r32 {
   /// Parses a string into an r32 value. On failure, returns 0.0 and raises a silent ParseException.
   public static fun r32 parse(string text)
   /// Parses a string into an r32 value, returning default on failure.
-  public static fun r32 parse(string text, r32 default)
+  public static fun r32 parse(string text, r32 defaultvalue)
   /// Parses a string into an r32 value using the specified format, returning default on failure.
-  public static fun r32 parse(string text, r32 default, string format)
+  public static fun r32 parse(string text, r32 defaultvalue, string format)
   /// Parses a string into an r32 value using the specified format. On failure, returns 0.0 and raises a silent ParseException.
   public static fun r32 parse(string text, string format)
 }
@@ -213,9 +213,9 @@ public class r64 {
   /// Parses a string into an r64 value. On failure, returns 0.0 and raises a silent ParseException.
   public static fun r64 parse(string text)
   /// Parses a string into an r64 value, returning default on failure.
-  public static fun r64 parse(string text, r64 default)
+  public static fun r64 parse(string text, r64 defaultvalue)
   /// Parses a string into an r64 value using the specified format, returning default on failure.
-  public static fun r64 parse(string text, r64 default, string format)
+  public static fun r64 parse(string text, r64 defaultvalue, string format)
   /// Parses a string into an r64 value using the specified format. On failure, returns 0.0 and raises a silent ParseException.
   public static fun r64 parse(string text, string format)
 }
@@ -385,10 +385,10 @@ public class date {
   public static fun date parse(string text, string format)
 
   /// Parses a string into a date value, returning default when parsing fails.
-  public static fun date parse(string text, date default)
+  public static fun date parse(string text, date defaultvalue)
 
   /// Parses a string into a date value using the specified format, returning default when parsing fails.
-  public static fun date parse(string text, date default, string format)
+  public static fun date parse(string text, date defaultvalue, string format)
 
   /// Returns a new date offset by the specified number of years.
   public fun date addYears(i64 years)
@@ -460,10 +460,10 @@ public class time {
   public static fun time parse(string text, string format)
 
   /// Parses a string into a time value, returning default when parsing fails.
-  public static fun time parse(string text, time default)
+  public static fun time parse(string text, time defaultvalue)
 
   /// Parses a string into a time value using the specified format, returning default when parsing fails.
-  public static fun time parse(string text, time default, string format)
+  public static fun time parse(string text, time defaultvalue, string format)
 
   /// Returns a new time offset by the specified number of hours.
   public fun time addHours(i64 hours)
@@ -685,8 +685,8 @@ public class arr<T> {
   public fun arr<T> filter(bool(T) test)
   /// Returns a new arr<U> with transform applied to each item; leaves this array unchanged.
   public fun arr<U> map<U>(U(T) transform)
-  /// Folds elements left to right starting from start using step(acc, item); works on value types only.
-  public fun A reduce(A start, A(A, T) step)
+  /// Folds elements left to right starting from start using combine(acc, item); works on value types only.
+  public fun A reduce(A start, fun A(A, T) combine)
   /// Returns an iterator over indices 0..len-1; while open, size/order-changing operations raise ModifyingIteratedCollectionException.
   public fun arrIterator<T> getIterator()
 }
@@ -833,8 +833,8 @@ public class vec<T> : IndexCollection<T> {
   public fun vec<T> filter(bool(T) test)
   /// Returns a new vec<U> with transform applied to each item; leaves this vector unchanged.
   public fun vec<U> map<U>(U(T) transform)
-  /// Folds elements left to right starting from start using step(acc, item); works on value types only.
-  public fun A reduce(A start, A(A, T) step)
+  /// Folds elements left to right starting from start using combine(acc, item); works on value types only.
+  public fun A reduce(A start, fun A(A, T) combine)
   /// Returns the zero-based index of the first matching item, or uns.MAX if not found.
   public fun uns indexOf(T value)
   /// Sets every item up to len to value (value types, strings, or null; class instances are a compile error). Allowed while iterated.
@@ -911,8 +911,8 @@ public class list<T> : IndexCollection<T> {
   public fun list<T> filter(bool(T) test)
   /// Returns a new list<U> with transform applied to each item; leaves this list unchanged.
   public fun list<U> map<U>(U(T) transform)
-  /// Folds elements left to right starting from start using step(acc, item); works on value types only.
-  public fun A reduce(A start, A(A, T) step)
+  /// Folds elements left to right starting from start using combine(acc, item); works on value types only.
+  public fun A reduce(A start, fun A(A, T) combine)
   /// Appends items from other in O(m) (cloning objects; pass ->other to move items and end other).
   /// Raises ModifyingProtectedSourceException if other is this list. Forbidden while iterated.
   public fun add(IndexCollection<T> other)

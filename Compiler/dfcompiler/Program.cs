@@ -4,7 +4,7 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.334alpha";
+  public const string Version = "0.0.336alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
   public const string LanguageVersion = "0.0.42";
@@ -350,7 +350,7 @@ public static class Program {
         Console.WriteLine($"Interface: {dfiPath}");
       }
     } catch (DfException ex) {
-      Console.Error.WriteLine($"{SourceMap.Where(ex.Line, ex.Col)}: error: {SourceMap.ShowNames(ex.Message)}");
+      ReportErrors(ex, error => $"{SourceMap.Where(error.Line, error.Col)}: error: {SourceMap.ShowNames(error.Message)}");
       return 1;
     } catch (CompileException ex) {
       Console.Error.WriteLine($"{SourceMap.Where(ex.Line)}: error: {SourceMap.ShowNames(ex.Message)}");
@@ -485,8 +485,18 @@ public static class Program {
       tree.Dump(Console.Out, 0);
       return 0;
     } catch (DfException ex) {
-      Console.Error.WriteLine($"{path}({ex.Line},{ex.Col}): error: {ex.Message}");
+      ReportErrors(ex, error => $"{path}({error.Line},{error.Col}): error: {error.Message}");
       return 1;
+    }
+  }
+
+  // an error and the ones the parser found after it (up to Parser.MaxErrors), one per line
+  static void ReportErrors(DfException first, Func<DfException, string> format) {
+    foreach (var error in first.Others.Prepend(first)) {
+      Console.Error.WriteLine(format(error));
+    }
+    if (first.More) {
+      Console.Error.WriteLine($"Only the first {Parser.MaxErrors} errors are shown");
     }
   }
 

@@ -166,6 +166,7 @@ function Read-ErrorProgram($run) {
   $lines = @()
   foreach ($line in ($all -split "`r?`n")) {
     if ($line -match '([^\\/]+\.df\(\d+(?:,\d+)?\): error: .*)$') { $lines += $Matches[1] }
+    elseif ($line -match '^(Only the first \d+ errors are shown)') { $lines += $Matches[1] }   # after the errors of the parser (Parser.MaxErrors)
   }
   if ($lines.Count -eq 0) { return @{ Ok = $false; Text = 'NO ERROR (the program compiled)' } }
   return @{ Ok = $true; Text = ($lines -join "`n") }

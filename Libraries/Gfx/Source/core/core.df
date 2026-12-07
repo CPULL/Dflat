@@ -19,11 +19,13 @@ import gfx.g2d
 
 // ---------------------------------------------------------------- values (4)
 
+/// Represents a 2D vector with r32 components x and y.
 public struct<simd> Vec2 {
   r32 x,
   r32 y
 }
 
+/// Represents a straight (non-premultiplied) RGBA color with components from 0 to 1 (a defaults to 1).
 public struct<fixed> Color {           // straight (not premultiplied, 2.5), from 0 to 1
   r32 r,
   r32 g,
@@ -31,14 +33,19 @@ public struct<fixed> Color {           // straight (not premultiplied, 2.5), fro
   r32 a = 1
 }
 
+/// Controls how a Window maps its base logical size to the resized framebuffer.
 public enum ResizeMode { None, KeepPixelSize, Stretch, Fit, FitWidth, FitHeight }
+/// Identifies the pixel storage format of a Texture (currently Rgba8Srgb and Default are supported).
 public enum PixelFormat { Rgba8Srgb, Bgra8Srgb, Rgba8, Bgra8, Gray8, Bc7, Etc2, Default }
+/// Controls texture sampling interpolation when scaling (NearestNeighbour or Linear).
 public enum FilteringMode { NearestNeighbour, Linear }
 
+/// Signals a graphics, windowing, font, or Vulkan backend error.
 public class GfxException : Exception { }
 
 // a character of a font (2.7): its box in the atlas (top, left, width, height, in pixels of the atlas), the top-left of the box from the
 // pen on the baseline (xoff, yoff, y down) and how far the pen moves after it (advance)
+/// Describes a rendered glyph's atlas box (top, left, width, height in atlas pixels), baseline offset (xoff, yoff), and horizontal pen advance.
 public struct<fixed> FontCoords {
   r32 top,
   r32 left,
@@ -87,6 +94,7 @@ internal class TextureState(i32 core, u32 width, u32 height) {
 atrium enum NodeKind { Sprite, Multi, Label }
 
 // a rectangle in pixels: the frames of a sprite sheet (specs-gfx-g2d.md 3.2)
+/// Represents an axis-aligned rectangle in texture pixels (x, y, width, height).
 public struct<fixed> Rect {
   r32 x,
   r32 y,
@@ -95,6 +103,7 @@ public struct<fixed> Rect {
 }
 
 // a screen of the desktop (2.1), from GLFW: position in screen coordinates, size and refresh rate of its current mode, DPI scale
+/// Describes a connected desktop monitor, including its position, resolution, refresh rate, DPI scale, and primary status.
 public struct Screen {
   string name,
   i32 x,
@@ -107,6 +116,7 @@ public struct Screen {
 }
 
 // the screens connected now, the primary one first (2.1); no context needed
+/// Returns all connected monitors with the primary screen first (no GfxCtx required); raises GfxException if GLFW cannot start.
 public fun ->arr<Screen> getScreens() {
   if !init() {
     throw GfxException("GLFW cannot start")
@@ -1315,10 +1325,15 @@ internal class WindowGpu {
 
 // ---------------------------------------------------------------- textures (2.5)
 
+/// Represents an uploaded 2D GPU texture managed automatically while referenced by sprites or fonts.
 public class Texture {
+  /// Width of the texture in pixels.
   public readonly u32 width
+  /// Height of the texture in pixels.
   public readonly u32 height
+  /// Pixel storage format of the texture.
   public readonly PixelFormat format
+  /// Sampling filter mode used when drawing this texture.
   public readonly FilteringMode filtering
   internal readonly i32 core
 
@@ -1338,10 +1353,15 @@ public class Texture {
 // ---------------------------------------------------------------- fonts (2.7)
 
 // a font rendered from a TTF into its own atlas; made by GfxCtx.loadFont. The labels that use it keep its atlas alive (2.7)
+/// Represents a TrueType font rasterized into a dedicated Texture atlas by GfxCtx.loadFont().
 public class Font {
+  /// Family name read from the font metadata table (empty string if unavailable).
   public readonly string fontName
+  /// Pixel height used to rasterize this font.
   public readonly r32 size
+  /// Texture atlas containing the rendered glyphs for this font.
   public readonly Texture atlas              // owned by the font, never shared
+  /// Maps each loaded character to its FontCoords metrics inside the atlas.
   public readonly map<char, FontCoords> coords
 
   internal Font(string name, r32 sz, ->Texture texture, ->map<char, FontCoords> chars) {
@@ -1352,6 +1372,7 @@ public class Font {
   }
 
   // the box of a text laid out as a Label does it (specs-gfx-g2d.md 3.3): width 0 wraps only at '\n'
+  /// Measures the bounding (width, height) of text laid out as a Label; width <= 0 wraps only at '\n'.
   public fun (r32 width, r32 height) measure(string text, r32 width = 0) {
     if !GfxNative.fonts.hasKey(atlas.core) { return (0, 0) }
     r32 w, r32 h = GfxNative.measure(GfxNative.fonts[atlas.core], text, Math32.max(0, width))
@@ -1361,6 +1382,7 @@ public class Font {
 
 // ---------------------------------------------------------------- nodes (3.1)
 
+/// Common interface and transform/hierarchy properties for 2D scene nodes (Sprite, MultiSprite, Label).
 public trait Node2D {
   // the id of its native part, used by the nodes of gfx.g2d (a sibling namespace: atrium, spec 1.6.1)
   atrium readonly u64 id
@@ -1369,72 +1391,91 @@ public trait Node2D {
     id = node
   }
 
+  /// Controls whether this node and its descendants are drawn.
   public bool visible {
     R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].visible } return false }
     W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].visible = value } }
   }
+  /// True if this node, an ancestor, or its parent viewport has been closed.
   public bool closed { R: { return !GfxNative.nodes.hasKey(id) || GfxNative.nodes[id].closed } }
+  /// Local position of the node relative to its parent (or viewport origin if root).
   public pos {
+    /// Local horizontal position in world units.
     r32 x {
       R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].x } return 0 }
       W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].x = value } }
     },
+    /// Local vertical position in world units.
     r32 y {
       R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].y } return 0 }
       W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].y = value } }
     }
   }
+  /// Local rotation angle in radians around the pivot.
   public r32 rotation {
     R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].rotation } return 0 }
     W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].rotation = value } }
   }
+  /// Local scale factors applied around the pivot (defaults to (1, 1)).
   public scale {
+    /// Horizontal scale factor.
     r32 x {
       R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].sx } return 1 }
       W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].sx = value } }
     },
+    /// Vertical scale factor.
     r32 y {
       R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].sy } return 1 }
       W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].sy = value } }
     }
   }
+  /// Local pivot offset subtracted before scaling and rotating.
   public pivot {
+    /// Horizontal pivot offset in local units.
     r32 offx {
       R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].offx } return 0 }
       W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].offx = value } }
     },
+    /// Vertical pivot offset in local units.
     r32 offy {
       R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].offy } return 0 }
       W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].offy = value } }
     }
   }
+  /// Draw order within the viewport; lower values are drawn first, preserving tree order on ties.
   public i32 zindex {
     R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].zindex } return 0 }
     W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].zindex = value } }
   }
+  /// Straight RGBA color multiplier applied when drawing this node (defaults to opaque white).
   public Color tint {
     R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].tint } return Color(1, 1, 1, 1) }
     W: { if GfxNative.nodes.hasKey(id) { GfxNative.nodes[id].tint = value } }
   }
+  /// Number of direct child nodes attached to this node.
   public uns childCount { R: { if GfxNative.nodes.hasKey(id) { return GfxNative.nodes[id].children.len } return 0 } }
 
   // a child, created by this node and given to the caller (3.1)
+  /// Creates and attaches a child Sprite drawing texture in the same viewport.
   public fun ->Sprite addSprite(Texture texture) {
     u64 viewport = 0
     if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
     return Sprite(GfxNative.newNode(NodeKind.Sprite, viewport, id, texture.core))
   }
+  /// Creates and attaches a child MultiSprite displaying frame of sheet in the same viewport.
   public fun ->MultiSprite addMultiSprite(SpriteSheet sheet, u32 frame = 0) {
     u64 viewport = 0
     if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
     return MultiSprite(GfxNative.newMulti(viewport, id, sheet.id, frame))
   }
+  /// Creates and attaches a child Label rendering text with font in the same viewport.
   public fun ->Label addLabel(Font font, string text) {
     u64 viewport = 0
     if GfxNative.nodes.hasKey(id) { viewport = GfxNative.nodes[id].viewport }
     return Label(GfxNative.newLabel(viewport, id, font, text))
   }
   // moves this node under another node of the same viewport (3.1)
+  /// Reparents this node under parent in the same viewport; raises GfxException on cross-viewport moves or cycles.
   public fun setParent(Node2D parent) {
     GfxNative.setParent(id, parent.id)
   }
@@ -1442,6 +1483,7 @@ public trait Node2D {
 
 // ---------------------------------------------------------------- the 2D viewport (2.4)
 
+/// Represents an ordered 2D rendering layer belonging to a Window.
 public class Viewport2D {
   internal u64 id
 
@@ -1449,13 +1491,16 @@ public class Viewport2D {
     id = viewport
   }
 
+  /// True if this viewport or its owning Window has been closed.
   public bool closed { R: { return !GfxNative.viewports.hasKey(id) || GfxNative.viewports[id].closed } }
+  /// Reserved flag for linear-space color blending (currently only sRGB-space blending is active).
   public bool linearBlending {
     R: { if GfxNative.viewports.hasKey(id) { return GfxNative.viewports[id].linearBlending } return false }
     W: { if GfxNative.viewports.hasKey(id) { GfxNative.viewports[id].linearBlending = value } }
   }
 
   // a sprite with the start values of its most used fields, given to the caller (2.4)
+  /// Creates a root Sprite drawing texture at pos and scale inside this viewport.
   public fun ->Sprite addSprite(Texture texture, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1)) {
     Sprite s = Sprite(GfxNative.newNode(NodeKind.Sprite, id, 0, texture.core))
     s.pos = pos
@@ -1463,12 +1508,14 @@ public class Viewport2D {
     return s
   }
   // a sprite that shows one frame of a sheet (specs-gfx-g2d.md 3.2)
+  /// Creates a root MultiSprite displaying frame of sheet at pos and scale inside this viewport.
   public fun ->MultiSprite addMultiSprite(SpriteSheet sheet, u32 frame = 0, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1)) {
     MultiSprite s = MultiSprite(GfxNative.newMulti(id, 0, sheet.id, frame))
     s.pos = pos
     s.scale = scale
     return s
   }
+  /// Creates a root Label rendering text with font inside this viewport.
   public fun ->Label addLabel(Font font, string text) {
     return Label(GfxNative.newLabel(id, 0, font, text))
   }
@@ -1478,8 +1525,11 @@ public class Viewport2D {
 
 // ---------------------------------------------------------------- windows (2.2)
 
+/// Represents an OS window and its Vulkan swapchain, owning one or more Viewport2D layers.
 public class Window {
+  /// Base logical width of the window's world in units.
   public readonly u32 width                 // the base size: the units of the world (2.2)
+  /// Base logical height of the window's world in units.
   public readonly u32 height
   internal readonly i32 core
 
@@ -1489,7 +1539,9 @@ public class Window {
     core = id
   }
 
+  /// True if this window has been closed.
   public bool closed { R: { return !GfxNative.windows.hasKey(core) } }
+  /// Window title text displayed in the title bar.
   public string title {
     R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].title } return "" }
     W: {
@@ -1499,20 +1551,24 @@ public class Window {
       }
     }
   }
+  /// Straight RGBA clear color used to fill the window before drawing viewports (defaults to opaque black).
   public Color background {
     R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].background } return Color(0, 0, 0, 1) }
     W: { if GfxNative.windows.hasKey(core) { GfxNative.windows[core].background = value } }
   }
+  /// Resize scaling strategy applied when the window framebuffer size changes.
   public ResizeMode resizeMode {
     R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].resizeMode } return ResizeMode.None }
     W: { if GfxNative.windows.hasKey(core) { GfxNative.windows[core].resizeMode = value } }
   }
+  /// When true, restricts scaling factors to whole integers (>= 1) for Fit, FitWidth, and FitHeight modes.
   public bool integerScale {
     R: { if GfxNative.windows.hasKey(core) { return GfxNative.windows[core].integerScale } return false }
     W: { if GfxNative.windows.hasKey(core) { GfxNative.windows[core].integerScale = value } }
   }
 
   // one 2D viewport, in front of the others (2.4); on a closed window it is closed from the start (1.5)
+  /// Creates a new Viewport2D layered in front of existing viewports in this window.
   public fun ->Viewport2D createViewport2D() {
     u64 id = GfxNative.newId()
     ViewportState state = ViewportState(core)
@@ -1525,6 +1581,7 @@ public class Window {
     return Viewport2D(id)
   }
   // closes the window now; ending the object does the same (2.2)
+  /// Immediately closes the window and its viewports (also invoked automatically when the Window ends).
   public fun close() {
     GfxNative.closeWindow(core)
   }
@@ -1558,7 +1615,9 @@ fun onCursor(GlfwWindow w, r64 x, r64 y) {
 
 // ---------------------------------------------------------------- the context (2)
 
+/// Manages the graphics context, resource loading, window creation, and the per-frame update/render loop (import gfx.core).
 public class GfxCtx {
+  /// Initializes the GLFW windowing system and Vulkan instance; raises GfxException if GLFW cannot start.
   public GfxCtx() {
     if !init() {
       throw GfxException("GLFW cannot start")
@@ -1568,6 +1627,7 @@ public class GfxCtx {
 
   // a texture from raw premultiplied pixels (2.5); FIRST IMPLEMENTATION: only Rgba8Srgb. It goes to the GPU now, or with the first
   // window when there is none yet
+  /// Creates a Texture from raw premultiplied RGBA pixel bytes (supports Rgba8Srgb or Default); raises GfxException on invalid format or insufficient data.
   public fun ->Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) {
     if format != PixelFormat.Rgba8Srgb && format != PixelFormat.Default {
       throw GfxException("only Rgba8Srgb textures for now")
@@ -1586,6 +1646,7 @@ public class GfxCtx {
 
   // a font from the bytes of a TTF, read by the caller from any stream (2.7): its characters are rendered at size pixels (ascent +
   // descent) into one atlas; the characters that the font does not have are left out
+  /// Rasterizes a TrueType font buffer ttf at size pixels (1 to 1024) for the characters in chars; raises GfxException on invalid font data or size.
   public fun ->Font loadFont(arr<byte> ttf, r32 size, string chars = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~") {
     map<char, bool> seen = map<char, bool>()
     vec<char> list = vec<char>()
@@ -1713,6 +1774,7 @@ public class GfxCtx {
 
   // a sprite sheet cut in a grid (specs-gfx-g2d.md 3.2): frames of frameWidth x frameHeight, left to right then top to bottom, margin
   // pixels from the border of the texture, spacing pixels between them; only the frames that fit whole are taken
+  /// Cuts texture into a uniform grid of frameWidth by frameHeight frames with optional spacing and margin, keeping whole frames that fit.
   public fun ->SpriteSheet loadSheet(->Texture texture, u32 frameWidth, u32 frameHeight, u32 spacing = 0, u32 margin = 0) {
     vec<Rect> list = vec<Rect>()
     if frameWidth > 0 && frameHeight > 0 {
@@ -1733,6 +1795,7 @@ public class GfxCtx {
     return sheetOf(->texture, ->frames)
   }
   // a sprite sheet with frames of any rectangles, in pixels of the texture
+  /// Creates a SpriteSheet from explicit pixel Rect regions in frames within texture.
   public fun ->SpriteSheet loadSheet(->Texture texture, arr<Rect> frames) {
     arr<Rect> own = arr<Rect>[frames.len]
     for i in 0..frames.len {
@@ -1747,10 +1810,12 @@ public class GfxCtx {
   }
 
   // a window where the OS puts it (the primary screen)
+  /// Opens a window with title, logical dimensions width by height, and resizeMode using default OS placement; raises GfxException on failure.
   public fun ->Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
     return openWindow(title, width, height, resizeMode, false, "", 0, 0)
   }
   // a window centered in the work area of a screen (2.1); the primary screen when that one is not connected any more
+  /// Opens a window centered in the work area of screen (falling back to the primary screen if disconnected); raises GfxException on failure.
   public fun ->Window createWindow(string title, u32 width, u32 height, Screen screen, ResizeMode resizeMode = ResizeMode.KeepPixelSize) {
     return openWindow(title, width, height, resizeMode, true, screen.name, screen.x, screen.y)
   }
@@ -1792,6 +1857,7 @@ public class GfxCtx {
   }
 
   // one frame (2.9): the events and the input, then each window is drawn and presented
+  /// Polls window/input events for the frame and renders and presents all open windows.
   public fun update() {
     Input.beginFrame()
     glfwPollEvents()
@@ -1806,6 +1872,7 @@ public class GfxCtx {
     }
   }
 
+  /// Returns true if the OS has requested that window be closed (for example, via its close button).
   public fun bool closeRequested(Window window) {
     return GfxNative.windows.hasKey(window.core) && windowShouldClose(GfxNative.windows[window.core].os)
   }

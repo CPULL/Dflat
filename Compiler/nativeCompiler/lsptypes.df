@@ -1,0 +1,576 @@
+// The types of the language server (step 4): the type of the expression before a dot or under the cursor, worked out from the
+// declarations of the index (lspindex.df) and from the documentation of the built-ins (native_documentation.df). It is not a type
+// check: it follows what is written (the type of a variable, of a field, the result of a function, the items of a collection) and
+// gives up ("") when it cannot tell; then the server does as before the types (the members of every type).
+// What a resolution gives, as text:
+//   "T"        a value of the type T (vec<Box>, Box?)
+//   "type:T"   the type T itself: its static members, constants and enum entries follow a dot
+//   "ns:N"     the namespace N (Root.IO): its namespaces, types and functions follow a dot
+//   ""         not known
+namespace dflat.compiler
+
+import Root
+
+// a member or a declaration found for a name: what hover shows and where go to definition goes
+public class Found(string name, i32 kind, string type, string detail, string uri, i32 line, i32 col) {
+  public string name
+  public i32 kind
+  public string type     // its type, the type parameters of its class filled in
+  public string detail   // its signature, the same way
+  public string uri
+  public i32 line        // from 1
+  public i32 col         // from 0
+  public string doc = ""   // its documentation comment (spec 1.1)
+}
+
+// ---------------------------------------------------------------- types as text
+
+// a type of the syntax tree as it is written: vec<Box>, Box?, *i32, (i32, string), fun i32(string); "" for a node that is not a type
+fun ->string typeString(@Node t) {
+  string k = t.kind
+  if k == "Type" {
+    string out = t.text ?? ""
+    string args = ""
+    for c in t.children {
+      string a = typeString(c)
+      if a == "" then continue
+      if args != "" then args += ", "
+      args += a
+    }
+    if args != "" then out += "<" + args + ">"
+    return out
+  }
+  if k == "Nullable" then return firstType(t) + "?"
+  if k == "Pointer" then return "*" + firstType(t)
+  if k == "WritablePointer" then return "&*" + firstType(t)
+  if k == "CountedType" then return "@" + firstType(t)
+  if k == "WeakType" then return "%" + firstType(t)
+  if k == "WritableType" then return "&" + firstType(t)
+  if k == "TupleType" {
+    string parts = ""
+    for c in t.children {
+      string a = typeString(c)
+      if a == "" then continue
+      if parts != "" then parts += ", "
+      parts += a
+    }
+    return "(" + parts + ")"
+  }
+  if k == "FunType" {
+    string result = ""
+    string parts = ""
+    for c in t.children {
+      if c.kind == "Returns" {
+        result = firstType(c)
+      } else {
+        for p in c.children {
+          string a = typeString(p)
+          if a == "" then continue
+          if parts != "" then parts += ", "
+          parts += a
+        }
+      }
+    }
+    if result != "" then return "fun " + result + "(" + parts + ")"
+    return "fun(" + parts + ")"
+  }
+  if k == "LendType" || k == "ModeType" || k == "ValueType" || k == "Specific" || k == "Volatile" then return firstType(t)
+  return ""
+}
+
+// the first child of a node that is a type, as text ("" when there is none): the type of a declaration, a parameter, a result
+fun ->string firstType(@Node n) {
+  for c in n.children {
+    string t = typeString(c)
+    if t != "" then return t
+  }
+  return ""
+}
+
+// the parameters of a function as written: (i32 a, string b)
+fun ->string paramsText(@Node params) {
+  string out = ""
+  for p in params.children {
+    if p.text == null then continue
+    if out != "" then out += ", "
+    string t = firstType(p)
+    if t != "" then out += t + " "
+    out += p.text ?? ""
+  }
+  return "(" + out + ")"
+}
+
+// the modifier word among the Mods of a declaration
+fun bool hasMod(@Node n, string word) {
+  for c in n.children {
+    if c.kind == "Mods" {
+      for w in (c.text ?? "").split(" ") {
+        if w == word then return true
+      }
+    }
+  }
+  return false
+}
+
+fun ->string joined(vec<string> items) {
+  string out = ""
+  for item in items {
+    if out != "" then out += ", "
+    out += item
+  }
+  return out
+}
+
+// the type and its arguments: vec<map<string, i32>>? is ("vec", ["map<string, i32>"]); the markers @ % & * and the ? are left out
+fun (string head, vec<string> args) splitType(string text) {
+  string t = text.trim()
+  while t.len > 0 && (t[0] == '@' || t[0] == '%' || t[0] == '&' || t[0] == '*') {
+    t = t.substr(1, t.len - 1)
+  }
+  while t.len > 0 && t[t.len - 1] == '?' {
+    t = t.substr(0, t.len - 1)
+  }
+  vec<string> args = []
+  int open = t.indexOf('<')
+  if open < 0 || t[t.len - 1] != '>' then return (t, args)
+  string head = t.substr(0, (uns)open)
+  i32 depth = 0
+  uns start = (uns)open + 1
+  for i in (uns)open + 1..t.len - 1 {
+    char c = t[i]
+    if c == '<' || c == '(' then depth++
+    if c == '>' || c == ')' then depth--
+    if c == ',' && depth == 0 {
+      args.add(t.substr(start, i - start).trim())
+      start = i + 1
+    }
+  }
+  args.add(t.substr(start, t.len - 1 - start).trim())
+  return (head, args)
+}
+
+// the last part of a qualified name: Root.IO.File is File
+fun ->string lastPart(string name) {
+  int dot = name.lastIndexOf('.')
+  if dot < 0 then return name
+  return name.substr((uns)dot + 1, name.len - (uns)dot - 1)
+}
+
+// the names of the type parameters replaced by the arguments, whole words only: T in vec<T> with T = Box is vec<Box>
+fun ->string substitute(string text, vec<string> names, vec<string> args) {
+  if names.len == 0 || args.len == 0 then return text
+  string out = ""
+  string word = ""
+  StringIterator it = text.getIterator()
+  while !it.ended {
+    char c = it.peek()
+    it.skip()
+    if c.isLetterOrDigit() || c == '_' {
+      word += c
+      continue
+    }
+    out += replaced(word, names, args)
+    word = ""
+    out += c
+  }
+  out += replaced(word, names, args)
+  return out
+}
+
+fun ->string replaced(string word, vec<string> names, vec<string> args) {
+  for i in 0..names.len {
+    if names[i] == word && i < args.len then return args[i]
+  }
+  return word
+}
+
+// ---------------------------------------------------------------- expressions as text
+
+// an expression as the text the server reads again to find its type (box.items[0].next?.area()); "" when it has a part the server
+// does not follow (the arguments and the indexes are left out: only the types matter)
+fun ->string exprText(@Node e) {
+  string k = e.kind
+  if k == "Name" then return e.text ?? ""
+  if (k == "Member" || k == "SafeMember") && e.children.len > 0 {
+    string inner = exprText(e.children[0])
+    if inner == "" then return ""
+    if k == "SafeMember" then return inner + "?." + (e.text ?? "")
+    return inner + "." + (e.text ?? "")
+  }
+  if k == "Index" && e.children.len > 0 {
+    string inner = exprText(e.children[0])
+    if inner == "" then return ""
+    return inner + "[0]"
+  }
+  if k == "Call" && e.children.len > 0 {
+    string inner = exprText(e.children[0])
+    if inner == "" then return ""
+    return inner + "()"
+  }
+  if k == "GenericRef" && e.children.len > 1 {
+    string inner = exprText(e.children[0])
+    if inner == "" then return ""
+    string args = ""
+    for i in 1..e.children.len {
+      string a = typeString(e.children[i])
+      if a == "" then return ""
+      if args != "" then args += ", "
+      args += a
+    }
+    return inner + "<" + args + ">"
+  }
+  if (k == "Paren" || k == "Copy" || k == "Binary" && e.text == "??") && e.children.len > 0 then return exprText(e.children[0])
+  return ""
+}
+
+// the initializer of a var: "=T" when its type is plain (a cast, a literal), else its text
+fun ->string initText(@Node e) {
+  string k = e.kind
+  if (k == "Cast" || k == "Transmute") && e.children.len > 0 {
+    string t = typeString(e.children[0])
+    if t == "" then return ""
+    return "=" + t
+  }
+  if k == "String" || k == "Interp" then return "=string"
+  if k == "Char" then return "=char"
+  if k == "Bool" then return "=bool"
+  return exprText(e)
+}
+
+// the expression that ends just before position end of a line (the one before a dot): names, dots, ?., and the brackets of calls
+// and indexes; "" when there is none
+fun ->string chainBefore(string text, uns end) {
+  uns start = end
+  while start > 0 {
+    char c = text[start - 1]
+    if isNameChar(c) {
+      while start > 0 && isNameChar(text[start - 1]) {
+        start--
+      }
+    } else if c == ')' || c == ']' {
+      // back to the bracket that opens it
+      i32 depth = 0
+      while start > 0 {
+        char b = text[start - 1]
+        if b == ')' || b == ']' then depth++
+        if b == '(' || b == '[' then depth--
+        start--
+        if depth == 0 then break
+      }
+      if depth != 0 then return ""
+      continue   // f(x): the name before the bracket
+    } else {
+      break
+    }
+    // a dot (or ?.) before the name: the chain goes on
+    if start > 0 && text[start - 1] == '.' {
+      start--
+      if start > 0 && text[start - 1] == '?' then start--
+      continue
+    }
+    break
+  }
+  return text.substr(start, end - start).trim()
+}
+
+// ---------------------------------------------------------------- finding declarations
+
+// the files whose declarations a file sees: its own, those of its project, and the documentation of the built-ins
+fun bool inScope(vec<SourceFile> files, int at, uns other) {
+  if (uns)at == other || files[other].docs then return true
+  string root = files[(uns)at].root
+  return root != "" && files[other].root.toLower() == root.toLower()
+}
+
+// the type named name (the last part of a qualified name, without type arguments): its file and its place there; the project
+// first, then the built-ins; (-1, -1) when there is none
+fun (int file, int index) findType(vec<SourceFile> files, int at, string name) {
+  string wanted = lastPart(splitType(name).head)
+  if wanted == "" then return (-1, -1)
+  for pass in 0..2 {
+    for i in 0..files.len {
+      if !inScope(files, at, i) || files[i].docs != (pass == 1) then continue
+      for j in 0..files[i].symbols.len {
+        if isType(files[i].symbols[j].kind) && files[i].symbols[j].name == wanted then return ((int)i, (int)j)
+      }
+    }
+  }
+  return (-1, -1)
+}
+
+// the members named name ("": all of them) of the type t and of its parents, the type parameters filled in. mode 0: the members of
+// a value (not the static ones); 1: the static members, constants and enum entries (reached through the type); 2: all
+fun collectMembers(vec<SourceFile> files, int at, string t, string name, i32 mode, i32 depth, &vec<Found> out) {
+  if depth > 8 then return
+  var split = splitType(t)
+  var place = findType(files, at, split.head)
+  if place.file < 0 then return
+  uns fi = (uns)place.file
+  uns si = (uns)place.index
+  string uri = files[fi].uri
+  for m in files[fi].symbols[si].children {
+    if m.kind == SYM_CONSTRUCTOR || m.name == "" then continue
+    if name != "" && m.name != name then continue
+    if mode == 0 && m.isStatic then continue
+    if mode == 1 && !m.isStatic then continue
+    string type = substitute(m.type, files[fi].symbols[si].generics, split.args)
+    string detail = substitute(m.detail, files[fi].symbols[si].generics, split.args)
+    Found f = Found(m.name, m.kind, type, detail, uri, m.line, m.col)
+    f.doc = m.doc
+    out.add(->f)
+  }
+  for p in files[fi].symbols[si].parents {
+    collectMembers(files, at, substitute(p, files[fi].symbols[si].generics, split.args), name, mode, depth + 1, &out)
+  }
+}
+
+// the namespace that a name means: Root, Root.IO, IO (the last part is enough: import Root makes IO and Console visible); ""
+fun ->string findNamespace(vec<SourceFile> files, int at, string name) {
+  if name == "" then return ""
+  for i in 0..files.len {
+    if !inScope(files, at, i) then continue
+    for s in files[i].symbols {
+      if s.ns == "" then continue
+      // the namespace of the symbol and the ones that hold it
+      string candidate = s.ns
+      while candidate != "" {
+        if candidate == name || candidate.endsWith("." + name) then return candidate
+        int dot = candidate.lastIndexOf('.')
+        if dot < 0 then break
+        candidate = candidate.substr(0, (uns)dot)
+      }
+    }
+  }
+  return ""
+}
+
+// the declarations of the top level named name ("": all) in the namespace ns: types, functions, globals, constants
+fun collectInNamespace(vec<SourceFile> files, int at, string ns, string name, &vec<Found> out) {
+  for i in 0..files.len {
+    if !inScope(files, at, i) then continue
+    for s in files[i].symbols {
+      if s.ns != ns || s.name == "" then continue
+      if name != "" && s.name != name then continue
+      Found f = Found(s.name, s.kind, s.type, s.detail, files[i].uri, s.line, s.col)
+      f.doc = s.doc
+      out.add(->f)
+    }
+  }
+}
+
+// the namespaces right inside ns: Root holds IO and Console
+fun collectSubNamespaces(vec<SourceFile> files, int at, string ns, &hset<string> out) {
+  string prefix = ns + "."
+  for i in 0..files.len {
+    if !inScope(files, at, i) then continue
+    for s in files[i].symbols {
+      if !s.ns.startsWith(prefix) then continue
+      string rest = s.ns.substr(prefix.len, s.ns.len - prefix.len)
+      int dot = rest.indexOf('.')
+      if dot >= 0 then rest = rest.substr(0, (uns)dot)
+      if rest != "" then out.add(rest)
+    }
+  }
+}
+
+// the declarations of the top level named name (functions, globals, constants, types) of the project and of the built-ins
+fun collectTopLevel(vec<SourceFile> files, int at, string name, &vec<Found> out) {
+  for i in 0..files.len {
+    if !inScope(files, at, i) then continue
+    for s in files[i].symbols {
+      if s.name == name {
+        Found f = Found(s.name, s.kind, s.type, s.detail, files[i].uri, s.line, s.col)
+        f.doc = s.doc
+        out.add(->f)
+      }
+    }
+  }
+}
+
+// the type of the body that holds the line in a file ("" when there is none)
+fun ->string typeAround(vec<SourceFile> files, int at, i32 line) {
+  for s in files[(uns)at].symbols {
+    if isType(s.kind) && s.line <= line && line <= s.endLine {
+      if s.generics.len > 0 then return s.name + "<" + joined(s.generics) + ">"
+      return s.name
+    }
+  }
+  return ""
+}
+
+// the parameter or local named name of the functions around the line, declared at or before it (the latest one); then a variable of
+// the top-level code. Its type, its initializer and its documentation, and the line of its declaration (0 when there is none)
+fun (i32 line, string type, string init, string doc) findVariable(vec<SourceFile> files, int at, i32 line, string name) {
+  i32 bestLine = 0
+  string type = ""
+  string init = ""
+  string doc = ""
+  localIn(files[(uns)at].symbols, line, name, &bestLine, &type, &init, &doc)
+  if bestLine == 0 {
+    for v in files[(uns)at].topLocals {
+      if v.name == name && v.line <= line && v.line >= bestLine {
+        bestLine = v.line
+        type = v.type
+        init = v.init
+        doc = v.doc
+      }
+    }
+  }
+  return (bestLine, type, init, doc)
+}
+
+fun localIn(vec<Symbol> list, i32 line, string name, &i32 bestLine, &string type, &string init, &string doc) {
+  for s in list {
+    if s.line <= line && line <= s.endLine {
+      for v in s.locals {
+        if v.name == name && v.line <= line && v.line >= bestLine {
+          bestLine = v.line
+          type = v.type
+          init = v.init
+          doc = v.doc
+        }
+      }
+      localIn(s.children, line, name, &bestLine, &type, &init, &doc)
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the type of an expression
+
+// the type of an expression written as text, read at a line of a file
+fun ->string resolveText(vec<SourceFile> files, int at, string text, i32 line, i32 depth) {
+  if text == "" || depth > 12 then return ""
+  Lexer lexer = Lexer(text, 1)
+  arr<Token> tokens = lexer.tokenize()
+  Parser parser = Parser(->tokens)
+  Node e = parser.parseExpr()
+  return resolveExpr(files, at, ->e, line, depth + 1)
+  catch SourceException ex {
+    return ""
+  }
+}
+
+// the type of a variable from its written type, or from its initializer when it is var
+fun ->string variableType(vec<SourceFile> files, int at, string type, string init, i32 line, i32 depth) {
+  if type != "" && type != "var" then return type
+  if init == "" then return ""
+  if init.startsWith("=") then return init.substr(1, init.len - 1)
+  if init.startsWith("in:") then return itemType(resolveText(files, at, init.substr(3, init.len - 3), line, depth), false)
+  return resolveText(files, at, init, line, depth)
+}
+
+// the items of a collection: by an index (map: its values) or in a for (map: not known)
+fun ->string itemType(string t, bool indexed) {
+  if t == "" || t.startsWith("type:") || t.startsWith("ns:") then return ""
+  var split = splitType(t)
+  string head = lastPart(split.head)
+  if head == "string" || head == "string1k" then return "char"
+  if (head == "arr" || head == "vec" || head == "list" || head == "set" || head == "hset" || head == "span") && split.args.len > 0 {
+    return split.args[0]
+  }
+  if indexed && (head == "map" || head == "hmap") && split.args.len > 1 then return split.args[1]
+  return ""
+}
+
+fun ->string resolveExpr(vec<SourceFile> files, int at, @Node e, i32 line, i32 depth) {
+  if depth > 24 then return ""
+  string k = e.kind
+  if k == "Name" then return resolveName(files, at, e.text ?? "", line, depth)
+  if (k == "Member" || k == "SafeMember") && e.children.len > 0 {
+    return memberType(files, at, resolveExpr(files, at, e.children[0], line, depth + 1), e.text ?? "")
+  }
+  if k == "Call" && e.children.len > 0 {
+    string callee = e.children[0].kind
+    if callee == "Name" {
+      string name = e.children[0].text ?? ""
+      // a constructor: Box(1) is a Box
+      var place = findType(files, at, name)
+      if place.file >= 0 then return name
+      vec<Found> found = []
+      collectTopLevel(files, at, name, &found)
+      for f in found {
+        if f.kind == SYM_FUNCTION then return f.type
+      }
+      return ""
+    }
+    if callee == "GenericRef" && e.children[0].children.len > 1 {
+      // vec<Box>() is a vec<Box>
+      string target = exprText(e.children[0])
+      var place = findType(files, at, target)
+      if place.file >= 0 then return target
+      return ""
+    }
+    // a method: its result (memberType gives it)
+    string result = resolveExpr(files, at, e.children[0], line, depth + 1)
+    if result.startsWith("type:") || result.startsWith("ns:") then return ""
+    return result
+  }
+  if k == "GenericRef" && e.children.len > 1 {
+    // Stack<i32>.create(): the type with its arguments
+    string target = exprText(e)
+    if findType(files, at, target).file >= 0 then return "type:" + target
+    return ""
+  }
+  if k == "Index" && e.children.len > 0 then return itemType(resolveExpr(files, at, e.children[0], line, depth + 1), true)
+  if (k == "Paren" || k == "Copy" || k == "Binary" && e.text == "??") && e.children.len > 0 {
+    return resolveExpr(files, at, e.children[0], line, depth + 1)
+  }
+  if (k == "Cast" || k == "Transmute") && e.children.len > 0 then return typeString(e.children[0])
+  if k == "String" || k == "Interp" then return "string"
+  if k == "Char" then return "char"
+  if k == "Bool" then return "bool"
+  return ""
+}
+
+// what a name means at a line: a variable, a field of the type around, a global, a type, a namespace
+fun ->string resolveName(vec<SourceFile> files, int at, string name, i32 line, i32 depth) {
+  if name == "" then return ""
+  string around = typeAround(files, at, line)
+  if name == "this" then return around
+  var v = findVariable(files, at, line, name)
+  if v.line > 0 then return variableType(files, at, v.type, v.init, v.line, depth)
+  if around != "" {
+    vec<Found> members = []
+    collectMembers(files, at, around, name, 2, 0, &members)
+    if members.len > 0 then return members[0].type
+  }
+  // a global or a constant of the top level
+  for i in 0..files.len {
+    if !inScope(files, at, i) then continue
+    for s in files[i].symbols {
+      if s.name == name && (s.kind == SYM_VARIABLE || s.kind == SYM_CONSTANT) then return variableType(files, (int)i, s.type, s.init, s.line, depth)
+    }
+  }
+  if findType(files, at, name).file >= 0 then return "type:" + name
+  string ns = findNamespace(files, at, name)
+  if ns != "" then return "ns:" + ns
+  return ""
+}
+
+// the type of the member name of what base is (a value, a type or a namespace); "" when it is not known
+fun ->string memberType(vec<SourceFile> files, int at, string base, string name) {
+  if base == "" || name == "" then return ""
+  if base.startsWith("ns:") {
+    string ns = base.substr(3, base.len - 3)
+    hset<string> subs = []
+    collectSubNamespaces(files, at, ns, &subs)
+    if subs.has(name) then return "ns:" + ns + "." + name
+    vec<Found> found = []
+    collectInNamespace(files, at, ns, name, &found)
+    if found.len == 0 then return ""
+    if isType(found[0].kind) then return "type:" + name
+    return found[0].type
+  }
+  i32 mode = 0
+  string t = base
+  if base.startsWith("type:") {
+    mode = 1
+    t = base.substr(5, base.len - 5)
+  }
+  vec<Found> found = []
+  collectMembers(files, at, t, name, mode, 0, &found)
+  if found.len == 0 then return ""
+  if found[0].kind == SYM_ENUM_MEMBER then return splitType(t).head
+  if found[0].type == "var" then return ""
+  return found[0].type
+}

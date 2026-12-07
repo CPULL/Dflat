@@ -1,8 +1,10 @@
 // The language server of Dflat: the Language Server Protocol over the standard input and output (ConsoleStream, stdlib 6.8.6).
 // Each message is a header "Content-Length: n" and an empty line, then n bytes of JSON (UTF-8). The client sends the whole text of a file
 // when it is opened and at every change; the server runs the preprocessor, the lexer and the parser on it and sends back the errors
-// (the first one only, until the parser recovers from errors) and the warnings of the preprocessor (step 1). It keeps the declarations
-// of the files of the project (lspindex.df) for the outline, go to definition and the completion of names (step 2).
+// (up to Parser.maxErrors: the parser recovers from its errors, step 3) and the warnings of the preprocessor (step 1). It keeps the declarations
+// of the files of the project (lspindex.df) for the outline, go to definition and the completion of names (step 2). After a dot and
+// for hover it works out the type of what is written before (lsptypes.df, step 4); the built-in types and Root come from the
+// documentation file that the client names at the start (initializationOptions.documentationPath: native_documentation.df).
 //   nativecompiler --lsp
 namespace dflat.compiler
 
@@ -72,7 +74,12 @@ public class LanguageServer {
       }
     }
     if method == "initialize" {
-      string capabilities = "{\"textDocumentSync\":1,\"documentSymbolProvider\":true,\"definitionProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}"
+      JsonNode params = message.get("params")
+      if params.hasKey("initializationOptions") {
+        JsonNode options = params.get("initializationOptions")
+        if options.isObject() && options.hasKey("documentationPath") then loadDocs(options.get("documentationPath").getStringValue())
+      }
+      string capabilities = "{\"textDocumentSync\":1,\"documentSymbolProvider\":true,\"definitionProvider\":true,\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}"
       reply(id, "{\"capabilities\":" + capabilities + ",\"serverInfo\":{\"name\":\"nativecompiler\",\"version\":" + jsonString(compilerVersion) + "}}")
     } else if method == "shutdown" {
       shutdownAsked = true
@@ -102,7 +109,7 @@ public class LanguageServer {
       } else {
         reply(id, symbolsJson(files[(uns)at].symbols))
       }
-    } else if method == "textDocument/definition" || method == "textDocument/completion" {
+    } else if method == "textDocument/definition" || method == "textDocument/completion" || method == "textDocument/hover" {
       JsonNode params = message.get("params")
       string uri = params.get("textDocument").get("uri").getStringValue()
       JsonNode position = params.get("position")
@@ -110,6 +117,8 @@ public class LanguageServer {
       i32 character = (i32)position.get("character").getIntValue()
       if method == "textDocument/definition" {
         reply(id, definition(uri, line, character))
+      } else if method == "textDocument/hover" {
+        reply(id, hover(uri, line, character))
       } else {
         reply(id, completion(uri, line, character))
       }
@@ -177,6 +186,107 @@ public class LanguageServer {
     catch Exception ex { }
   }
 
+  // the documentation of the built-ins (native_documentation.df): its types, members and namespaces are known in every project
+  fun loadDocs(string path) {
+    if path == "" || find(path) >= 0 then return
+    SourceFile docs = SourceFile(path, pathToUri(path), "")
+    docs.docs = true
+    readFile(&docs)
+    files.add(->docs)
+  }
+
+  // what is written before the dot in front of the name at a position, as a resolution of lsptypes.df ("" when there is no dot or
+  // when it is not known)
+  fun ->string beforeDot(int at, i32 line, i32 character) {
+    if line < 0 || (u64)line >= files[(uns)at].lines.len then return ""
+    string text = files[(uns)at].lines[(u64)line]
+    uns start = (uns)character
+    if start > text.len then start = text.len
+    while start > 0 && isNameChar(text[start - 1]) {
+      start--
+    }
+    if start == 0 || text[start - 1] != '.' then return ""
+    uns end = start - 1
+    if end > 0 && text[end - 1] == '?' then end--
+    return resolveText(files, at, chainBefore(text, end), line + 1, 0)
+  }
+
+  // the members that follow a dot after base: the namespaces, types and functions of a namespace, the static members of a type, the
+  // members of a value
+  fun dotMembers(int at, string base, string name, &vec<Found> out) {
+    if base.startsWith("ns:") {
+      string ns = base.substr(3, base.len - 3)
+      hset<string> subs = []
+      collectSubNamespaces(files, at, ns, &subs)
+      for sub in subs {
+        if name == "" || sub == name then out.add(Found(sub, SYM_NAMESPACE, "", "namespace " + ns + "." + sub, "", 0, 0))
+      }
+      collectInNamespace(files, at, ns, name, &out)
+      return
+    }
+    if base.startsWith("type:") {
+      collectMembers(files, at, base.substr(5, base.len - 5), name, 1, 0, &out)
+      return
+    }
+    collectMembers(files, at, base, name, 0, 0, &out)
+  }
+
+  // hover: what the name under the position is, as its declaration is written (the type of a variable, the signature of a function,
+  // all the overloads); after a dot, in the type of what is before it
+  fun ->string hover(string uri, i32 line, i32 character) {
+    int at = find(uriToPath(uri))
+    if at < 0 then return "null"
+    var w = files[(uns)at].wordAt(line, character)
+    if w.word == "" then return "null"
+    i32 l = line + 1
+    vec<Found> found = []
+    string text = ""
+    string doc = ""
+    if w.dot {
+      string base = beforeDot(at, line, character)
+      if base == "" then return "null"
+      dotMembers(at, base, w.word, &found)
+    } else {
+      var v = findVariable(files, at, l, w.word)
+      if v.line > 0 {
+        string type = variableType(files, at, v.type, v.init, v.line, 0)
+        if type == "" then type = v.type
+        text = w.word
+        if type != "" then text = type + " " + w.word
+        doc = v.doc
+      } else {
+        string around = typeAround(files, at, l)
+        if around != "" then collectMembers(files, at, around, w.word, 2, 0, &found)
+        if found.len == 0 then collectTopLevel(files, at, w.word, &found)
+        if found.len == 0 {
+          string ns = findNamespace(files, at, w.word)
+          if ns != "" then text = "namespace " + ns
+        }
+      }
+    }
+    // each declaration as code, its documentation comment below it; the overloads without one share a block
+    string value = ""
+    if text != "" then value = codeBlock(text, doc)
+    hset<string> seen = []
+    string plain = ""
+    for f in found {
+      if f.detail == "" || !seen.add(f.detail) then continue
+      if f.doc == "" {
+        if plain != "" then plain += "\n"
+        plain += f.detail
+        continue
+      }
+      if value != "" then value += "\n\n"
+      value += codeBlock(f.detail, f.doc)
+    }
+    if plain != "" {
+      if value != "" then value += "\n\n"
+      value += codeBlock(plain, "")
+    }
+    if value == "" then return "null"
+    return "{\"contents\":{\"kind\":\"markdown\",\"value\":" + jsonString(value) + "}}"
+  }
+
   // the files of the project of files[at]: true for itself and for the files with the same project folder
   fun bool sameProject(int at, uns other) {
     if (uns)at == other then return true
@@ -194,6 +304,18 @@ public class LanguageServer {
     i32 l = line + 1
     string out = ""
     if w.dot {
+      // the members of the type of what is before the dot; when it is not known, as before the types
+      string base = beforeDot(at, line, character)
+      if base != "" {
+        vec<Found> found = []
+        dotMembers(at, base, w.word, &found)
+        for f in found {
+          if f.uri == "" then continue
+          if out != "" then out += ","
+          out += location(f.uri, f.line, f.col, f.name)
+        }
+        if out != "" then return "[" + out + "]"
+      }
       string typeName = w.before
       if typeName == "this" then typeName = enclosingType(files[(uns)at].symbols, l)
       for i in 0..files.len {
@@ -245,6 +367,16 @@ public class LanguageServer {
     hset<string> seen = []
     string out = ""
     if w.dot {
+      // the members of the type of what is before the dot; when it is not known, as before the types
+      string base = beforeDot(at, line, character)
+      if base != "" {
+        vec<Found> found = []
+        dotMembers(at, base, "", &found)
+        for f in found {
+          addItem(f.name, f.kind, f.detail, f.doc, &seen, &out)
+        }
+        if out != "" then return "[" + out + "]"
+      }
       string typeName = w.before
       if typeName == "this" then typeName = enclosingType(files[(uns)at].symbols, l)
       for i in 0..files.len {
@@ -259,22 +391,27 @@ public class LanguageServer {
     }
     localItems(files[(uns)at].symbols, l, &seen, &out)
     for v in files[(uns)at].topLocals {
-      if v.line <= l then addItem(v.name, v.kind, v.detail, &seen, &out)
+      if v.line <= l then addItem(v.name, v.kind, v.detail, v.doc, &seen, &out)
     }
     string typeName = enclosingType(files[(uns)at].symbols, l)
     if typeName != "" then memberItems(files[(uns)at].symbols, typeName, &seen, &out)
     for i in 0..files.len {
       if sameProject(at, i) {
         for s in files[i].symbols {
-          addItem(s.name, s.kind, s.detail, &seen, &out)
+          addItem(s.name, s.kind, s.detail, s.doc, &seen, &out)
+        }
+      } else if files[i].docs {
+        // the built-in types (the functions of Root are reached through their namespace)
+        for s in files[i].symbols {
+          if isType(s.kind) then addItem(s.name, s.kind, s.detail, s.doc, &seen, &out)
         }
       }
     }
     for k in Lexer.keywords {
-      addItem(k, 0, "", &seen, &out)
+      addItem(k, 0, "", "", &seen, &out)
     }
     for t in Parser.builtinTypes {
-      addItem(t, SYM_STRUCT, "", &seen, &out)
+      addItem(t, SYM_STRUCT, "", "", &seen, &out)
     }
     return "[" + out + "]"
   }
@@ -368,7 +505,7 @@ fun memberItems(vec<Symbol> list, string typeName, &hset<string> seen, &string o
   for s in list {
     if isType(s.kind) && (typeName == "" || s.name == typeName) {
       for m in s.children {
-        if m.kind != SYM_CONSTRUCTOR then addItem(m.name, m.kind, m.detail, &seen, &out)
+        if m.kind != SYM_CONSTRUCTOR then addItem(m.name, m.kind, m.detail, m.doc, &seen, &out)
       }
     }
   }
@@ -380,14 +517,21 @@ fun localItems(vec<Symbol> list, i32 line, &hset<string> seen, &string out) {
     if s.line <= line && line <= s.endLine {
       localItems(s.children, line, &seen, &out)
       for v in s.locals {
-        if v.line <= line then addItem(v.name, v.kind, v.detail, &seen, &out)
+        if v.line <= line then addItem(v.name, v.kind, v.detail, v.doc, &seen, &out)
       }
     }
   }
 }
 
-// one CompletionItem, once per name; the kind is a symbol kind (0: a keyword)
-fun addItem(string name, i32 kind, string detail, &hset<string> seen, &string out) {
+// a declaration as a block of Dflat code in markdown, with its documentation comment after it
+fun ->string codeBlock(string code, string doc) {
+  string out = "```dflat\n" + code + "\n```"
+  if doc != "" then out += "\n" + doc
+  return out
+}
+
+// one CompletionItem, once per name; the kind is a symbol kind (0: a keyword); doc: its documentation comment, shown beside the list
+fun addItem(string name, i32 kind, string detail, string doc, &hset<string> seen, &string out) {
   if name == "" then return
   if !seen.add(name) then return   // already given
   i32 item = 14   // Keyword
@@ -404,9 +548,11 @@ fun addItem(string name, i32 kind, string detail, &hset<string> seen, &string ou
   if kind == SYM_ENUM_MEMBER then item = 20
   if kind == SYM_STRUCT then item = 22
   if kind == SYM_TYPE_PARAMETER then item = 25
+  if kind == SYM_NAMESPACE then item = 9
   if out != "" then out += ","
   out += "{\"label\":" + jsonString(name) + ",\"kind\":" + item.toStr()
   if detail != "" then out += ",\"detail\":" + jsonString(detail)
+  if doc != "" then out += ",\"documentation\":{\"kind\":\"markdown\",\"value\":" + jsonString(doc) + "}"
   out += "}"
 }
 

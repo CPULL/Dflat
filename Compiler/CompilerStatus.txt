@@ -1,19 +1,6 @@
 Compiler version 0.0.343 alpha for version 0.0.42 of the specs 2026/12/08
 
 Changes from the previous version -----------------------
-- toCStr() of string1k and string1k? gives a byte array that is a copy owned by the caller, as for string (spec 4.5); it was the address of the buffer
-- An array passed to a function that only takes pointer.to(x) of its parameter stays owned by the caller, which can pass it as & again; pointer.to(&a) of a local keeps it its owner (spec 12.1, 13.1)
-- --symbols <file.df> (Compiler_Options.md): the declarations once they are registered (enums, bitfields, aliases, structs, function signatures), with the errors and warnings of the registration, no C (CodeGen.Symbols.cs); nativeCompiler prints the same
-- ! on a pointer or an addr is refused with a message that shows where the ! goes to copy a C text: string(([addr]p)!) (it was "feature not supported: Ownership")
-- return! and return? (spec 20.1): an object, an array, or a struct or tuple that owns parts moves to the waiter when nothing uses it after (later statements, the loop around it, an atEnd); otherwise ->x or x! is needed (compile error); basic values and strings are copied as before
-- the plain return of taskRun() gives the waiter a copy of what the task keeps (a field) instead of refusing it
-- async methods (spec 20.18): the waiter owns the result; a local or a new value moves with no marker (fun ->T not needed), a field of the task needs return ->x or return x! (compile error, it was cloned in secret)
-- the timeout block of a wait that gives an object, an array or an owning struct (spec 20.2.8, 20.18): the waiter owns its value; a new value, ->x, x! or a local nothing uses after (it moves); a field or a local used after is a compile error (a value the block lent was cloned in secret on a promise, and handed over without a copy on a task)
-- PromiseSource<T> (spec 20.18.1, import Root.Tasks): source.promise, fire(value) and fail(exception) from any code, a task too; a source fires once (YouCanPromiseOnlyOnceException, ID 75); a source that ends without firing fails its promise with YouDidNotKeepYourPromiseException (ID 76); a clone shares the same promise; fire follows the return! rule (a local nothing uses after moves, otherwise ->x or x!); fail takes a new exception or ->ex
-- x.name through a getter that gives (fun ->T get_name()) is a new object: a function can return it without ->, and a local made from it does not lock x
-- source.fail with a variable follows the rule of fire (spec 20.18.1): ->ex gives the exception away, ex! gives a copy (message, trace and fields of its own), a variable nothing uses after moves; the exception of a catch can be given or copied this way (spec 15.1)
-- a constructor of a sub-trait without a chain runs the constructor without parameters of its parent trait (spec 11.2; it was "feature not supported")
-- the constructor a chain runs when it names none (parent class, trait, parent trait, spec 11.1): without one that takes no parameters, the only one whose parameters all have default values; several such is a compile error; () uses only a constructor that takes no parameters (it took one with defaults)
 
 Done -----------------------
 

@@ -19,6 +19,9 @@ public sealed partial class CodeGen {
     if (key == "strfmt") {
       unicodeNeeds.Add("space");
     }
+    if (key == "cpromise") {
+      needs.UnionWith(new[] { "tasks", "arriter" });   // the async operations of a C library (spec 22.9): the promises, the lock of the arrays
+    }
     if (key == "ioasync") {
       needs.UnionWith(new[] { "io", "tasks", "arriter" });   // readAsync: the streams, the promises, the lock of the buffer
     }
@@ -90,6 +93,9 @@ public sealed partial class CodeGen {
     }
     if (needs.Contains("ioasync")) {
       sb.Append(RuntimeIoAsync.Source);   // stdlib 6.8.5, spec 20.18: readAsync (after io, tasks and arriter)
+    }
+    if (needs.Contains("cpromise")) {
+      sb.Append(RuntimeCPromise.Source);   // spec 22.9: the async operations of a C library (after tasks and arriter)
     }
     return sb.ToString();
   }

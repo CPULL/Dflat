@@ -1,0 +1,128 @@
+DFLIB {
+ compiler: 0.0.348alpha
+ library: sockets
+ namespace: network
+ runtime: arriter,cpromise,ptrack,tasks
+ stdlib: PromiseSource<RawSocket>,PromiseSource<u64>,PromiseSource<u64?>,promise<RawSocket>,promise<u64>,promise<u64?>
+ source: dfbind
+ convention: cdecl
+ binpath: .
+ LibName, win-*, static: netcore.lib
+ LibName, linux-*, static: libnetcore.a
+ hidden-native: nc_accept
+ hidden-native: nc_accept_async
+ hidden-native: nc_connect
+ hidden-native: nc_connect_async
+ hidden-native: nc_endpoint
+ hidden-native: nc_listen
+ hidden-native: nc_parse
+ hidden-native: nc_recv
+ hidden-native: nc_recv_async
+ hidden-native: nc_resolve
+ hidden-native: nc_send
+ hidden-native: nc_send_async
+}
+namespace network
+import Root.Tasks
+handle Socket i64 invalid -1
+handle RawSocket i64 invalid -1
+class NetworkException : Exception -> df_cls_network__NetworkException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public NetworkException(string message = "") -> f_sockets_NetworkException
+}
+class NetworkTimedOutException : NetworkException -> df_cls_network__NetworkTimedOutException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public NetworkTimedOutException(string message = "") -> f_sockets_NetworkTimedOutException
+}
+class ConnectionTimedOutException : NetworkTimedOutException -> df_cls_network__ConnectionTimedOutException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public ConnectionTimedOutException(string message = "") -> f_sockets_ConnectionTimedOutException
+}
+class ReadWriteTimedOutException : NetworkTimedOutException -> df_cls_network__ReadWriteTimedOutException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public ReadWriteTimedOutException(string message = "") -> f_sockets_ReadWriteTimedOutException
+}
+class AcceptingConnectionsTimeoutException : NetworkTimedOutException, SilentException -> df_cls_network__AcceptingConnectionsTimeoutException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public AcceptingConnectionsTimeoutException(string message = "") -> f_sockets_AcceptingConnectionsTimeoutException
+}
+class ConnectionRefusedException : NetworkException -> df_cls_network__ConnectionRefusedException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public ConnectionRefusedException(string message = "") -> f_sockets_ConnectionRefusedException
+}
+class NetworkUnreachableException : NetworkException -> df_cls_network__NetworkUnreachableException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public NetworkUnreachableException(string message = "") -> f_sockets_NetworkUnreachableException
+}
+class HostUnreachableException : NetworkException -> df_cls_network__HostUnreachableException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public HostUnreachableException(string message = "") -> f_sockets_HostUnreachableException
+}
+class AddressAlreadyInUseException : NetworkException -> df_cls_network__AddressAlreadyInUseException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public AddressAlreadyInUseException(string message = "") -> f_sockets_AddressAlreadyInUseException
+}
+class ConnectionResetByPeerException : NetworkException -> df_cls_network__ConnectionResetByPeerException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public ConnectionResetByPeerException(string message = "") -> f_sockets_ConnectionResetByPeerException
+}
+class UsingClosedSocketException : NetworkException -> df_cls_network__UsingClosedSocketException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public UsingClosedSocketException(string message = "") -> f_sockets_UsingClosedSocketException
+}
+class UsingPeerClosedConnectionException : NetworkException -> df_cls_network__UsingPeerClosedConnectionException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public UsingPeerClosedConnectionException(string message = "") -> f_sockets_UsingPeerClosedConnectionException
+}
+class WebSocketHandshakeException : NetworkException -> df_cls_network__WebSocketHandshakeException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public WebSocketHandshakeException(string message = "") -> f_sockets_WebSocketHandshakeException
+}
+class NetworkInvalidAddressException : NetworkException -> df_cls_network__NetworkInvalidAddressException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public NetworkInvalidAddressException(string message = "") -> f_sockets_NetworkInvalidAddressException
+}
+class DNSNotConfiguredException : NetworkException -> df_cls_network__DNSNotConfiguredException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public DNSNotConfiguredException(string message = "") -> f_sockets_DNSNotConfiguredException
+}
+class CannotCreateTCPStreamException : NetworkException -> df_cls_network__CannotCreateTCPStreamException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public CannotCreateTCPStreamException(string message = "") -> f_sockets_CannotCreateTCPStreamException
+}
+class CannotReconnectAnIncomingTCPStreamException : NetworkException -> df_cls_network__CannotReconnectAnIncomingTCPStreamException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public CannotReconnectAnIncomingTCPStreamException(string message = "") -> f_sockets_CannotReconnectAnIncomingTCPStreamException
+}
+class DNSServerCannotBeContactedException : NetworkException -> df_cls_network__DNSServerCannotBeContactedException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public DNSServerCannotBeContactedException(string message = "") -> f_sockets_DNSServerCannotBeContactedException
+}
+class NoAvailableNetworkException : NetworkException -> df_cls_network__NoAvailableNetworkException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public NoAvailableNetworkException(string message = "") -> f_sockets_NoAvailableNetworkException
+}
+class CannotResolveAddressException : NetworkException -> df_cls_network__CannotResolveAddressException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
+  public CannotResolveAddressException(string message = "") -> f_sockets_CannotResolveAddressException
+}
+public fun ->NetworkException networkException(i32 code, string what) -> f_sockets_networkException
+public fun i32 nc_close(Socket s) -> f_sockets_dfx_nc_close
+public fun i32 closeSocket([~Socket s]) -> f_sockets_closeSocket
+public fun Socket connectTo(arr<u8> addr, i32 version, u32 port, i32 timeoutMs, &arr<i32> err) -> f_sockets_connectTo error reads 0
+public fun Socket listenOn(arr<u8> addr, i32 version, u32 port, i32 backlog, &arr<i32> err) -> f_sockets_listenOn error reads 0
+public fun Socket acceptFrom(Socket listener, i32 timeoutMs, &arr<i32> err) -> f_sockets_acceptFrom error
+public fun i64 receive(Socket s, &arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<i32> err) -> f_sockets_receive error
+public fun i64 transmit(Socket s, arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<i32> err) -> f_sockets_transmit error reads 1
+public fun i32, i32, u32 endpointOf(Socket s, i32 peer, &arr<u8> addr) -> f_sockets_endpointOf error
+public fun i32 resolveHost(string host, &arr<u8> out, &arr<i32> err) -> f_sockets_resolveHost error
+public fun i32, i32 parseAddress(string text, &arr<u8> addr) -> f_sockets_parseAddress error
+public fun Socket nc_adopt(RawSocket s) -> f_sockets_dfx_nc_adopt
+public fun Socket adopt(RawSocket raw) -> f_sockets_adopt
+public fun ->promise<RawSocket> connectStart(arr<u8> addr, i32 version, u32 port) -> f_sockets_connectStart error reads 0
+public fun ->promise<RawSocket> acceptStart(Socket listener) -> f_sockets_acceptStart error
+public fun ->promise<u64?> receiveStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> f_sockets_receiveStart error
+public fun ->promise<u64> transmitStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> f_sockets_transmitStart error
+ids -> df_libids_sockets
+atLibStart -> df_libstart_sockets
+atEnd -> df_libend_sockets

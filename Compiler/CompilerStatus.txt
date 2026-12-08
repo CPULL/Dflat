@@ -1,6 +1,23 @@
-Compiler version 0.0.343 alpha for version 0.0.42 of the specs 2026/12/08
+Compiler version 0.0.348 alpha for version 0.0.42 of the specs 2026/12/08
 
 Changes from the previous version -----------------------
+- async operations of a C library (spec 22.9): a native of a .dfbind takes ->PromiseSource<T> (T a plain C value or a nullable of one); C gets a dflat_promisesource* and ends it once with dflat_promisefire / dflat_promisefail / dflat_promisedrop (include/dflat.h next to the compiler, exported by the runtime of the program), from any thread; the arrays of the call stay alive and locked for writing until then; the Failure: line of the .dfbind names fun ->Exception f(i32 code, string message), which makes the exception on the waiter's thread (GenericIOErrorException without it); a second end of a source is a fatal error; such a native is seen only by the mappings (runtime part cpromise, test project dflibasync)
+- the copies of promise<T> and PromiseSource<T> made by a library are standard library (the program defines them): an async library defined them twice
+- promise<T> p = source.promise owns the promise (the getter gives it): return ->p was refused as borrowed
+- a method whose result is written ->T (a class) always gives it (spec 13.1.1): it was guessed from its returns, so `fun ->RegexResult match(...) { return code.match(text) }` was refused as borrowing (the Regex library did not build) and a replace of Stream.readAsync returning `source.promise` disagreed with the base
+- &@T? variables (spec 12.7): null is a value written into the shared cell (every user reads it); = writes a value or null (it was "feature not supported"); a &@T? starts with a cell holding null; the other operators (+=, ++) on &@T? are not built
+- the lambdas of sort, filter, map, reduce on collections of counted items take the counted type (@Dog, @i32?), as the loop variable; a plain Dog is a compile error (sort took Dog); filter, map and reduce work on these collections (filter keeps the items as new users)
+- &rw of a &@T value to a plain &T parameter inside enforce rw (spec 12.7); outside it a compile error says it can be passed only inside an enforce statement; &@T? and fields are not built
+- a library class that derives from a class of the standard library written in Dflat (Stream): the record of the parent took the namespace of the root file (df_cls_network__Stream), so the library did not link with the program
+- the interface of a library imports Root.IO when the library uses it, and Root.Tasks when it is built with tasks: a public class deriving from Stream named a parent the program could not find
+- the methods of the classes and structs of a compiled library keep their "reads" list (the arrays they only read): only the top-level functions kept it, so an array lent with & and then given to such a method was refused as borrowed
+- a new array given to a function of a compiled library that only reads it (reads), or to a function that returns a handle, ends with the statement: it leaked (f(bytesOf(a)) to a binding)
+- throw and fail(...) of an exception class: the empty function name set by its constructor was replaced without being freed (one byte leaked by every exception thrown)
+- InvalidZeroTimeoutException (spec 15.3, ID 77, new): a timeout of 0 given to an operation that waits; libraries raise it (the Network library)
+- a silent exception class of a library: its descriptor was declared static before its exported definition (the library did not compile)
+- throw x of a local that owns its exception (Boom x = Boom("..."), throw x): the end of the scope dropped it while it was thrown, so the catch got a freed exception (a double free, or a NullPointerException in the catch)
+- a .dfbind and the Dflat sources of a library in the same namespace: the types of the binding (its handles) were unknown in the Dflat files, since only one file of a namespace was kept
+- wait on a promise of a handle without a destructor (the promise of a native, spec 22.9): it was "not built yet"; a handle with a destructor stays refused
 
 Done -----------------------
 

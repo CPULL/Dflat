@@ -1,0 +1,12 @@
+// &rw of a counted value to a plain &T parameter inside enforce rw, which holds the lock for the call (spec 12.7)
+import Root
+fun bump(&i32 x) { x += 1 }
+fun main() {
+  &@i32 rw = 5
+  enforce rw { bump(&rw) }
+  enforce rw { Console.log(rw) }
+  &@string ws = "ab"
+  enforce ws { grow(&ws) }
+  enforce ws { Console.log(ws) }
+}
+fun grow(&string s) { s += "cd" }

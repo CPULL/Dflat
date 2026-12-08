@@ -431,7 +431,7 @@ public sealed partial class CodeGen {
     var sb = new System.Text.StringBuilder();
     foreach (var (id, _) in silentBit) {
       if (customExceptionIds.FirstOrDefault(pair => pair.Value == id).Key is string name && classes.TryGetValue(name, out var cls) && !cls.IsImported) {
-        sb.Append($"static {RecordConst}df_descriptor {cls.ExcDescriptor};\n");
+        sb.Append(ExportLinkage($"static {RecordConst}df_descriptor {cls.ExcDescriptor};\n"));   // as its definition: exported by a library
       }
     }
     sb.Append("static uint64_t df_obs_bit(const df_exception* e) {\n");

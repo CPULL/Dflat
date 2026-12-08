@@ -1,0 +1,22 @@
+// spec 22.9: the Failure: function gives its exception, fun ->Exception f(i32 code, string message)
+Name: dfasyncerr
+binpath: ../../dflibasync/libs
+Namespace: tests.dfasyncerr
+Convention: cdecl
+Failure: makeFailure
+LibName, win-*, static: dfasync.lib
+LibName, linux-*, static: libdfasync.a
+
+import Root.Tasks
+
+public class LostException : Exception { }
+fun Exception makeFailure(i32 code, string message) {
+  return LostException(message)
+}
+native dfa_now(i64 value, ->PromiseSource<i64> done)
+public fun ->promise<i64> now(i64 value) -> {
+    PromiseSource<i64> source = PromiseSource<i64>()
+    promise<i64> p = source.promise
+    dfa_now(value, ->source)
+    return ->p
+}

@@ -38,6 +38,7 @@ sealed class FunSig {
   public string? Convention { get; init; }  // ... and its calling convention: cdecl, stdcall, fastcall, vectorcall
   public string Ret { get; }
   public HashSet<int> Gives { get; init; } = new();   // the results written ->T: the caller owns them (spec 13.1.1)
+  public bool DeclaresGift { get; init; }            // its first result is written ->T in the declaration (not inferred)
   public HashSet<int> Writes { get; init; } = new();  // the results written &T: lent read/write, the caller changes them in place
   public HashSet<int> WritableCounted { get; init; } = new();   // several results: the ones written &@T (read/write counted, spec 12.7)
   public List<ParamSig> Params { get; }
@@ -757,7 +758,7 @@ public sealed partial class CodeGen {
     }
     var native = funNode.Children.FirstOrDefault(child => child.Kind == "Native");   // a native of a .dflib (spec 22)
     var imported = funNode.Children.FirstOrDefault(child => child.Kind == "Imported");   // a function of a compiled library (spec 15.8)
-    var fun = new FunSig(name, ret, ps, funNode, enumName) { OverloadIndex = overloads.Count, IsExtern = isExtern, ImportedSymbol = imported?.Text, RetWritable = rets?.Text is "counted-rw" or "weak-rw", Gives = gives, Writes = writes, WritableCounted = writableCounted,
+    var fun = new FunSig(name, ret, ps, funNode, enumName) { OverloadIndex = overloads.Count, IsExtern = isExtern, ImportedSymbol = imported?.Text, RetWritable = rets?.Text is "counted-rw" or "weak-rw", Gives = gives, DeclaresGift = gives.Contains(0), Writes = writes, WritableCounted = writableCounted,
       CSymbol = native?.Children.FirstOrDefault(child => child.Kind == "CSymbol")?.Text, Convention = native?.Text };
     overloads.Add(fun);
     return fun;

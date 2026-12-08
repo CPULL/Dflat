@@ -1,0 +1,8 @@
+locked while the C thread holds it
+read 4: 1 50 3 4
+end of data: true
+failed: the peer went away (7)
+dropped by the library
+42
+late read: 8
+---- exit code 0 ----

@@ -1,0 +1,38 @@
+// async operations of a C library (spec 22.9): the C threads of dfasync fire, fail and drop the promises; the buffer stays locked until then
+namespace app
+import lib dfasync
+import Root
+import Root.Tasks
+
+arr<byte> buff = arr<byte>[4]
+promise<u32?> reading = readAsync(&buff, 0)
+buff[0] = 9
+catch WritingOnALockedBufferException ex { Console.log("locked while the C thread holds it") }
+u32? got = wait reading timeout 2000
+buff[1] = 50
+Console.log($"read {got}: {buff[0]} {buff[1]} {buff[2]} {buff[3]}")
+
+u32? none = wait readAsync(&buff, 1) timeout 2000
+Console.log($"end of data: {none == null}")
+
+{
+  u32? failed = wait readAsync(&buff, 2) timeout 2000
+  Console.log($"not reached {failed}")
+  catch PeerLostException ex { Console.log($"failed: {ex.message} ({ex.code})") }
+}
+
+{
+  u32? dropped = wait readAsync(&buff, 3) timeout 2000
+  Console.log($"not reached {dropped}")
+  catch YouDidNotKeepYourPromiseException ex { Console.log("dropped by the library") }
+}
+
+Console.log(wait now(42) timeout 1000)
+
+// the array ends while the C thread still writes into it: its memory stays until the source ends
+fun ->promise<u32?> startLate() {
+  arr<byte> temp = arr<byte>[8]
+  return readAsync(&temp, 0)
+}
+promise<u32?> late = startLate()
+Console.log($"late read: {wait late timeout 2000}")

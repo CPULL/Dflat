@@ -53,7 +53,7 @@ fun items() {
   l[0] = 10                                      // the slot gets a new cell
   Console.log($"{l[0]}, first is still {first}; has {l.has(@shared)} at {l.indexOf(@shared)}")
   vec<@i32> v = [5, 3, 9]
-  v.sort((i32 x, i32 y) { x - y })
+  v.sort((@i32 x, @i32 y) { x - y })
   @i32 last
   v.pop(&last)
   @i32 old = v.replace(0, 42)

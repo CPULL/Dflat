@@ -8,8 +8,12 @@
     <Nullable>enable</Nullable>
     <AssemblyName>dfcompiler</AssemblyName>
     <RootNamespace>dfcompiler</RootNamespace>
-    <Version>0.0.343-alpha</Version>
+    <Version>0.0.348-alpha</Version>
   </PropertyGroup>
 
+  <!-- dflat.h: the C interface of the runtime for the async operations of a C library (spec 22.9), next to the compiler -->
+  <ItemGroup>
+    <None Include="include\dflat.h" CopyToOutputDirectory="PreserveNewest" Link="include\dflat.h" />
+  </ItemGroup>
 
 </Project>

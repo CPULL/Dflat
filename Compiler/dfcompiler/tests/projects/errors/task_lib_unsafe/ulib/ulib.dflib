@@ -1,11 +1,12 @@
 DFLIB {
- compiler: 0.0.343alpha
+ compiler: 0.0.348alpha
  library: ulib
  namespace: tests.ulib
  runtime: ptrack,tasks
  stdlib: 
 }
 namespace tests.ulib
+import Root.Tasks
 public fun i32 safe(i32 n) -> f_ulib_safe
 public fun i32 unsafe(i32 n) -> f_ulib_unsafe taskunsafe
 ids -> df_libids_ulib

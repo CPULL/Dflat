@@ -1,0 +1,26 @@
+fromNumbers: 127.0.0.1 IPv4
+fromBytes: 10.7 IPv4
+::1 is IPv6, last byte 1
+text: 192.168.1.20 IPv4
+caught: An address has 4 or 16 bytes, not 3
+localhost resolves: true
+caught: no-such-host.invalid cannot be resolved
+listening: true, port chosen true
+caught: the port is already in use
+connected: true, to port true, local port true
+written: 5
+echo: 5 bytes 105 102 109 109 112
+nothing more yet: 0
+caught: Reading: no data in 200 ms
+caught: reading with a time out of 0
+closed: true
+caught: writing on a closed stream
+server: 501
+no client in 100 ms: true
+caught: No connection in 50 ms
+caught: accept with a time out of 0
+caught: connecting with a time out of 0
+listening after close: false
+caught: accept on a closed listener
+caught: connection refused
+---- exit code 0 ----

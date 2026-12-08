@@ -1,0 +1,18 @@
+// spec 22.9: a C library fires plain C values, not objects
+Name: dfasyncerr
+binpath: ../../dflibasync/libs
+Namespace: tests.dfasyncerr
+Convention: cdecl
+LibName, win-*, static: dfasync.lib
+LibName, linux-*, static: libdfasync.a
+
+import Root.Tasks
+
+public class Item { }
+native dfa_now(i64 value, ->PromiseSource<Item> done)
+public fun ->promise<Item> now(i64 value) -> {
+    PromiseSource<Item> source = PromiseSource<Item>()
+    promise<Item> p = source.promise
+    dfa_now(value, ->source)
+    return ->p
+}

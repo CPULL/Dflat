@@ -1,0 +1,3 @@
+; the async forms of the Network library (Libraries/Network) over the loopback: built from its project when missing or older
+source=main.df
+libdirs=../../../../../Libraries/Network

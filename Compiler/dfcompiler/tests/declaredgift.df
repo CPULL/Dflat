@@ -1,0 +1,39 @@
+// a result written ->T gives (spec 13.1.1): the function moves even when its returns cannot be worked out (a call through a field, a
+// getter that gives), and a replace of Stream.readAsync agrees with the base
+import Root
+import Root.IO
+import Root.Tasks
+
+class Dog(string name) {
+  public fun string get_label() { return name }
+} atEnd { Console.log($"end {name}") }
+
+class Kennel {
+  Dog kept = Dog("Kept")
+  public fun Dog match(string name) { return kept }
+  public fun ->Dog make(string name) { return Dog(name) }
+}
+
+class Shop {
+  Kennel code = Kennel()
+  public fun ->Dog match(string name) { return code.make(name) }
+}
+
+public class NetStream : Stream {
+  replace fun bool get_canRead() { true }
+  replace fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1) {
+    PromiseSource<u64?> src = PromiseSource<u64?>()
+    buffer[start] = 42
+    src.fire(1)
+    return src.promise
+  }
+}
+
+fun main() {
+  Shop s = Shop()
+  Console.log(s.match("Rex").label)
+  Stream stream = NetStream()
+  arr<u8> buff = arr<u8>[4]
+  u64? n = wait stream.readAsync(&buff) timeout 1000
+  Console.log($"read {n}: {buff[0]}")
+}

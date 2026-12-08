@@ -81,12 +81,13 @@ sealed class ClassInfo {
   public bool HasChildren { get; set; }                       // a parent class: it keeps the list of its adopted children
   // the class record: named by the full namespace and the name of the class, the same in every unit that uses it; its id number is
   // given when the program is built (spec 15.8)
-  public string Descriptor => ImportedRecord ?? (SourceMap.NamespaceOf(Node.Line) is string ns && ns != ""
+  public string Descriptor => ImportedRecord ?? (!StdlibRecord && SourceMap.NamespaceOf(Node.Line) is string ns && ns != ""
     ? $"df_cls_{ns.Replace(".", "__")}__{Name}" : $"df_cls_{Name}");
   // a class of a compiled library (spec 15.8): its record and its C fields come from the .dfi, its methods and constructors are its symbols
   // the descriptor of an exception class: named like the record, so a program can name the one of a library (spec 15.8)
   public string ExcDescriptor => "df_desc_" + Descriptor["df_cls_".Length..];
   public string? ImportedRecord { get; set; }
+  public bool StdlibRecord { get; init; }   // a class of the standard library written in Dflat (Stream, File): its record has no namespace, one name in every unit
   public string? ImportedLayout { get; set; }
   public bool IsImported => ImportedRecord != null;
   // the descriptor of a trait (df_impl_of compares its address): a trait of a compiled library is the library's (spec 15.8)
@@ -154,7 +155,8 @@ public sealed partial class CodeGen {
       }
       var info = new ClassInfo(name, node, classes.Count) {
         ImportedRecord = node.Children.FirstOrDefault(child => child.Kind == "ImportedRecord")?.Text,
-        ImportedLayout = node.Children.FirstOrDefault(child => child.Kind == "ImportedLayout")?.Text
+        ImportedLayout = node.Children.FirstOrDefault(child => child.Kind == "ImportedLayout")?.Text,
+        StdlibRecord = stdlibNodes.Contains(node)
       };
       classes[name] = info;
       typeDefs.Append($"typedef struct c_{name} c_{name};\n");
@@ -2194,6 +2196,19 @@ public sealed partial class CodeGen {
     }
     if (target is { Kind: "Name", Text: "this" }) {
       throw Error("&this is not allowed: the function could replace the object while its method runs; pass the fields that change", at);
+    }
+    if (target.Kind == "Name" && scope.Find(target.Text!) is VarInfo cellVar && IsCountedValueVar(cellVar) && cellVar.IsWritable) {
+      // &rw of a &@T value: only inside enforce rw, which holds the lock for the whole call (spec 12.7)
+      if (!heldLocks.Contains(cellVar.CName)) {
+        throw Error($"'{target.Text}' is a counted value: it can be passed with & only inside an enforce statement, enforce {target.Text} {{ ... }}, which holds its lock for the call (spec 12.7)", at);
+      }
+      if (IsNullable(cellVar.Type)) {
+        throw NotSupported("& of a read/write counted nullable value (&@T?)", at);
+      }
+      if (cellVar.Type != type) {
+        throw Error($"the parameter is a {DisplayName(type)}, not a {DisplayName(cellVar.Type)}", at);
+      }
+      return $"&{CountedValuePlace(cellVar, target).Code}";
     }
     CheckNotWritableBorrowOfCounted(target, scope, at);
     var lvalue = LValue(target, scope);

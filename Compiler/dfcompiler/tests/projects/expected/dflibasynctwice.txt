@@ -1,0 +1,6 @@
+before
+Fatal error in a C library: dflat_promisefire was called on a source that already ended (each source ends once, spec 22.9)
+dfasync.dfbind (41) promise__i64 twice(i64)
+main.df (8) Main()
+Panic -1000
+---- exit code -1000 ----

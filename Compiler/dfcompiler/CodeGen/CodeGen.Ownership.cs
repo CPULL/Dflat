@@ -153,6 +153,8 @@ public sealed partial class CodeGen {
       result = true;   // taskRun(): the waiter owns what the task gives (spec 20.1)
     } else if (f.IsImported) {
       result = f.Gives.Contains(0);   // a function of a compiled library: its .dfi writes ->T on a result it gives (spec 15.8)
+    } else if (IsClass(f.Ret) && f.DeclaresGift && !f.IsAbstract && !CollectReturns(f.Node).Any(ret => ret.Text == "hook-result")) {
+      result = true;   // fun ->T name(...): the declaration says it gives (spec 13.1.1); each return is checked when it is compiled
     } else if (IsClass(f.Ret) && f.Node.Children.Any(child => child.Kind == "Block")) {
       var locals = new Dictionary<string, Node>();
       CollectDeclarations(f.Node, locals);
@@ -308,7 +310,7 @@ public sealed partial class CodeGen {
       "Paren" => GuessOwner(e.Children[0], state),
       "Copy" => true,   // x! and m.keys!: a new copy
       "Call" => CallMoves(e, state),
-      "Member" => IsMapViewMember(e),
+      "Member" => IsMapViewMember(e) || GetterGives(e.Text!, state ?? new Dictionary<FunSig, int>()),   // p = source.promise: a getter that gives (spec 20.18.1)
       _ => false
     };
   }
@@ -1855,7 +1857,7 @@ public sealed partial class CodeGen {
       init = null;   // the hidden variable of x = enforce f(): it starts null and the enforce gives it the value (CodeGen.EnforceExpr.cs)
     }
     string code = isValue
-      ? init == null ? (IsNullable(type) ? "NULL" : NewCell(new Expr(ZeroValue(BaseOf(type)), BaseOf(type)), type, s))
+      ? init == null ? (IsNullable(type) ? (variable.IsWritable ? NullCell(type) : "NULL") : NewCell(new Expr(ZeroValue(BaseOf(type)), BaseOf(type)), type, s))
         : CountedCellValue(init.Children[0], scope, type, variable.IsWritable, init)   // @i32 n = 5, @i32 m = n (spec 12.7)
       : init == null ? "NULL" : CountedValue(init.Children[0], scope, type, init.Text == "marked", init, variable.IsWritable);
     sb.Append($"{pad}{variable.CName} = {code};\n");

@@ -1,11 +1,12 @@
 DFLIB {
- compiler: 0.0.343alpha
+ compiler: 0.0.348alpha
  library: counters
  namespace: libs.fun.counters
  runtime: io,ptrack
  stdlib: DeleteOptions,File,FileSystemObjectsType,FileWriteMode,OverwriteOptions,StringEncoding
 }
 namespace libs.fun.counters
+import Root.IO
 class Sequence -> df_cls_libs__fun__counters__Sequence {
   layout-win-x64: { const df_class* cls; int32_t m_next; }
   public fun i32 take() -> f_counters_Sequence_take error

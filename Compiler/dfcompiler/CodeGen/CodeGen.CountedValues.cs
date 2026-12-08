@@ -31,17 +31,28 @@ public sealed partial class CodeGen {
       // a string is read in place from its cell, which can be written afterwards: a variable or a field that keeps it takes a copy (StrAssign)
       return $"({{ df_rc* {held} = {block}; {held} != NULL ? {value} : {ZeroValue(plain)}; }})" + (plain == "string" ? MapBorrowMark : "");
     }
+    // no cell, or a cell holding null (&@T?, spec 12.7)
+    string has = $"({held} != NULL && !{held}->isNull)";
     if (plain == "string") {
-      return $"({{ df_rc* {held} = {block}; ({CType(type)}){{ {held} != NULL, {held} != NULL ? {value} : NULL }}; }})";
+      return $"({{ df_rc* {held} = {block}; ({CType(type)}){{ {has}, {has} ? {value} : NULL }}; }})";
     }
-    return $"({{ df_rc* {held} = {block}; ({CType(type)}){{ {held} != NULL, {held} != NULL ? {value} : {ZeroValue(plain)} }}; }})";
+    return $"({{ df_rc* {held} = {block}; ({CType(type)}){{ {has}, {has} ? {value} : {ZeroValue(plain)} }}; }})";
   }
 
-  // a new cell with a value; a null value of a nullable type is no cell
-  string NewCell(Expr value, string type, Node at) {
+  // a cell of a &@T? holding null: the users that share it see the value written later (spec 12.7)
+  string NullCell(string type) {
+    string plain = BaseOf(type);
+    string made = NewTemp();
+    string cell = plain == "string" ? "df_rc_new_str(df_str_lit(\"\", 0), true)"
+      : $"({{ {CType(plain)} z_{made} = {ZeroValue(plain)}; df_rc_new_val(&z_{made}, sizeof z_{made}); }})";
+    return $"({{ df_rc* {made} = {cell}; {made}->isNull = true; {made}; }})";
+  }
+
+  // a new cell with a value; a null value of a nullable type is no cell, or a cell holding null for a &@T? (writable)
+  string NewCell(Expr value, string type, Node at, bool writable = false) {
     string plain = BaseOf(type);
     if (value.Type == "null") {
-      return "NULL";
+      return writable && IsNullable(type) ? NullCell(type) : "NULL";
     }
     if (IsNullable(value.Type)) {
       if (!IsNullable(type)) {
@@ -49,7 +60,7 @@ public sealed partial class CodeGen {
       }
       string opt = NewTemp();
       string inner = NewCell(new Expr($"{opt}.val", BaseOf(value.Type), value.Fresh), plain, at);
-      return $"({{ {CType(value.Type)} {opt} = {value.Code}; {opt}.has ? {inner} : NULL; }})";
+      return $"({{ {CType(value.Type)} {opt} = {value.Code}; {opt}.has ? {inner} : {(writable ? NullCell(type) : "NULL")}; }})";
     }
     if (plain == "string") {
       string converted = Convert(value, "string", at);
@@ -83,7 +94,7 @@ public sealed partial class CodeGen {
       value = value.Children[0];   // @x: the marker of the call, or a plain value copied into a new cell
     }
     if (value.Kind == "Null") {
-      return "NULL";
+      return writable && IsNullable(type) ? NullCell(type) : "NULL";   // &@T? rw = null: a cell holding null (spec 12.7)
     }
     if (value.Kind == "Gift" && CountedRef(value.Children[0], scope) is CountedRefInfo moved) {
       CheckCellType(moved, type, at);
@@ -102,7 +113,7 @@ public sealed partial class CodeGen {
     if (IsCountedType(given.Type)) {
       return AdoptedCell(given, value, scope, type, writable, at);   // @i32 n = f(): the usage the function gives
     }
-    return NewCell(given, type, at);
+    return NewCell(given, type, at, writable);
   }
 
   // the usage given by a function that returns a counted value: kept as it is, or copied into a @string when it is a &@string
@@ -158,6 +169,9 @@ public sealed partial class CodeGen {
   // x = value for a counted value: on a &@T it writes the shared cell (the lock is checked like any write); on a read-only @T the
   // variable gets a new cell with a copy and releases the old one (spec 12.7)
   string? CountedValueAssign(Node s, VarInfo variable, Scope scope) {
+    if (variable.IsWritable && IsNullable(variable.Type)) {
+      return NullableCellWrite(s, variable, scope);
+    }
     if (variable.IsWritable) {
       return null;   // the usual assignment through the place of the cell (LValue)
     }
@@ -178,6 +192,33 @@ public sealed partial class CodeGen {
     string old = NewTemp();
     MarkAssigned(variable);
     return $"({{ df_rc* {fresh} = {code}; df_rc* {old} = {variable.CName}; {variable.CName} = {fresh}; df_rc_release({old}); }})";
+  }
+
+  // rw = value on a &@T? (spec 12.7): null is a value like any other, written into the shared cell; a variable with no cell gets one. The
+  // lock is checked by the caller (WriteLockCheck)
+  string NullableCellWrite(Node s, VarInfo variable, Scope scope) {
+    if (s.Text != "=") {
+      throw NotSupported($"'{s.Text}' on a read/write counted nullable value (&@T?): write it with =", s);
+    }
+    string plain = BaseOf(variable.Type);
+    string block = NewTemp();
+    MarkAssigned(variable);
+    var value = s.Children[1];
+    if (value.Kind == "Null") {
+      return $"({{ df_rc* {block} = {variable.CName}; if ({block} != NULL) {{ df_rc_cell_null({block}); }} }})";
+    }
+    var given = ExprOf(value, scope, variable.Type);
+    string opt = NewTemp();
+    string converted = Convert(given, variable.Type, value);
+    string val = $"{opt}.val";
+    string owned = plain == "string" ? (given.Fresh ? val : $"df_str_dup({val})") : val;
+    string fresh = plain == "string" ? $"df_rc_new_str({owned}, true)" : $"df_rc_new_val(&{val}, sizeof {val})";
+    string write = plain == "string"
+      ? $"if (!{block}->isNull) {{ df_str_free(*(df_string*){block}->obj); }} *(df_string*){block}->obj = {owned}; {block}->isNull = false;"
+      : $"*({CType(plain)}*){block}->obj = {val}; {block}->isNull = false;";
+    return $"({{ {CType(variable.Type)} {opt} = {converted}; df_rc* {block} = {variable.CName}; "
+      + $"if (!{opt}.has) {{ if ({block} != NULL) {{ df_rc_cell_null({block}); }} }} "
+      + $"else if ({block} == NULL) {{ {variable.CName} = {fresh}; }} else {{ {write} }} }})";
   }
 
   // the place of the cell of a &@T value: written in place by =, +=, ++ (the lock check comes from WriteLockCheck)

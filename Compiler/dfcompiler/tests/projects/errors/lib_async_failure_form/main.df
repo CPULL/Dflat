@@ -1,0 +1,7 @@
+// spec 22.9: the Failure: function gives its exception, fun ->Exception f(i32 code, string message)
+namespace app
+import lib dfasyncerr
+import Root
+import Root.Tasks
+
+Console.log("not built")

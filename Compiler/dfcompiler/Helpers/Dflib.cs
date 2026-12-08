@@ -14,6 +14,7 @@ sealed class CLibrary {
   public List<(string Target, string Kind, List<string> Files, int Line)> Binaries { get; } = new();
   public string? BinPath { get; init; }     // binpath: of the .dfbind, as written (relative to it)
   public string Convention { get; init; } = "cdecl";   // Convention: of the .dfbind
+  public string? Failure { get; init; }     // Failure: of the .dfbind: the function that makes the exception of a failed async operation (spec 22.9)
   public string? BinFolder { get; init; }   // the folder of the binaries, one subfolder per target (spec 22)
 }
 
@@ -22,7 +23,7 @@ sealed class CLibrary {
 // .dflib mode: native declarations, named results and -> mappings. Then the natives are hidden or exposed and the mappings are lowered to
 // plain functions (LowerDflib)
 sealed partial class SourceLoader {
-  static readonly Regex HeaderLine = new(@"^\s*(Name|Namespace|Description|Version|Convention|binpath)\s*:\s*(.*?)\s*(//.*)?$");
+  static readonly Regex HeaderLine = new(@"^\s*(Name|Namespace|Description|Version|Convention|binpath|Failure)\s*:\s*(.*?)\s*(//.*)?$");
   // Credits: the authors, the license and the links of the library on one line; its // are part of the text (the links), not a comment
   static readonly Regex CreditsLine = new(@"^\s*(Credits)\s*:\s*(.*?)\s*$");
 
@@ -119,7 +120,7 @@ sealed partial class SourceLoader {
       throw new CompileException($"unknown calling convention '{convention}': cdecl, stdcall, fastcall or vectorcall (spec 22)", lineBase + 1);
     }
     library = new CLibrary { Name = name, Namespace = ns.ToLowerInvariant(), Version = header.GetValueOrDefault("Version"), Path = full, Line = importLine,
-      BinPath = header.GetValueOrDefault("binpath"), Convention = convention };
+      BinPath = header.GetValueOrDefault("binpath"), Convention = convention, Failure = header.GetValueOrDefault("Failure") };
     library.Binaries.AddRange(binaries);
     if (known != null) {
       return known;
@@ -168,7 +169,7 @@ sealed partial class SourceLoader {
         throw new CompileException($"unknown calling convention '{marker.Text}': cdecl, stdcall, fastcall or vectorcall (spec 22)", native.Line);
       }
       marker.Add(new Node("CSymbol", TokenAt(native), cName));
-      if (funNames.Contains(cName) || HasPointers(native)) {
+      if (funNames.Contains(cName) || HasPointers(native) || TakesSource(native)) {
         hidden.Add(cName);
         native.Text = "__n_" + cName;
       } else {
@@ -306,6 +307,10 @@ sealed partial class SourceLoader {
 
   static bool HasPointers(Node native) =>
     native.Children.Where(child => child.Kind is "Returns" or "Params").SelectMany(Descendants).Any(node => node.Kind is "Pointer" or "WritablePointer");
+
+  // a PromiseSource parameter (spec 22.9): no C type matches it, so the native is seen only by its mappings
+  static bool TakesSource(Node native) =>
+    native.Children.Where(child => child.Kind == "Params").SelectMany(Descendants).Any(node => node.Text == "PromiseSource");
 
   static IEnumerable<Node> Descendants(Node node) => node.Children.Concat(node.Children.SelectMany(Descendants));
 

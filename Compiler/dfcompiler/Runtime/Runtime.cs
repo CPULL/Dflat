@@ -383,6 +383,7 @@ static const df_descriptor df_desc_MissingWritableIteratorForCustomCollectionExc
 static const df_descriptor df_desc_WritingOnALockedBufferException = { 74, "WritingOnALockedBufferException", &df_desc_Exception, false };
 static const df_descriptor df_desc_YouCanPromiseOnlyOnceException = { 75, "YouCanPromiseOnlyOnceException", &df_desc_Exception, false };
 static const df_descriptor df_desc_YouDidNotKeepYourPromiseException = { 76, "YouDidNotKeepYourPromiseException", &df_desc_Exception, false };
+static const df_descriptor df_desc_InvalidZeroTimeoutException = { 77, "InvalidZeroTimeoutException", &df_desc_Exception, false };
 static const df_descriptor df_desc_DuplicateEventNameWithDataMismatchException = { 69, "DuplicateEventNameWithDataMismatchException", &df_desc_Exception, false };
 /* the soft kill (spec 20.10): the runnable ends at a checkpoint; no catch takes it (not an Exception), atEnd blocks and enforce scopes
    unwind as for any exception */
@@ -2339,7 +2340,7 @@ static void df_sem_give(df_sem* s, int64_t n) {
 /* reference counting (spec 12.7, the Rust Rc model): a counted variable holds the counting block of its object; the counting system owns the
    object and each holder is a user. The last release ends the object; the block stays while weak references need it. A null variable holds
    no block (NULL) and no usage */
-typedef struct df_rc { df_uns users; df_uns weaks; void* obj; bool locked; int64_t timeout; uint8_t kind; uintptr_t owner; } df_rc;   /* owner: the thread that holds the lock (0: free) */   /* kind: 0 an object, 1 a value cell, 2 a string cell */
+typedef struct df_rc { df_uns users; df_uns weaks; void* obj; bool locked; int64_t timeout; uint8_t kind; uintptr_t owner; bool isNull; } df_rc;   /* isNull: a cell of a nullable value holding null (&@T?, spec 12.7) */   /* owner: the thread that holds the lock (0: free) */   /* kind: 0 an object, 1 a value cell, 2 a string cell */
 
 static df_rc* df_rc_new(void* obj) {
   if (obj == NULL) {
@@ -2353,6 +2354,7 @@ static df_rc* df_rc_new(void* obj) {
   rc->timeout = 0;
   rc->kind = 0;
   rc->owner = 0;
+  rc->isNull = false;
   return rc;
 }
 
@@ -2363,6 +2365,15 @@ static df_rc* df_rc_new_val(const void* value, size_t size) {
   df_rc* rc = df_rc_new(cell);
   rc->kind = 1;
   return rc;
+}
+
+/* &@T? (spec 12.7): null written into the shared cell, every user reads it; a string cell keeps an empty text of its own */
+static void df_rc_cell_null(df_rc* rc) {
+  if (rc->kind == 2 && !rc->isNull) {
+    df_str_free(*(df_string*)rc->obj);
+    *(df_string*)rc->obj = df_str_lit("", 0);
+  }
+  rc->isNull = true;
 }
 
 /* a counted string (@string, &@string): the cell owns its string ('fresh' says whether it is already owned, otherwise a compact copy) */

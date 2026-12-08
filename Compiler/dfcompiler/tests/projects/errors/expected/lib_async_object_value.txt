@@ -1,0 +1,2 @@
+dfasyncerr.dfbind(12): error: a C library fires plain C values: a number, bool, addr, a handle, a struct<fixed> / <compact> or a nullable of one, not Item; a promise of an object is made in Dflat (spec 22.9)
+dfasyncerr.dfbind: error: the binding dfasyncerr does not build (spec 22)

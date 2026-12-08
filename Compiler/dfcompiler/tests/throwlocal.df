@@ -1,0 +1,34 @@
+import Root
+
+// throw of a local that owns its exception: the throw takes it, the end of the scope leaves it alone
+class BoomException : Exception { }
+class QuietException : Exception, SilentException { }
+
+fun ->Exception make(string m) { return BoomException(m) }
+fun raiseGiven(string m) {
+  Exception failure = make(m)
+  throw failure
+}
+fun raiseMade(string m) {
+  BoomException failure = BoomException(m)
+  throw failure
+}
+fun i32 raiseQuiet(string m) {
+  QuietException failure = QuietException(m)
+  throw failure
+  return 7
+}
+fun rethrow(string m) {
+  raiseMade(m)
+  catch BoomException ex { throw ex }
+}
+
+raiseMade("made")
+catch BoomException ex { Console.log($"caught {ex.message}") }
+raiseGiven("given")
+catch BoomException ex { Console.log($"caught {ex.message}") }
+rethrow("again")
+catch BoomException ex { Console.log($"caught {ex.message}") }
+i32 v = raiseQuiet("quiet")
+catch QuietException ex { Console.log($"caught {ex.message}") }
+Console.log("end")

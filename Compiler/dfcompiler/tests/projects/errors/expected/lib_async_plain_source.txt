@@ -1,0 +1,2 @@
+dfasyncerr.dfbind(11): error: 'done' is a PromiseSource: C owns it, write ->PromiseSource<i64> done (spec 22.9)
+dfasyncerr.dfbind: error: the binding dfasyncerr does not build (spec 22)

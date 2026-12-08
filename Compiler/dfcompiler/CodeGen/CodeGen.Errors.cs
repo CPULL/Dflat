@@ -155,6 +155,7 @@ public sealed partial class CodeGen {
     ["WritingOnALockedBufferException"] = 74,   // stdlib 6.8.5, spec 20.18: an item written while an async read writes into the array
     ["YouCanPromiseOnlyOnceException"] = 75,   // spec 20.18.1: a second fire or fail of a PromiseSource
     ["YouDidNotKeepYourPromiseException"] = 76,   // spec 20.18.1: the PromiseSource of a promise ended without firing it
+    ["InvalidZeroTimeoutException"] = 77,   // spec 15.3: a timeout of 0 given to an operation that waits (libraries raise it)
     ["DuplicateEventNameWithDataMismatchException"] = 69   // spec 20.4.3: an event name used with another struct
   };
 
@@ -967,7 +968,9 @@ public sealed partial class CodeGen {
       if (variable.Type != "Exception" && !IsExceptionClass(variable.Type)) {
         throw Error($"'{value.Text}' is not an exception", s);
       }
-      string rethrow = $"{{ df_err = (df_exception*){variable.CName}; df_err_thrown = true; goto {Handler}; }}";
+      // a local that owns its exception gives it to the throw: the end of its scope must not drop it
+      string release = variable.Own ? $" {variable.CName} = NULL;" : "";
+      string rethrow = $"{{ df_err = (df_exception*){variable.CName};{release} df_err_thrown = true; goto {Handler}; }}";
       bool mayBeSilent = variable.Type == "Exception" || (IsExceptionClass(variable.Type) && IsSilentClass(classes[variable.Type]));
       if (!mayBeSilent || (currentFun?.CanEmitSilent == true && atEndDepth == 0)) {
         sb.Append($"{pad}{rethrow}\n");

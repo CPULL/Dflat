@@ -1,0 +1,6 @@
+caught made
+caught given
+caught again
+caught quiet
+end
+---- exit code 0 ----

@@ -1,0 +1,9 @@
+// a C library that ends the same source twice (spec 22.9): the second end is a fatal error of the program
+namespace app
+import lib dfasync
+import Root
+import Root.Tasks
+
+Console.log("before")
+promise<i64> p = twice(5)
+Console.log("not reached")

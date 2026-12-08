@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.289alpha
+ compiler: 0.0.345alpha
  library: regex
  namespace: text.regex
- runtime: arriter,text
- stdlib: vec<RegexMatch>,vec<u32>,vec<u64>,vecIterator<RegexMatch>,vecIterator<u32>,vecIterator<u64>
+ runtime: arriter,ptrack,text
+ stdlib: StringIterator,vec<RegexMatch>,vec<u32>,vec<u64>,vecIterator<RegexMatch>,vecIterator<u32>,vecIterator<u64>
 }
 namespace text.regex
 public bitfield32 RegexOptions { CaseSensitive: 0, Multiline: 1, DotMatchesNewline: 2, Global: 3, WesternLetters: 4 }

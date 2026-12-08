@@ -1,0 +1,429 @@
+// The Network library (spec-network-lib.md): addresses, end points, the resolver of the OS, TCP streams and listeners.
+// The sockets of the OS and the exceptions come from ../Native/sockets.dfbind (netcore.c), in the same namespace.
+namespace network
+
+import Root
+import Root.IO
+import Root.Tasks                    // the async forms
+import lib sockets
+
+public enum IPVersion { IPv4, IPv6 }
+
+// raises the exception of a failure reported by netcore.c (the exceptions are in sockets.dfbind): err[0] its code
+fun raiseFailure(arr<i32> err, string what) {
+  NetworkException failure = networkException(err[0], what)
+  throw failure
+}
+
+// the time out of a blocking call for netcore.c; 0 is refused: no wait is without a limit
+fun i32 waitOf(u32 timeOut) {
+  if timeOut == 0 then throw InvalidZeroTimeoutException("A time out of 0 would wait forever: give the milliseconds to wait")
+  if timeOut > 2147483647 then return 2147483647
+  return (i32)timeOut
+}
+
+// ---------------------------------------------------------------- addresses
+
+/// An IPv4 or IPv6 address: 16 bytes in network order (an IPv4 address uses the last 4) and its version. A struct of plain values.
+public struct IPAddress {
+  arr<byte>[16] ipAddr,
+  IPVersion version
+
+  /// The address of 16 bytes (IPv6) or 4 (IPv4), in network order; NetworkInvalidAddressException for any other length.
+  public static fun IPAddress fromBytes(arr<byte> bytes) {
+    IPAddress made = IPAddress()
+    if bytes.len == 16 {
+      made.version = IPVersion.IPv6
+      u64 i = 0
+      while i < 16 {
+        made.ipAddr[i] = bytes[i]
+        i++
+      }
+      return made
+    }
+    if bytes.len != 4 then throw NetworkInvalidAddressException($"An address has 4 or 16 bytes, not {bytes.len}")
+    made.version = IPVersion.IPv4
+    made.ipAddr[12] = bytes[0]
+    made.ipAddr[13] = bytes[1]
+    made.ipAddr[14] = bytes[2]
+    made.ipAddr[15] = bytes[3]
+    return made
+  }
+
+  /// The IPv4 address of a number: its highest byte is the first (0x7F000001 is 127.0.0.1).
+  public static fun IPAddress fromNumbers(u32 addressNumeric) {
+    return IPAddress.fromNumbers((u8)(addressNumeric >> 24), (u8)((addressNumeric >> 16) & 255), (u8)((addressNumeric >> 8) & 255), (u8)(addressNumeric & 255))
+  }
+
+  /// The IPv4 address addr1.addr2.addr3.addr4.
+  public static fun IPAddress fromNumbers(u8 addr1, u8 addr2, u8 addr3, u8 addr4) {
+    IPAddress made = IPAddress()
+    made.version = IPVersion.IPv4
+    made.ipAddr[12] = addr1
+    made.ipAddr[13] = addr2
+    made.ipAddr[14] = addr3
+    made.ipAddr[15] = addr4
+    return made
+  }
+
+  /// The address written as text ("127.0.0.1", "::1"), or the first address of a host name by the resolver of the OS.
+  public static fun IPAddress resolveAddress(string address) {
+    arr<u8> bytes = arr<u8>[16]
+    i32 ok, i32 v = parseAddress(address, &bytes)
+    if ok == 0 then return DNS.resolveIPAddresses(address)[0]
+    IPAddress made = IPAddress()
+    if v == 6 then made.version = IPVersion.IPv6
+    u64 i = 0
+    while i < 16 {
+      made.ipAddr[i] = bytes[i]
+      i++
+    }
+    return made
+  }
+}
+
+// the 16 bytes of an address, for netcore.c
+fun ->arr<u8> bytesOf(IPAddress address) {
+  arr<u8> bytes = arr<u8>[16]
+  u64 i = 0
+  while i < 16 {
+    bytes[i] = address.ipAddr[i]
+    i++
+  }
+  return bytes
+}
+
+// the version of an address for netcore.c
+fun i32 versionOf(IPAddress address) {
+  if address.version == IPVersion.IPv6 then return 6
+  return 4
+}
+
+// the address netcore.c wrote in bytes from start (16 bytes) with its version (4 or 6)
+fun IPAddress addressFrom(arr<u8> bytes, u64 start, i32 version) {
+  IPAddress made = IPAddress()
+  if version == 6 then made.version = IPVersion.IPv6
+  u64 i = 0
+  while i < 16 {
+    made.ipAddr[i] = bytes[start + i]
+    i++
+  }
+  return made
+}
+
+/// An IP address with a port; a port above 65535 marks an invalid end point.
+public struct EndPoint {
+  IPAddress ipAddr,
+  u32 port
+
+  /// The end point of an address and a port.
+  public static fun EndPoint fromAddress(IPAddress address, u32 port) {
+    EndPoint made = EndPoint()
+    made.ipAddr = address
+    made.port = port
+    return made
+  }
+
+  /// The end point of an address written as text or of a host name (its first address), and a port.
+  public static fun EndPoint fromAddress(string address, u32 port) {
+    return EndPoint.fromAddress(IPAddress.resolveAddress(address), port)
+  }
+
+  /// The end point of an address of 16 bytes (IPv6) or 4 (IPv4) in network order, and a port.
+  public static fun EndPoint fromBytes(arr<byte> bytes, u32 port) {
+    return EndPoint.fromAddress(IPAddress.fromBytes(bytes), port)
+  }
+
+  /// The end point of an IPv4 address as a number (0x7F000001 is 127.0.0.1) and a port.
+  public static fun EndPoint fromNumbers(u32 addressNumeric, u32 port) {
+    return EndPoint.fromAddress(IPAddress.fromNumbers(addressNumeric), port)
+  }
+}
+
+// the end point of a text "host:port" ("127.0.0.1:80", "[::1]:80", "example.com:443")
+fun EndPoint endPointOf(string text) {
+  int colon = text.lastIndexOf(':')
+  if colon <= 0 then throw NetworkInvalidAddressException($"'{text}' is not an end point (host:port)")
+  string host = text.substr(0, (uns)colon)
+  string portText = text.substr((uns)colon + 1, text.len - (uns)colon - 1)
+  if host.startsWith("[") && host.endsWith("]") then host = host.substr(1, host.len - 2)
+  i64 port = i64.parse(portText, -1)
+  if port < 0 || port > 65535 then throw NetworkInvalidAddressException($"'{portText}' is not a port")
+  return EndPoint.fromAddress(host, (u32)port)
+}
+
+// ---------------------------------------------------------------- DNS
+
+/// Resolves host names into addresses.
+public class DNS {
+  /// The addresses of a host name (or of an address written as text) by the resolver of the OS.
+  public static fun ->arr<IPAddress> resolveIPAddresses(string address) {
+    arr<u8> found = arr<u8>[17 * 32]
+    arr<i32> err = arr<i32>[2]
+    i32 count = resolveHost(address, &found, &err)
+    if count < 0 then raiseFailure(err, $"Resolving '{address}'")
+    arr<IPAddress> list = arr<IPAddress>[count]
+    i32 i = 0
+    while i < count {
+      list[i] = addressFrom(found, (u64)i * 17 + 1, (i32)found[(u64)i * 17])
+      i++
+    }
+    return list
+  }
+}
+
+// ---------------------------------------------------------------- TCP
+
+/// A TCP connection, as a Stream. The blocking calls wait at most timeOut milliseconds.
+public class TCPStream : Stream {
+  Socket sock
+  EndPoint remote
+  bool incoming = false
+  /// The time out in milliseconds of the blocking operations (the constructor, read, write); 0 raises InvalidZeroTimeoutException.
+  public u32 timeOut = 30000
+
+  /// Connects to an end point.
+  public TCPStream(EndPoint endPoint, u32 timeOut = 30000) {
+    remote = endPoint
+    this.timeOut = timeOut
+    open()
+  }
+  /// Connects to an address and a port.
+  public TCPStream(IPAddress address, u32 port, u32 timeOut = 30000) : TCPStream(EndPoint.fromAddress(address, port), timeOut) { }
+  /// Connects to a host (a name or an address written as text) and a port.
+  public TCPStream(string host, u32 port, u32 timeOut = 30000) : TCPStream(EndPoint.fromAddress(host, port), timeOut) { }
+
+  // a connection made by connectAsync, or accepted by a TCPListener (incoming)
+  internal TCPStream(->Socket connected, u32 timeOut, bool incoming) {
+    sock = ->connected
+    this.incoming = incoming
+    this.timeOut = timeOut
+    arr<u8> bytes = arr<u8>[16]
+    i32 ok, i32 v, u32 p = endpointOf(sock, 1, &bytes)
+    remote = EndPoint.fromAddress(addressFrom(bytes, 0, v), p)
+  }
+
+  /// Connects to an end point without blocking; the waiter owns the stream it receives. The promise fails with the network exception
+  /// (ConnectionRefusedException, ConnectionTimedOutException when the OS gives up, ...).
+  public static fun ->promise<TCPStream> connectAsync(EndPoint endPoint) {
+    PromiseSource<TCPStream> source = PromiseSource<TCPStream>()
+    promise<TCPStream> p = source.promise
+    promise<RawSocket> pending = connectStart(bytesOf(endPoint.ipAddr), versionOf(endPoint.ipAddr), endPoint.port)
+    Task maker = Task(StreamMaker, ->source, ->pending, false, linked: false).start()
+    return ->p
+  }
+  /// Connects to an end point written as text ("127.0.0.1:8080", "[::1]:8080", "example.com:80") without blocking.
+  public static fun ->promise<TCPStream> connectAsync(string endPoint) {
+    return connectAsync(endPointOf(endPoint))
+  }
+  /// Connects to a host (a name or an address written as text) and a port without blocking.
+  public static fun ->promise<TCPStream> connectAsync(string host, u32 port) {
+    return connectAsync(EndPoint.fromAddress(host, port))
+  }
+  /// Connects to an address and a port without blocking.
+  public static fun ->promise<TCPStream> connectAsync(IPAddress address, u32 port) {
+    return connectAsync(EndPoint.fromAddress(address, port))
+  }
+
+  fun open() {
+    arr<i32> err = arr<i32>[2]
+    sock = connectTo(bytesOf(remote.ipAddr), versionOf(remote.ipAddr), remote.port, waitOf(timeOut), &err)
+    if sock == null then raiseFailure(err, "Connecting")
+  }
+
+  fun requireOpen() {
+    if sock == null then throw UsingClosedSocketException("The stream is closed")
+  }
+
+  // the number of bytes of a read or write: the checks of the stdlib 6.8.5
+  fun u64 span(u64 total, u64 start, u64 length, u64 atLeast) {
+    if start > total then throw InvalidBufferRangeException("start is past the end of the buffer")
+    u64 count = length
+    if length == 18446744073709551615ul then count = total - start
+    if count > total - start then throw InvalidBufferRangeException("start and length are outside the buffer")
+    if atLeast > count then throw InvalidBufferRangeException("the minimum is larger than the length")
+    return count
+  }
+
+  /// True while the stream has its connection.
+  public fun bool get_isConnected() { sock != null }
+  /// True once the stream was closed.
+  public fun bool get_isClosed() { sock == null }
+  /// The end point of the other side.
+  public fun EndPoint get_endPoint() { remote }
+  /// The local end point of the connection.
+  public fun EndPoint get_localPoint() {
+    requireOpen()
+    arr<u8> bytes = arr<u8>[16]
+    i32 ok, i32 v, u32 p = endpointOf(sock, 0, &bytes)
+    return EndPoint.fromAddress(addressFrom(bytes, 0, v), p)
+  }
+
+  replace fun bool get_canRead() { sock != null }
+  replace fun bool get_canWrite() { sock != null }
+
+  /// Reads into the buffer: the bytes read, 0 when nothing is available, null at the end of the stream. readAtLeast 0 does not wait;
+  /// otherwise each wait for data lasts at most timeOut (ReadWriteTimedOutException).
+  replace fun u64? read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 0) {
+    requireOpen()
+    u64 count = span(buffer.len, start, length, readAtLeast)
+    if count == 0 then return 0
+    arr<i32> err = arr<i32>[2]
+    if readAtLeast == 0 {
+      i64 got = receive(sock, &buffer, start, count, 0, &err)
+      if got == -2 then return 0
+      if got == 0 then return null
+      if got < 0 then raiseFailure(err, "Reading")
+      return (u64)got
+    }
+    u64 total = 0
+    while total < readAtLeast {
+      i64 got = receive(sock, &buffer, start + total, count - total, waitOf(timeOut), &err)
+      if got == -2 then throw ReadWriteTimedOutException($"Reading: no data in {timeOut} ms")
+      if got == 0 {
+        if total == 0 then return null
+        return total
+      }
+      if got < 0 then raiseFailure(err, "Reading")
+      total += (u64)got
+    }
+    return total
+  }
+
+  /// Writes from the buffer: the bytes written. writeAtLeast 0 writes what the OS takes now; otherwise each wait for room lasts at most
+  /// timeOut (ReadWriteTimedOutException).
+  replace fun u64 write(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 writeAtLeast = 0) {
+    requireOpen()
+    u64 count = span(buffer.len, start, length, writeAtLeast)
+    if count == 0 then return 0
+    arr<i32> err = arr<i32>[2]
+    if writeAtLeast == 0 {
+      i64 sent = transmit(sock, buffer, start, count, 0, &err)
+      if sent == -2 then return 0
+      if sent < 0 then raiseFailure(err, "Writing")
+      return (u64)sent
+    }
+    u64 total = 0
+    while total < writeAtLeast {
+      i64 sent = transmit(sock, buffer, start + total, count - total, waitOf(timeOut), &err)
+      if sent == -2 then throw ReadWriteTimedOutException($"Writing: no room in {timeOut} ms")
+      if sent < 0 then raiseFailure(err, "Writing")
+      total += (u64)sent
+    }
+    return total
+  }
+
+  /// Reads into the buffer without blocking: the promise fires with the bytes read once at least readAtLeast arrived (0: at once, with
+  /// what is there), null at the end of the stream. The buffer is locked until the promise ends; a network error fails the promise.
+  replace fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1) {
+    u64 count = span(buffer.len, start, length, readAtLeast)
+    return receiveStart(sock, &buffer, start, count, readAtLeast)
+  }
+
+  /// Writes from the buffer without blocking: the promise fires with the bytes written once at least writeAtLeast were taken (by
+  /// default all of them). The buffer is locked until the promise ends; a network error fails the promise.
+  public fun ->promise<u64> writeAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul,
+      u64 writeAtLeast = 18446744073709551615ul) {
+    u64 count = span(buffer.len, start, length, 0)
+    u64 atLeast = writeAtLeast
+    if writeAtLeast == 18446744073709551615ul then atLeast = count
+    if atLeast > count then throw InvalidBufferRangeException("the minimum is larger than the length")
+    return transmitStart(sock, &buffer, start, count, atLeast)
+  }
+
+  /// Reads one byte, waiting at most timeOut; null at the end of the stream.
+  replace fun u8? readByte() {
+    arr<u8> one = arr<u8>[1]
+    u64? got = read(&one, 0, 1, 1)
+    if got == null then return null
+    return one[0]
+  }
+
+  /// Writes one byte, waiting at most timeOut; true when it was written.
+  replace fun bool writeByte(u8 value) {
+    arr<u8> one = arr<u8>[1]
+    one[0] = value
+    return write(one, 0, 1, 1) == 1
+  }
+
+  /// The data is sent as it is written (no delay of small writes): nothing to do.
+  replace fun flush(bool forcePhysical = false) { }
+
+  /// Closes the connection; reconnect() opens it again.
+  replace fun close() {
+    if sock != null then closeSocket(sock)
+  }
+
+  /// Closes the connection if it is open and connects again to the same end point; not for the streams of a TCPListener.
+  public fun reconnect() {
+    if incoming then throw CannotReconnectAnIncomingTCPStreamException("A stream accepted by a TCPListener cannot reconnect")
+    close()
+    open()
+  }
+}
+
+/// Listens for incoming TCP connections.
+public class TCPListener {
+  Socket sock
+  EndPoint local
+
+  /// Listens on an end point (port 0: a free port chosen by the OS, see localEndpoint).
+  public TCPListener(EndPoint endPoint) {
+    arr<i32> err = arr<i32>[2]
+    sock = listenOn(bytesOf(endPoint.ipAddr), versionOf(endPoint.ipAddr), endPoint.port, 0, &err)
+    if sock == null then raiseFailure(err, "Listening")
+    arr<u8> bytes = arr<u8>[16]
+    i32 ok, i32 v, u32 p = endpointOf(sock, 0, &bytes)
+    local = EndPoint.fromAddress(addressFrom(bytes, 0, v), p)
+  }
+  /// Listens on an end point written as text ("0.0.0.0:8080", "[::1]:8080").
+  public TCPListener(string endPoint) : TCPListener(endPointOf(endPoint)) { }
+  /// Listens on an address written as text, or a host name, and a port.
+  public TCPListener(string endPoint, u32 port) : TCPListener(EndPoint.fromAddress(endPoint, port)) { }
+
+  /// True while the listener listens.
+  public fun bool get_isListening() { sock != null }
+  /// The end point the listener listens on (with the port the OS chose for port 0).
+  public fun EndPoint get_localEndpoint() { local }
+
+  /// Waits at most timeOut milliseconds (12 minutes by default) for the next incoming connection and gives its stream; when none came,
+  /// the silent AcceptingConnectionsTimeoutException and null. 0 raises InvalidZeroTimeoutException.
+  public fun ->TCPStream accept(u32 timeOut = 720000) {
+    if sock == null then throw UsingClosedSocketException("The listener is closed")
+    arr<i32> err = arr<i32>[2]
+    Socket s = acceptFrom(sock, waitOf(timeOut), &err)
+    if s == null {
+      if err[0] == 13 then throw AcceptingConnectionsTimeoutException($"No connection in {timeOut} ms")
+      raiseFailure(err, "Accepting")
+    }
+    return TCPStream(->s, 30000, true)
+  }
+
+  /// The next incoming connection, without blocking; the waiter owns the stream it receives. The wait has the timeout.
+  public fun ->promise<TCPStream> acceptAsync() {
+    PromiseSource<TCPStream> source = PromiseSource<TCPStream>()
+    promise<TCPStream> p = source.promise
+    promise<RawSocket> pending = acceptStart(sock)
+    Task maker = Task(StreamMaker, ->source, ->pending, true, linked: false).start()
+    return ->p
+  }
+
+  /// Stops listening; the streams it accepted stay open.
+  public fun close() {
+    if sock != null then closeSocket(sock)
+  }
+}
+
+// the task behind connectAsync and acceptAsync: waits for the socket of netcore.c and fires the stream made from it, or fails with the
+// exception of the socket; not linked to the caller, so it ends its work when the caller ends first
+class StreamMaker(->PromiseSource<TCPStream> source, ->promise<RawSocket> pending, bool incoming) {
+  fun i32 taskRun() {
+    RawSocket raw = null
+    while raw == null {
+      raw = wait pending timeout 60000 { null }
+    }
+    source.fire(TCPStream(adopt(raw), 30000, incoming))
+    catch Exception ex { source.fail(->ex) }
+    return 0
+  }
+}

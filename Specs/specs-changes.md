@@ -866,6 +866,10 @@
 - 15.1, 20.18.1: `source.fail` owns its exception with the rule of `fire`; the exception of a catch can be given (`->ex`) or copied (`ex!`) to it
 - 11.2: a sub-trait constructor without a chain runs the constructor without parameters of its parent trait (compile error when there is none)
 - 11.1: the constructor a chain runs when it names none is the one without parameters or, when there is none, one whose parameters all have defaults (two such and none without parameters: compile error); `()` uses only a constructor that takes no parameters
+- 12.7: `null` on a nullable counted value (`&@T?`, `@T?`) is a value written into the cell; the usage ends with the scope or `is done.`; `= null` on a counted object releases the usage
+- 12.7: the lambdas of filter, map, reduce, sort on a collection of counted items take the counted type, as the loop variable
+- 12.7: &rw of a counted value to a plain &T parameter only inside enforce rw (compile error outside)
+- 2: `i128` `u128` `i256` `u256` are no longer basic types: the option `--wide-ints` enables them with a runtime library of their own (11.4 trait table and 6 notes follow)
 - 15.3 New exceptions: 75 `YouCanPromiseOnlyOnceException`, 76 `YouDidNotKeepYourPromiseException`
 - 16.2 A file starts with its header: `namespace`, then `import` and `unsafe` lines in any order; an `import` or `unsafe` after the first line of code is a compile error
 - 12.1 `unsafe` alone on a line of the file header makes the whole file unsafe
@@ -873,6 +877,7 @@
 - 1.6.1, 11.1.2, 16.1, 16.2 New visibility `atrium`: every namespace of the same library (in a program, the whole program), never outside it; order `unrestricted` > `public` > `atrium` > `internal` > none; a compiled library does not export it
 - 22 A callback pointer is called like a function (`fp(1, 2)`, the convention of its type); an `addr` given by C becomes a callback pointer with a cast, only in unsafe code (the call is not unsafe); a callback type can be a field of a `struct<fixed>` / `struct<compact>` (was: only given to C, not returned by a native nor stored in a struct field)
 - 22 Handles: only a handle with a destructor (a one-parameter `[~T]` freeing function) is moved only and freed automatically; a handle without one is copied, compared and kept in `arr`, collections, tuples and fields like a number; the same C type can be two handle types; `[~T]` on a function with more parameters is a compile error (was: every handle moved only; a freeing function with more parameters never called automatically)
+- 22.9 Async operations (new): a `native` of a .dfbind can take one `->PromiseSource<T>` parameter (given with `->`, T a plain C value; the native is seen only by the mappings); the arrays of that call stay alive and locked for writing until the source ends; C ends it once with `dflat_promisefire`, `dflat_promisefail` (the exception made on the waiter's thread by the `Failure:` function of the .dfbind) or `dflat_promisedrop` (`dflat.h`), from any thread; static libraries only
 - 22 Callbacks: a lambda without captures (constants and enums allowed) can be a callback, `pointer.to((i32 a) { ... })`; a lambda with captures is a compile error; `(addr)obj` gives the address of an object (safe), `(T)a` reads an `addr` as the object `T` (unsafe code only); keeping the object alive while C holds it is the job of the program (was: callbacks with captured state later)
 - 22 Returned arrays (Vulkan two-call): no special form, a mapping block hides the two calls (the count is a local given as `pointer.to(&count)`); removed from the open points
 - 22 Dependencies: a library only declares what it requires; the build of the program finds the required libraries (scan, libdirs); a `.dfpack` never holds the libraries it requires
@@ -893,3 +898,4 @@
 - 17 Standard library 0.0.12: 6.8.6 `ConsoleStream` (new): the standard input and output as one stream, in binary mode; `read` waits for at least one byte and returns what arrived, `null` at the end; no seek or length, `position` counts the bytes read; `close` leaves the standard input and output open; mixing with `Console.log` is not managed
 - 1.1 Documentation comments (new): `///` on the lines right above a declaration (one block) or at the end of its line documents it; editors show the text in hover and completion; for the compiler it is a line comment
 - 4.5 `toCStr()` of `string1k` and `string1k?` works as for `string` (4.3): a byte array owned by the caller, not the address of the buffer; a null `string1k?` gives the C string of `""`
+- 15.3 `InvalidZeroTimeoutException` (77, new): a timeout of 0 given to an operation that waits; libraries raise it too

@@ -28,7 +28,7 @@ public sealed partial class CodeGen {
     if (!isFunction) {
       return null;
     }
-    string itemType = BoxInner(elem) ?? elem;   // a collection of counted objects: the lambda compares the objects (spec 12.7)
+    string itemType = LambdaItemType(elem);   // a collection of counted items: the lambda takes the counted type, as the loop (spec 12.7)
     string fnType = MakeFunType(Normalize("int"), new[] { itemType, itemType });
     string value = FnArg(new ParamSig("comparer", fnType, null), arg, scope);
     string compare = SortComparer(elem);
@@ -50,12 +50,8 @@ public sealed partial class CodeGen {
     if (sortComparers.Add(name)) {
       string item = CType(elem);
       string pair = ResultPair(CType(Normalize("int")));
-      string inner = BoxInner(elem) is string counted ? CType(counted) : item;
-      string Read(string p) => BoxInner(elem) is string boxedValue && IsCountedValueType(boxedValue)
-        ? CellRead($"(*({item}*){p} != NULL ? (*({item}*){p})->{BoxField(elem)} : NULL)", boxedValue)   // the value of a counted value item
-        : BoxInner(elem) != null
-        ? $"(*({item}*){p} != NULL ? DF_RC_OBJ({inner}, (*({item}*){p})->{BoxField(elem)}) : NULL)"   // the object of the box
-        : $"*({item}*){p}";
+      string inner = CType(LambdaItemType(elem));
+      string Read(string p) => LambdaItemValue(elem, $"*({item}*){p}");   // a counted item: the counting block of its box
       // after an exception the comparisons answer 0: the sort finishes, and the exception is raised after it
       lambdaHelpers.Append($"static int {name}(const void* a, const void* b) {{\n  if (df_sort_err) {{\n    return 0;\n  }}\n"
         + $"  {pair} r = (({pair} (*)(void*, {inner}, {inner}))df_sort_fn.code)((void*)df_sort_fn.ctx, {Read("a")}, {Read("b")});\n"
@@ -64,6 +60,15 @@ public sealed partial class CodeGen {
     }
     return name;
   }
+
+  // the type of the item a lambda of sort, filter, map or reduce takes: on a collection of counted items the counted type (@Dog, @i32?),
+  // a temporary usage as the loop variable (spec 12.7)
+  string LambdaItemType(string elem) => BoxInner(elem) is string inner ? "@" + inner : elem;
+
+  // the item given to that lambda: for a counted item a usage of the block of its box, which the @T parameter releases on return; an empty
+  // slot gives null
+  string LambdaItemValue(string elem, string item) =>
+    BoxInner(elem) != null ? $"({item} != NULL && ({item})->{BoxField(elem)} != NULL ? df_rc_use(({item})->{BoxField(elem)}) : NULL)" : item;
 
   // c.filter(f), c.reduce(init, f) and c.map<U>(f) (typeArg: the node of U, null when it is not written)
   Expr FunctionalCall(Expr source, string name, List<Node> args, Node? typeArg, Scope scope, Node at) {
@@ -102,6 +107,10 @@ public sealed partial class CodeGen {
     }
     if (IsStrItem(elem)) {
       return StrItemDup(elem, item);
+    }
+    if (BoxInner(elem) != null) {
+      // a counted item: the new collection is one more user of it, in a box of its own (spec 12.7)
+      return $"({item} != NULL ? f_{elem}(df_rc_use(({item})->{BoxField(elem)})) : NULL)";
     }
     if (IsCountedType(elem) || boxInner.ContainsKey(elem)) {
       throw NotSupported($"filter on items of type {DisplayName(elem)} (counted items, spec 6.6, 12.7)", at);
@@ -154,12 +163,12 @@ public sealed partial class CodeGen {
     if (args.Count != 1) {
       throw Error("filter takes one function: filter((T item) { condition })", at);
     }
-    var (setup, held) = FunctionArg(args[0], MakeFunType("bool", new[] { elem }), scope);
+    var (setup, held) = FunctionArg(args[0], MakeFunType("bool", new[] { LambdaItemType(elem) }), scope);
     string s = NewTemp();
     string length = SourceLength(source.Type, s);
     string body = NewCollection(source.Type, elem, length, (add, partial) =>
       ForEachSourceItem(source.Type, s, "0", length, item =>
-        $"if ({CheckedLambdaCall(held, "bool", new[] { CType(elem) }, new[] { item }, partial + FreshSourceEnd(source, s))}) {{ {add(CopiedItem(elem, item, at))}}} "), at, out string type);
+        $"if ({CheckedLambdaCall(held, "bool", new[] { CType(LambdaItemType(elem)) }, new[] { LambdaItemValue(elem, item) }, partial + FreshSourceEnd(source, s))}) {{ {add(CopiedItem(elem, item, at))}}} "), at, out string type);
     return new Expr(EndFreshSource(source, s, $"{CType(source.Type)} {s} = {SourceValue(source)}; {setup}", body, type), type, true);
   }
 
@@ -179,12 +188,12 @@ public sealed partial class CodeGen {
     if (IsCountedType(target) || IsNullable(target) && IsCountedType(BaseOf(target))) {
       throw NotSupported($"map to items of type {DisplayName(target)} (counted items, spec 6.6, 12.7)", at);
     }
-    var (setup, held) = FunctionArg(args[0], MakeFunType(target, new[] { elem }), scope);
+    var (setup, held) = FunctionArg(args[0], MakeFunType(target, new[] { LambdaItemType(elem) }), scope);
     string s = NewTemp();
     string length = SourceLength(source.Type, s);
     string body = NewCollection(source.Type, target, length, (add, partial) =>
       ForEachSourceItem(source.Type, s, "0", length, item =>
-        add(CheckedLambdaCall(held, target, new[] { CType(elem) }, new[] { item }, partial + FreshSourceEnd(source, s)))), at, out string type);
+        add(CheckedLambdaCall(held, target, new[] { CType(LambdaItemType(elem)) }, new[] { LambdaItemValue(elem, item) }, partial + FreshSourceEnd(source, s)))), at, out string type);
     return new Expr(EndFreshSource(source, s, $"{CType(source.Type)} {s} = {SourceValue(source)}; {setup}", body, type), type, true);
   }
 
@@ -209,7 +218,7 @@ public sealed partial class CodeGen {
     } else if (acc == "string?") {
       startCode = $"df_opt_str_dup({startCode})";   // a text of its own (a null stays null)
     }
-    var (setup, held) = FunctionArg(args[1], MakeFunType(acc, new[] { acc, elem }), scope);
+    var (setup, held) = FunctionArg(args[1], MakeFunType(acc, new[] { acc, LambdaItemType(elem) }), scope);
     string s = NewTemp();
     string total = NewTemp();
     string next = NewTemp();
@@ -217,7 +226,7 @@ public sealed partial class CodeGen {
     string length = SourceLength(source.Type, s);
     string loop = ForEachSourceItem(source.Type, s, "0", length, item => {
       string freeTotal = acc == "string" ? $"df_str_free({total}); " : acc == "string?" ? $"if ({total}.has) {{ df_str_free({total}.val); }} " : "";
-      string call = CheckedLambdaCall(held, acc, new[] { accC, CType(elem) }, new[] { total, item }, freeTotal + FreshSourceEnd(source, s));   // an exception: the total ends
+      string call = CheckedLambdaCall(held, acc, new[] { accC, CType(LambdaItemType(elem)) }, new[] { total, LambdaItemValue(elem, item) }, freeTotal + FreshSourceEnd(source, s));   // an exception: the total ends
       return freeTotal != ""
         ? $"{accC} {next} = {call}; {freeTotal}{total} = {next}; "   // the old total ends
         : $"{total} = {call}; ";

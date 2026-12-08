@@ -339,6 +339,13 @@ public sealed partial class CodeGen {
     var groups = new[] { ns }.Concat(entries.Select(entry => entry.Ns)).Distinct().ToList();
     foreach (string group in groups) {
       sb.Append($"namespace {group}\n");
+      // the declarations name the types of the standard library as the library wrote them, bare (class TCPStream : Stream)
+      if (needs.Contains("io")) {
+        sb.Append("import Root.IO\n");
+      }
+      if (TasksMode) {
+        sb.Append("import Root.Tasks\n");
+      }
       foreach (string other in groups.Where(other => other != group)) {
         sb.Append($"import {other}\n");   // the declarations of a namespace can name the ones of the others (gfx.core names gfx.g2d.Sprite)
       }

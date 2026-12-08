@@ -1,0 +1,1 @@
+counted_lambda_plain.df(6): error: this lambda is i64(Dog, Dog), but i64(@Dog, @Dog) is expected

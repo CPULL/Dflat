@@ -1,0 +1,17 @@
+// spec 22.9: a PromiseSource parameter of a native is given to C with ->
+Name: dfasyncerr
+binpath: ../../dflibasync/libs
+Namespace: tests.dfasyncerr
+Convention: cdecl
+LibName, win-*, static: dfasync.lib
+LibName, linux-*, static: libdfasync.a
+
+import Root.Tasks
+
+native dfa_now(i64 value, PromiseSource<i64> done)
+public fun ->promise<i64> now(i64 value) -> {
+    PromiseSource<i64> source = PromiseSource<i64>()
+    promise<i64> p = source.promise
+    dfa_now(value, source)
+    return ->p
+}

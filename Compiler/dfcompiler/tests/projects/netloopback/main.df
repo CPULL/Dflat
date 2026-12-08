@@ -1,0 +1,107 @@
+// the Network library over the loopback (Libraries/Network, blocking forms): addresses, the resolver of the OS, a listener on a free
+// port, a server task that echoes, a client that writes and reads, the time out of a read, the failures mapped to the exceptions
+namespace app
+import Root
+import Root.Tasks
+import lib network
+
+// addresses
+IPAddress a = IPAddress.fromNumbers(0x7F000001)
+Console.log($"fromNumbers: {a.ipAddr[12]}.{a.ipAddr[13]}.{a.ipAddr[14]}.{a.ipAddr[15]} {a.version}")
+arr<byte> four = [10, 0, 0, 7]
+IPAddress b = IPAddress.fromBytes(four)
+Console.log($"fromBytes: {b.ipAddr[12]}.{b.ipAddr[15]} {b.version}")
+IPAddress six = IPAddress.resolveAddress("::1")
+Console.log($"::1 is {six.version}, last byte {six.ipAddr[15]}")
+IPAddress text = IPAddress.resolveAddress("192.168.1.20")
+Console.log($"text: {text.ipAddr[12]}.{text.ipAddr[13]}.{text.ipAddr[14]}.{text.ipAddr[15]} {text.version}")
+arr<byte> three = [1, 2, 3]
+IPAddress bad = IPAddress.fromBytes(three)
+catch NetworkInvalidAddressException ex { Console.log($"caught: {ex.message}") }
+arr<IPAddress> local = DNS.resolveIPAddresses("localhost")
+Console.log($"localhost resolves: {local.len > 0}")
+arr<IPAddress> none = DNS.resolveIPAddresses("no-such-host.invalid")
+catch CannotResolveAddressException ex { Console.log("caught: no-such-host.invalid cannot be resolved") }
+
+// a server task: accepts one connection, echoes 5 bytes (each one more), then reads until the client closes
+class Echo(->TCPListener listener) {
+  fun i32 taskRun() {
+    TCPStream conn = listener.accept()
+    conn.reconnect()
+    catch CannotReconnectAnIncomingTCPStreamException ex { }
+    arr<u8> buf = arr<u8>[16]
+    u64? got = conn.read(&buf, readAtLeast: 5)
+    u64 i = 0
+    while i < 5 {
+      buf[i] = buf[i] + 1
+      i++
+    }
+    conn.write(buf, 0, 5, 5)
+    i32 more = 0
+    u64? next = conn.read(&buf, readAtLeast: 1)
+    while next != null {
+      more += (i32)(next ?? 0)
+      next = conn.read(&buf, readAtLeast: 1)
+    }
+    return (i32)(got ?? 0) * 100 + more
+  }
+}
+
+TCPListener listener = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+u32 port = listener.localEndpoint.port
+Console.log($"listening: {listener.isListening}, port chosen {port > 0}")
+TCPListener twice = TCPListener(EndPoint.fromAddress("127.0.0.1", port))
+catch AddressAlreadyInUseException ex { Console.log("caught: the port is already in use") }
+Task<Echo> server = Task(Echo, ->listener, timeout: 60000).start()
+
+TCPStream client = TCPStream("127.0.0.1", port, timeOut: 5000)
+Console.log($"connected: {client.isConnected}, to port {client.endPoint.port == port}, local port {client.localPoint.port > 0}")
+arr<u8> hello = [104, 101, 108, 108, 111]
+Console.log($"written: {client.write(hello, writeAtLeast: 5)}")
+arr<u8> back = arr<u8>[8]
+u64? n = client.read(&back, readAtLeast: 5)
+Console.log($"echo: {n} bytes {back[0]} {back[1]} {back[2]} {back[3]} {back[4]}")
+Console.log($"nothing more yet: {client.read(&back)}")
+client.timeOut = 200
+client.read(&back, readAtLeast: 1)
+catch ReadWriteTimedOutException ex { Console.log($"caught: {ex.message}") }
+client.timeOut = 0
+client.read(&back, readAtLeast: 1)
+catch InvalidZeroTimeoutException ex { Console.log("caught: reading with a time out of 0") }
+client.timeOut = 5000
+client.writeByte(33)
+client.close()
+Console.log($"closed: {client.isClosed}")
+client.write(hello)
+catch UsingClosedSocketException ex { Console.log("caught: writing on a closed stream") }
+Console.log($"server: {wait server timeout 20000}")
+
+// accept with a time out: null when no client came (the silent AcceptingConnectionsTimeoutException), or caught
+TCPListener quiet = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+{
+  TCPStream nobody = quiet.accept(timeOut: 100)
+  Console.log($"no client in 100 ms: {nobody == null}")
+}
+{
+  TCPStream caught = quiet.accept(timeOut: 50)
+  catch AcceptingConnectionsTimeoutException ex { Console.log($"caught: {ex.message}") }
+}
+
+// a time out of 0 is refused: no wait is without a limit
+quiet.accept(timeOut: 0)
+catch InvalidZeroTimeoutException ex { Console.log("caught: accept with a time out of 0") }
+TCPStream zero = TCPStream("127.0.0.1", quiet.localEndpoint.port, timeOut: 0)
+catch InvalidZeroTimeoutException ex { Console.log("caught: connecting with a time out of 0") }
+quiet.close()
+Console.log($"listening after close: {quiet.isListening}")
+quiet.accept(timeOut: 100)
+catch UsingClosedSocketException ex { Console.log("caught: accept on a closed listener") }
+
+// a port nobody listens on
+u32 freePort = 0
+{
+  TCPListener probe = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+  freePort = probe.localEndpoint.port
+}
+TCPStream refused = TCPStream("127.0.0.1", freePort, timeOut: 10000)
+catch ConnectionRefusedException ex { Console.log("caught: connection refused") }

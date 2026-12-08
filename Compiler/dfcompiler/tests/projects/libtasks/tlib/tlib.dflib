@@ -1,11 +1,12 @@
 DFLIB {
- compiler: 0.0.343alpha
+ compiler: 0.0.348alpha
  library: tlib
  namespace: tests.tlib
  runtime: ptrack,tasks
  stdlib: 
 }
 namespace tests.tlib
+import Root.Tasks
 public fun i32 twice(i32 n) -> f_tlib_twice
 public fun ->string greet(string who) -> f_tlib_greet
 ids -> df_libids_tlib

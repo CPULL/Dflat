@@ -25,7 +25,14 @@ public sealed partial class CodeGen {
         : $"an extern function returns a number, bool, addr or a struct<fixed> / <compact>, not {ret} (spec 15.9)", funNode);
     }
     var paramsNode = funNode.Children.First(child => child.Kind == "Params");
+    if (ps.Count(param => IsPromiseSource(param.Type)) > 1) {
+      throw Error("a native takes one PromiseSource: the arrays of the call are held by it (spec 22.9)", funNode);
+    }
     foreach (var (param, node) in ps.Zip(paramsNode.Children)) {
+      if (IsPromiseSource(param.Type)) {
+        CheckNativeSource(funNode, param, node);   // the async operations of a C library (spec 22.9)
+        continue;
+      }
       if (param.IsVariadic && param == ps[^1]) {
         CheckCVariadicParam(param, node);   // the C '...' (spec 22)
         continue;
@@ -42,6 +49,57 @@ public sealed partial class CodeGen {
         throw Error($"'{param.Name}' is {param.Type}: an extern function takes numbers, bool, addr, string and arr of numbers (spec 15.9)", node);
       }
     }
+  }
+
+  // a PromiseSource<T> parameter (spec 22.9): only on a native of a .dfbind, given with ->, T a plain C value or a nullable of one
+  void CheckNativeSource(Node funNode, ParamSig param, Node node) {
+    if (!funNode.Children.Any(child => child.Kind == "Native")) {
+      throw Error($"'{param.Name}' is a PromiseSource: only a native of a .dfbind takes one (spec 22.9)", node);
+    }
+    if (node.Kind != "GiftParam") {
+      throw Error($"'{param.Name}' is a PromiseSource: C owns it, write ->{DisplayName(param.Type)} {param.Name} (spec 22.9)", node);
+    }
+    string valueType = classInstanceArgs[param.Type].Args[0];
+    string plain = IsNullable(valueType) ? BaseOf(valueType) : valueType;
+    if (!IsExternValueType(plain) || IsPointer(plain) || IsStruct(plain) && structs[plain].Layout == null) {
+      throw Error($"a C library fires plain C values: a number, bool, addr, a handle, a struct<fixed> / <compact> or a nullable of one, not {DisplayName(valueType)}; "
+        + "a promise of an object is made in Dflat (spec 22.9)", node);
+    }
+    NeedChunk("cpromise");
+  }
+
+  // the Failure: function of a binding build (spec 22.9): it makes the exception of a failed operation, on the thread of the waiter
+  public static string? BindingFailure { get; set; }
+
+  string? failureMaker;   // the C function the runtime calls with the code and the message
+
+  string FailureMaker(Node at) {
+    if (BindingFailure == null) {
+      return "NULL";
+    }
+    if (failureMaker != null) {
+      return failureMaker;
+    }
+    var candidates = funs.Values.SelectMany(list => list)
+      .Where(f => f.Class == null && !f.IsExtern && (f.Name == BindingFailure || f.Name.EndsWith("." + BindingFailure))).ToList();
+    const string form = "fun ->Exception name(i32 code, string message)";
+    if (candidates.Count != 1) {
+      throw Error(candidates.Count == 0
+        ? $"Failure: names {BindingFailure}, which is not a function of the .dfbind: write {form} (spec 22.9)"
+        : $"Failure: names {BindingFailure}, which has several overloads: keep one, {form} (spec 22.9)", at);
+    }
+    var maker = candidates[0];
+    if (maker.Params.Count != 2 || maker.Params[0].Type != "i32" || maker.Params[1].Type != "string" || maker.Params.Any(p => p.Ref != 0 || p.IsGift)
+        || maker.Ret != "Exception" && !IsExceptionClass(maker.Ret) || !maker.DeclaresGift) {
+      throw Error($"the Failure: function {BindingFailure} is written {form} (spec 22.9)", maker.Node);
+    }
+    failureMaker = "df_cfail_maker";
+    string call = $"{maker.CName}(code, message)";
+    string body = PairReturn(maker)
+      ? $"  {RetCType(maker)} r = {call};\n  return r.err ? r.err : (df_exception*)r.value;\n"
+      : $"  return (df_exception*){call};\n";
+    callbackWrappers.Append($"static df_exception* df_cfail_maker(int32_t code, df_string message) {{\n{body}}}\n");
+    return failureMaker;
   }
 
   // string(addr) borrows a C text (UTF-8 ended by a 0) and never frees it; string(->addr) takes it and frees it with free() when the string
@@ -107,6 +165,8 @@ public sealed partial class CodeGen {
     foreach (var p in (variadicPrototype ? f.Params.Take(f.Params.Count - 1) : f.CVariadicFixed is int fixedCount ? f.Params.Take(fixedCount) : f.Params)) {
       if (IsCallbackPointer(p.Type)) {
         cParams.Add(CallbackFnType(PointedType(p.Type)));   // a callback: the C function pointer with its convention (spec 22)
+      } else if (IsPromiseSource(p.Type)) {
+        cParams.Add("dflat_promisesource*");   // the source C ends once (spec 22.9)
       } else if (IsPointer(p.Type)) {
         // only the cursor crosses (spec 12.1); a **T read-only is T* const* (the const goes after a pointed type that is itself a pointer)
         cParams.Add(IsWritablePointer(p.Type) ? CType(PointedType(p.Type)) + "*"
@@ -139,8 +199,33 @@ public sealed partial class CodeGen {
     sb.Append($"static {ret} {f.CName}({wrapperParams}) {{\n");
     var args = new List<string>();
     var frees = new List<string>();
+    if (f.Params.FirstOrDefault(p => IsPromiseSource(p.Type)) is ParamSig sourceParam) {
+      // spec 22.9: C takes the usage of the source the Dflat object holds (the object ends here without failing the promise), the shape of T,
+      // and the arrays of the call, held until C ends the source
+      string maker = FailureMaker(f.Node);
+      if (maker != "NULL") {
+        sb.Insert(0, "static df_exception* df_cfail_maker(int32_t code, df_string message);\n");
+      }
+      string valueType = classInstanceArgs[sourceParam.Type].Args[0];
+      bool nullable = IsNullable(valueType);
+      string full = CType(valueType);
+      string inner = CType(nullable ? BaseOf(valueType) : valueType);
+      string source = "v_" + sourceParam.Name;
+      sb.Append($"  dflat_promisesource* c_{sourceParam.Name} = df_cps_make({source}->m_handle, sizeof({full}), sizeof({inner}), "
+        + $"{(nullable ? $"offsetof({full}, val)" : "0")}, {(nullable ? "true" : "false")}, {maker});\n");
+      sb.Append($"  {source}->m_handle = 0;\n  {TuplePartDrop(sourceParam.Type, source)}\n");
+      foreach (var p in f.Params) {
+        if (IsArr(p.Type)) {
+          sb.Append($"  df_cps_hold(c_{sourceParam.Name}, v_{p.Name}.p);\n");
+        } else if (IsPointer(p.Type) && !IsCallbackPointer(p.Type) && p.Pointer == 0) {
+          sb.Append($"  df_cps_hold(c_{sourceParam.Name}, v_{p.Name}.base);\n");   // a pointer into an array: its block
+        }
+      }
+    }
     foreach (var p in f.Params) {
-      if (p.Type == "string") {
+      if (IsPromiseSource(p.Type)) {
+        args.Add("c_" + p.Name);
+      } else if (p.Type == "string") {
         sb.Append($"  char* k_{p.Name}; df_sv s_{p.Name} = df_view_keep(v_{p.Name}, &k_{p.Name});\n");
         args.Add($"s_{p.Name}.p");
         frees.Add($"  free(k_{p.Name});\n");

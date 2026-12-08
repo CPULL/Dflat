@@ -1,0 +1,8 @@
+// spec 22.9: only a native of a .dfbind takes a PromiseSource
+import Root
+import Root.Tasks
+extern fun start(->PromiseSource<i64> done)
+fun main() {
+  PromiseSource<i64> s = PromiseSource<i64>()
+  start(->s)
+}

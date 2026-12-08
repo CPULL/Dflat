@@ -295,7 +295,8 @@ sealed partial class SourceLoader {
         }
         string ns = found.Namespace.ToLowerInvariant();
         // its root namespace and the ones below it (a compiled Dflat library has one part per namespace)
-        foreach (var file in libraryFiles.Concat(compiledFiles).Where(entry => entry.Key == ns || entry.Key.StartsWith(ns + ".")).Select(entry => entry.Value).ToList()) {
+        foreach (var file in libraryFiles.Select(entry => (entry.Key, Files: new List<SourceFile> { entry.Value })).Concat(compiledFiles.Select(entry => (entry.Key, Files: entry.Value)))
+            .Where(entry => entry.Key == ns || entry.Key.StartsWith(ns + ".")).SelectMany(entry => entry.Files).ToList()) {
           Visit(file, multiFile);
         }
         queue.Enqueue(found);
@@ -601,11 +602,17 @@ sealed partial class SourceLoader {
 
   List<SourceFile>? Resolve(string name, int line, bool multiFile, bool quiet = false) {
     string lower = name.ToLowerInvariant();
+    // the namespace of an imported C library (spec 22) and of a compiled Dflat library (from its .dfi, spec 15.8); a library and the
+    // binding it requires can share their namespace (the Network library and sockets.dfbind): both
+    var found = new List<SourceFile>();
     if (libraryFiles.TryGetValue(lower, out var libraryFile)) {
-      return new List<SourceFile> { libraryFile };   // the namespace of an imported C library (spec 22)
+      found.Add(libraryFile);
     }
-    if (compiledFiles.TryGetValue(lower, out var compiledFile)) {
-      return new List<SourceFile> { compiledFile };   // a namespace of a compiled Dflat library: from its .dfi (spec 15.8)
+    if (compiledFiles.TryGetValue(lower, out var compiledParts)) {
+      found.AddRange(compiledParts);
+    }
+    if (found.Count > 0) {
+      return found;
     }
     SourceRoot? best = null;
     foreach (var root in roots) {

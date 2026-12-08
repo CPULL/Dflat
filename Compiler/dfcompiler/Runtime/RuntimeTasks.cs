@@ -1245,6 +1245,12 @@ static void df_tokens_owner_ends(df_task* task) {
 /* ---- promises (spec 20.18): a private token, outside the registry. It fires once (an external library gives its value: RuntimeIoAsync),
    a wait takes it once, then waits skip it. It ends when nothing holds it: the Dflat object, the operation not done yet, the
    registrations of the waits (refs, under the lock of the signals) ---- */
+/* a failure made later, on the thread of the waiter (spec 22.9: a C library gives a code and a message) */
+typedef struct df_pfail {
+  df_exception* (*make)(struct df_pfail* f);   /* the exception; frees f */
+  void (*discard)(struct df_pfail* f);          /* nobody took it: frees f */
+} df_pfail;
+
 typedef struct df_promise {
   df_signal sig;   /* first: the handle of the promise is the one of its signal */
   int64_t refs;
@@ -1253,6 +1259,7 @@ typedef struct df_promise {
   void* data;      /* the value of an async method of a task (spec 20.18): a copy that the wait takes, or that drop ends */
   void (*drop)(void*);
   df_exception* error;   /* a failed promise (spec 20.18): the wait that takes it gets the exception */
+  df_pfail* failLater;   /* ... or the one made when the wait takes it (spec 22.9) */
 } df_promise;
 
 /* a promise held by its Dflat object and by the operation that will fire it */
@@ -1277,6 +1284,9 @@ static void df_promise_unref(df_signal* sig) {
     free(p->data);
     if (p->error) {
       df_exc_release(p->error);   /* a failure nobody took */
+    }
+    if (p->failLater) {
+      p->failLater->discard(p->failLater);
     }
     free(p);
   }
@@ -2260,11 +2270,16 @@ static int32_t df_ws_try(df_waitset* ws, int32_t branch, int64_t* member, df_ev_
           if (reg->sig->mode == DF_SIG_PROMISE) {
             df_promise* taken = (df_promise*)reg->sig;
             taken->taken = true;   /* taken once (spec 20.18) */
-            if (taken->error) {
+            if (taken->error || taken->failLater) {
               *error = taken->error;   /* a failed promise: the wait gets its exception (catch E on p, spec 20.18) */
               taken->error = NULL;
+              df_pfail* later = taken->failLater;
+              taken->failLater = NULL;
               ws->failed = i;
               df_mutex_unlock(&df_sig_lock);
+              if (later) {
+                *error = later->make(later);   /* made here, on the thread of the waiter (spec 22.9) */
+              }
               return -1;
             }
           }

@@ -1,0 +1,173 @@
+// the sockets of the OS through netcore.c (Winsock on Windows, BSD sockets elsewhere): the calls the Network library (../Code/lib.df) uses,
+// and the exceptions of the library, here because the async calls fail in C and Failure: makes their exception (spec 22.9).
+// Errors of the blocking calls come back in an arr<i32>[2]: [0] is the code of netcore.c (the same on every OS), [1] the code of the system.
+// An address is 16 bytes in network order with its version apart (4 or 6); an IPv4 address uses the last 4 bytes.
+Name: sockets
+binpath: .
+Namespace: network
+Convention: cdecl
+Failure: makeFailure
+Description: OS sockets for the Network library
+LibName, win-*, static: netcore.lib
+LibName, linux-*, static: libnetcore.a
+
+import Root.Tasks
+
+// ---------------------------------------------------------------- exceptions
+
+/// The parent of every exception of the Network library.
+public class NetworkException : Exception { }
+/// The parent of the time outs: a connection that got no answer, a blocking read or write that stalled, an accept with no client.
+public class NetworkTimedOutException : NetworkException { }
+/// The other end point did not answer the connection in time.
+public class ConnectionTimedOutException : NetworkTimedOutException { }
+/// A blocking read or write did not complete within the timeOut of the stream.
+public class ReadWriteTimedOutException : NetworkTimedOutException { }
+/// Silent: no connection came to accept() within its time out; accept() gives null.
+public class AcceptingConnectionsTimeoutException : NetworkTimedOutException, SilentException { }
+/// The other end point is not listening on that port, or rejects the connection.
+public class ConnectionRefusedException : NetworkException { }
+/// The local machine has no route to the network of the destination.
+public class NetworkUnreachableException : NetworkException { }
+/// The network of the destination is reached, the host is not.
+public class HostUnreachableException : NetworkException { }
+/// The address and port are already in use.
+public class AddressAlreadyInUseException : NetworkException { }
+/// The other side ended the connection abruptly.
+public class ConnectionResetByPeerException : NetworkException { }
+/// The socket was already closed locally.
+public class UsingClosedSocketException : NetworkException { }
+/// The socket was already closed by the other side.
+public class UsingPeerClosedConnectionException : NetworkException { }
+/// Problems during the handshake of a web socket connection.
+public class WebSocketHandshakeException : NetworkException { }
+/// The IP address, the host name or the end point text is invalid.
+public class NetworkInvalidAddressException : NetworkException { }
+/// No DNS server is defined by the OS.
+public class DNSNotConfiguredException : NetworkException { }
+/// The construction of the TCPStream itself fails.
+public class CannotCreateTCPStreamException : NetworkException { }
+/// reconnect() on a stream that came from a TCPListener.
+public class CannotReconnectAnIncomingTCPStreamException : NetworkException { }
+/// The DNS server does not answer.
+public class DNSServerCannotBeContactedException : NetworkException { }
+/// The environment has no network connection at all.
+public class NoAvailableNetworkException : NetworkException { }
+/// The DNS does not know the address that was passed.
+public class CannotResolveAddressException : NetworkException { }
+
+/// The exception of a failure reported by netcore.c: its code and the operation that failed ("Connecting").
+public fun ->NetworkException networkException(i32 code, string what) {
+  if code == 1 then return ConnectionRefusedException($"{what}: connection refused")
+  if code == 2 then return ConnectionTimedOutException($"{what}: no answer in time")
+  if code == 3 then return NetworkUnreachableException($"{what}: network unreachable")
+  if code == 4 then return HostUnreachableException($"{what}: host unreachable")
+  if code == 5 then return AddressAlreadyInUseException($"{what}: address already in use")
+  if code == 6 then return ConnectionResetByPeerException($"{what}: connection reset by the peer")
+  if code == 7 then return UsingClosedSocketException($"{what}: the socket is closed")
+  if code == 8 then return UsingPeerClosedConnectionException($"{what}: the peer closed the connection")
+  if code == 9 then return NetworkInvalidAddressException($"{what}: invalid address")
+  if code == 10 then return CannotResolveAddressException($"{what}: the address cannot be resolved")
+  if code == 11 then return NoAvailableNetworkException($"{what}: no network available")
+  if code == 12 then return DNSServerCannotBeContactedException($"{what}: the DNS server cannot be contacted")
+  if code == 13 then return ReadWriteTimedOutException($"{what}: timed out")
+  return NetworkException($"{what}: network error {code}")
+}
+
+// the exception of a failed async call, made on the thread of the waiter (spec 22.9)
+fun ->Exception makeFailure(i32 code, string message) {
+  return networkException(code, message)
+}
+
+// ---------------------------------------------------------------- blocking calls
+
+// a socket of the OS: the SOCKET of Windows or the file descriptor of POSIX, -1 when there is none
+handle Socket i64 invalid -1
+
+// closes a socket and fails its pending async operations (UsingClosedSocketException); 0, or the code of the system
+native i32 nc_close(Socket s)
+public fun i32 res closeSocket([~Socket s]) -> res = nc_close(s)
+
+// connects to an address and port, waiting at most timeoutMs
+native Socket nc_connect(*u8 addr, i32 version, u32 port, i32 timeoutMs, &*i32 err)
+public fun Socket s connectTo(arr<u8> addr, i32 version, u32 port, i32 timeoutMs, &arr<i32> err)
+  -> s = nc_connect(pointer.to(addr), version, port, timeoutMs, pointer.to(&err))
+
+// a socket bound to an address and port that listens for connections (backlog 0: the largest of the OS)
+native Socket nc_listen(*u8 addr, i32 version, u32 port, i32 backlog, &*i32 err)
+public fun Socket s listenOn(arr<u8> addr, i32 version, u32 port, i32 backlog, &arr<i32> err)
+  -> s = nc_listen(pointer.to(addr), version, port, backlog, pointer.to(&err))
+
+// the next connection of a listening socket, waiting at most timeoutMs (code 13 when none came)
+native Socket nc_accept(Socket listener, i32 timeoutMs, &*i32 err)
+public fun Socket s acceptFrom(Socket listener, i32 timeoutMs, &arr<i32> err)
+  -> s = nc_accept(listener, timeoutMs, pointer.to(&err))
+
+// reads at most len bytes into buf from start; > 0 the bytes read, 0 the end of the stream, -1 an error, -2 nothing arrived in time
+native i64 nc_recv(Socket s, &*u8 buf, u64 start, u64 len, i32 timeoutMs, &*i32 err)
+public fun i64 n receive(Socket s, &arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<i32> err)
+  -> n = nc_recv(s, pointer.to(&buf), start, len, timeoutMs, pointer.to(&err))
+
+// writes at most len bytes of buf from start; >= 0 the bytes written, -1 an error, -2 no room in time
+native i64 nc_send(Socket s, *u8 buf, u64 start, u64 len, i32 timeoutMs, &*i32 err)
+public fun i64 n transmit(Socket s, arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<i32> err)
+  -> n = nc_send(s, pointer.to(buf), start, len, timeoutMs, pointer.to(&err))
+
+// the local (peer 0) or remote (peer 1) address of a socket into addr; ok is 0 when it is not known
+native i32 nc_endpoint(Socket s, i32 peer, &*u8 addr, &*i32 version, &*u32 port)
+public fun i32 ok, i32 version, u32 port endpointOf(Socket s, i32 peer, &arr<u8> addr)
+  -> ok = nc_endpoint(s, peer, pointer.to(&addr), =version, =port)
+
+// the addresses of a host name by the resolver of the OS, 17 bytes each in out (the version, then the address); -1 an error
+native i32 nc_resolve(*char host, &*u8 out, i32 max, &*i32 err)
+public fun i32 count resolveHost(string host, &arr<u8> out, &arr<i32> err)
+  -> count = nc_resolve(host, pointer.to(&out), (i32)(out.len / 17), pointer.to(&err))
+
+// an address written as text ("127.0.0.1", "::1") into addr, with no DNS; ok is 0 when the text is not an address
+native i32 nc_parse(*char text, &*u8 addr, &*i32 version)
+public fun i32 ok, i32 version parseAddress(string text, &arr<u8> addr)
+  -> ok = nc_parse(text, pointer.to(&addr), =version)
+
+// ---------------------------------------------------------------- async calls: netcore.c ends the source from its poll thread
+
+// a socket given by a promise (a promise cannot carry a handle with a destructor): adopt() makes it a Socket at once, closed by its
+// destructor from then on
+handle RawSocket i64 invalid -1
+native Socket nc_adopt(RawSocket s)
+public fun Socket s adopt(RawSocket raw) -> s = nc_adopt(raw)
+
+// connects to an address and port; the promise gives the connected socket (the OS gives up a connection that gets no answer)
+native nc_connect_async(*u8 addr, i32 version, u32 port, ->PromiseSource<RawSocket> done)
+public fun ->promise<RawSocket> connectStart(arr<u8> addr, i32 version, u32 port) -> {
+    PromiseSource<RawSocket> source = PromiseSource<RawSocket>()
+    promise<RawSocket> p = source.promise
+    nc_connect_async(pointer.to(addr), version, port, ->source)
+    return ->p
+}
+
+// the next connection of a listening socket
+native nc_accept_async(Socket listener, ->PromiseSource<RawSocket> done)
+public fun ->promise<RawSocket> acceptStart(Socket listener) -> {
+    PromiseSource<RawSocket> source = PromiseSource<RawSocket>()
+    promise<RawSocket> p = source.promise
+    nc_accept_async(listener, ->source)
+    return ->p
+}
+
+// reads at most len bytes into buf from start: the bytes read once at least atLeast arrived (0: at once), null at the end of the stream
+native nc_recv_async(Socket s, &*u8 buf, u64 start, u64 len, u64 atLeast, ->PromiseSource<u64?> done)
+public fun ->promise<u64?> receiveStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> {
+    PromiseSource<u64?> source = PromiseSource<u64?>()
+    promise<u64?> p = source.promise
+    nc_recv_async(s, pointer.to(&buf), start, len, atLeast, ->source)
+    return ->p
+}
+
+// writes len bytes of buf from start: the bytes written once at least atLeast were taken by the OS
+native nc_send_async(Socket s, *u8 buf, u64 start, u64 len, u64 atLeast, ->PromiseSource<u64> done)
+public fun ->promise<u64> transmitStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> {
+    PromiseSource<u64> source = PromiseSource<u64>()
+    promise<u64> p = source.promise
+    nc_send_async(s, pointer.to(buf), start, len, atLeast, ->source)
+    return ->p
+}

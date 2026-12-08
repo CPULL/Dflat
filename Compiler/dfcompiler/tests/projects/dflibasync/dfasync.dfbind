@@ -1,0 +1,43 @@
+// async operations of a C library (spec 22.9): csrc/dfasync.c fires, fails or drops the sources it receives from its own threads
+Name: dfasync
+binpath: libs
+Namespace: tests.dfasync
+Convention: cdecl
+Failure: makeFailure
+LibName, win-*, static: dfasync.lib
+LibName, linux-*, static: libdfasync.a
+
+import Root.Tasks
+
+public class PeerLostException(i32 code) : Exception {
+  public fun i32 get_code() { code }
+}
+
+// the exception of a failed operation, made on the thread of the waiter
+fun ->Exception makeFailure(i32 code, string message) {
+  return PeerLostException(message, code)
+}
+
+native dfa_read(&*u8 buffer, u32 length, i32 mode, ->PromiseSource<u32?> done)
+public fun ->promise<u32?> readAsync(&arr<byte> buffer, i32 mode) -> {
+    PromiseSource<u32?> source = PromiseSource<u32?>()
+    promise<u32?> p = source.promise
+    dfa_read(pointer.to(&buffer), (u32)buffer.len, mode, ->source)
+    return ->p
+}
+
+native dfa_now(i64 value, ->PromiseSource<i64> done)
+public fun ->promise<i64> now(i64 value) -> {
+    PromiseSource<i64> source = PromiseSource<i64>()
+    promise<i64> p = source.promise
+    dfa_now(value, ->source)
+    return ->p
+}
+
+native dfa_twice(i64 value, ->PromiseSource<i64> done)
+public fun ->promise<i64> twice(i64 value) -> {
+    PromiseSource<i64> source = PromiseSource<i64>()
+    promise<i64> p = source.promise
+    dfa_twice(value, ->source)
+    return ->p
+}

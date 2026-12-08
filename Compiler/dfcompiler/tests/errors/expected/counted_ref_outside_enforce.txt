@@ -1,0 +1,1 @@
+counted_ref_outside_enforce.df(5): error: 'rw' is a counted value: it can be passed with & only inside an enforce statement, enforce rw { ... }, which holds its lock for the call (spec 12.7)

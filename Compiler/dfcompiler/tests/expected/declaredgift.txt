@@ -1,0 +1,5 @@
+Rex
+end Rex
+read 1: 42
+end Kept
+---- exit code 0 ----

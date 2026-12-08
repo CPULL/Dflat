@@ -1,0 +1,7 @@
+import Root
+class Dog(i32 age) { public fun i32 get_years() { return age } }
+fun main() {
+  vec<@Dog> pack = vec<@Dog>()
+  pack.add(Dog(3))
+  pack.sort((Dog a, Dog b) { a.years - b.years })
+}

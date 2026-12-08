@@ -1,0 +1,7 @@
+// spec 22.9: Failure: names a function of the .dfbind
+namespace app
+import lib dfasyncerr
+import Root
+import Root.Tasks
+
+Console.log("not built")

@@ -122,7 +122,7 @@ public sealed partial class CodeGen {
       if (classes.TryGetValue(name, out var cls) && cls.IsException) {
         var created = ExprOf(arg, scope);
         string obj = NewTemp();
-        return $"({{ {CType(name)} {obj} = {created.Code}; {obj}->function = df_cstr_truncated({fn!.NameConst}, strlen({fn.NameConst}), 1024); "
+        return $"({{ {CType(name)} {obj} = {created.Code}; free({obj}->function); {obj}->function = df_cstr_truncated({fn!.NameConst}, strlen({fn.NameConst}), 1024); "
           + $"df_exc_trace((df_exception*){obj}); (df_exception*){obj}; }})";
       }
       if (ExceptionId(name) is int id && id >= 0) {
@@ -264,8 +264,9 @@ public sealed partial class CodeGen {
   }
 
   // what a promise carries (spec 20.18): any type but counted and weak values and what holds them; a function value is a usage of its own
+  // a handle without a destructor is a plain identifier, as a number: the promise of a C library gives it (spec 22.9)
   bool AsyncValueType(string t) => !HoldsCountedOrWeak(t) && !IsValueLend(t)
-    && (TaskCallValueType(t) || IsFunType(t) || t.EndsWith("?") && TaskCallValueType(t[..^1]) || IsClass(t) || IsArr(t) || IsTuple(t) && TupleElems(t).All(e => AsyncValueType(e.Type)) || IsStruct(t));
+    && (TaskCallValueType(t) || IsHandle(t) && !IsOwnedHandle(t) || IsFunType(t) || t.EndsWith("?") && TaskCallValueType(t[..^1]) || IsClass(t) || IsArr(t) || IsTuple(t) && TupleElems(t).All(e => AsyncValueType(e.Type)) || IsStruct(t));
 
   // @T, %T, and the classes, tuples and structs that hold them: never in a promise (spec 20.18)
   bool HoldsCountedOrWeak(string t, int depth = 0) {

@@ -44,7 +44,7 @@ sealed partial class SourceLoader {
   public IEnumerable<CompiledLibrary> LibrariesWithoutTasks => TasksMode ? CompiledLibraries.Where(library => !library.Runtime.Contains("tasks")) : Enumerable.Empty<CompiledLibrary>();
 
   // the files made from the namespaces of a .dfi, by namespace (lower case)
-  readonly Dictionary<string, SourceFile> compiledFiles = new();
+  readonly Dictionary<string, List<SourceFile>> compiledFiles = new();   // a namespace -> its part in each compiled library (two can share it)
 
   // where the binaries taken out of a .dfc go: the .compilation folder of the program
   string compilationFolder = "";
@@ -225,6 +225,9 @@ sealed partial class SourceLoader {
           if (structMethod.Success) {
             kept[line] = structMethod.Groups["decl"].Value;
             symbols[nsBase + line + 1] = (structMethod.Groups["sym"].Value, structMethod.Groups["err"].Success);
+            if (structMethod.Groups["reads"].Success) {
+              readParams[nsBase + line + 1] = structMethod.Groups["reads"].Value.Trim()["reads".Length..].Trim();   // the arrays it only reads
+            }
           } else {
             kept[line] = text;
           }
@@ -283,6 +286,9 @@ sealed partial class SourceLoader {
             symbols[nsBase + line + 1] = (method.Groups["sym"].Value, method.Groups["err"].Success);
             if (method.Groups["unsafe"].Success) {
               taskUnsafe.Add(nsBase + line + 1);
+            }
+            if (method.Groups["reads"].Success) {
+              readParams[nsBase + line + 1] = method.Groups["reads"].Value.Trim()["reads".Length..].Trim();   // the arrays it only reads
             }
             continue;
           }
@@ -437,8 +443,11 @@ sealed partial class SourceLoader {
           }
         }
       }
-      if (!compiledFiles.ContainsKey(part)) {
-        compiledFiles[part] = new SourceFile(full + "#" + part, tree, nsIndex) { Namespace = part };
+      if (!compiledFiles.TryGetValue(part, out var parts)) {
+        compiledFiles[part] = parts = new List<SourceFile>();
+      }
+      if (!parts.Any(known => known.Path == full + "#" + part)) {
+        parts.Add(new SourceFile(full + "#" + part, tree, nsIndex) { Namespace = part });
       }
     }
   }

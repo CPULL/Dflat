@@ -4,7 +4,7 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.343alpha";
+  public const string Version = "0.0.348alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
   public const string LanguageVersion = "0.0.42";
@@ -297,6 +297,7 @@ public static class Program {
         }
         // the lines the interface of a library build adds to its DFLIB block (spec 15.8, 22)
         CodeGen.InterfaceHeaderLines.Clear();
+        CodeGen.BindingFailure = loader.BindingBuild?.Failure;   // the Failure: function of a binding build (spec 22.9)
         if (loader.BindingBuild is CLibrary binding) {
           CodeGen.InterfaceHeaderLines.Add("source: dfbind");
           CodeGen.InterfaceHeaderLines.Add("convention: " + binding.Convention);

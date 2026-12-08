@@ -1,0 +1,25 @@
+// null on a nullable counted value (spec 12.7): written into the shared cell, every user sees it; a &@T? starts with a cell holding null
+import Root
+fun main() {
+  &@i32? rw = 5
+  @i32? ro = rw
+  enforce rw { rw = null }
+  Console.log(ro ?? -1)
+  enforce rw { rw = 7 }
+  Console.log(ro ?? -1)
+  &@string? ws = "a"
+  &@string? ws2 = ws
+  enforce ws { ws = null }
+  enforce ws2 { Console.log(ws2 ?? "null") }
+  enforce ws { ws = "back" }
+  enforce ws2 { Console.log(ws2 ?? "null") }
+  &@i32? empty = null
+  &@i32? shared = empty
+  enforce empty { empty = 3 }
+  enforce shared { Console.log(shared ?? -1) }
+  &@i32? none
+  enforce none { none = 9 }
+  enforce none { Console.log(none ?? -1) }
+  rw is done.
+  Console.log(ro ?? -1)
+}

@@ -28,12 +28,13 @@ public sealed partial class CodeGen {
     throw Error($"a collection owns its arrays of {ArrElem(elem)}: write ->{name} to move it in, or {name}! to put a copy (spec 6.8.1)", at);
   }
 
-  // f([Dog("a")]): a new array given to a plain arr<T> parameter of a function of the program. The function only borrows it (it keeps a copy
-  // or nothing) and its result cannot lend from it, so the array can end with the statement
+  // f([Dog("a")]): a new array given to a plain arr<T> parameter of a function of the program, or of a compiled library whose interface
+  // lists the parameter as only read (reads, spec 15.8). The function only borrows it (it keeps a copy or nothing) and its result cannot
+  // lend from it (a plain value, a handle, a new object or text), so the array can end with the statement
   bool TempArrayArg(ParamSig param, Node arg, FunSig? callee, int position) =>
     callee != null && position >= 0 && !LibraryCode && IsArr(param.Type) && !param.IsGift && param.Ref == 0 && !param.IsVariadic && !IsByPointer(param)
-    && callee.Node.Line < LibraryLine && !callee.IsExtern && !callee.IsImported && IsNewArray(arg)
-    && (callee.Ret == "void" || IsPlainValueType(callee.Ret) || callee.Gives.Contains(0) && (IsClass(callee.Ret) || callee.Ret == "string")
+    && callee.Node.Line < LibraryLine && !callee.IsExtern && (!callee.IsImported || ParamStaysLocal(callee, position)) && IsNewArray(arg)
+    && (callee.Ret == "void" || IsPlainValueType(callee.Ret) || IsHandle(callee.Ret) || callee.Gives.Contains(0) && (IsClass(callee.Ret) || callee.Ret == "string")
       || argsOfReadCalls.Contains(arg));
 
   // the arguments of the calls whose result is only read where it is made (lend([..]).len, .has(x), .indexOf(x), $"{lend([..])}"): whatever

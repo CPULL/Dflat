@@ -1,0 +1,7 @@
+// spec 22.9: a PromiseSource parameter of a native is given to C with ->
+namespace app
+import lib dfasyncerr
+import Root
+import Root.Tasks
+
+Console.log("not built")

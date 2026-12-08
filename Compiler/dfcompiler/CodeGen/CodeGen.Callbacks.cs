@@ -34,7 +34,9 @@ public sealed partial class CodeGen {
   readonly HashSet<string> stdlibNames = new();
   readonly HashSet<string> stdlibEnums = new();   // the enums of the stdlib preludes   // the classes, traits and functions of the stdlib preludes written with ordinary lines
 
-  bool IsStdlibClass(ClassInfo cls) => (cls.Node.Line >= LibraryLine || stdlibNames.Contains(cls.Name)) && !IsLibraryLocalCopy(cls);
+  bool IsStdlibClass(ClassInfo cls) => (cls.Node.Line >= LibraryLine || stdlibNames.Contains(cls.Name)
+      || classInstanceArgs.TryGetValue(cls.Name, out var instance) && stdlibNames.Contains(instance.Template.Name))   // promise<u32?>, PromiseSource<i64>
+    && !IsLibraryLocalCopy(cls);
 
   bool IsSharedStdlib(FunSig f) => f.LambdaCtx == null && !f.IsExtern
     && (f.Class != null ? IsStdlibClass(f.Class) : f.Node.Line >= LibraryLine || stdlibNames.Contains(f.Name));

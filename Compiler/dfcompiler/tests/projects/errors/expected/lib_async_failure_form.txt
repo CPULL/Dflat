@@ -1,0 +1,2 @@
+dfasyncerr.dfbind(13): error: the Failure: function makeFailure is written fun ->Exception name(i32 code, string message) (spec 22.9)
+dfasyncerr.dfbind: error: the binding dfasyncerr does not build (spec 22)

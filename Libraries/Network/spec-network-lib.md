@@ -1,35 +1,34 @@
 # High level and preliminary specification of a library to handle networking communications
-Version 0.0.3 2026/12/8 by CPU
+Version 0.0.4 2026/12/8 by CPU
 
 Mostly based on BSD sockets model.
-namespace will be `root.network`
+namespace will be `network`
 
-`public enum Root.Network.IPVersion { IPv4, IPv6 }`
+`public enum Network.IPVersion { IPv4, IPv6 }`
 
 
 
 ## Address Resolution & IP Representation
 we need a way to store an `IPAddress`.
 `IPAddress` is a struct of plain values (no strings, no objects): it is copied like a number, so it can be part of what a promise carries (spec 20.18).
-It should be able to store IPv4 and v6 addresses and have a method like: Root.Network.IPVersion v = myIPAddress.version
-Maybe a constructor like: `IPAddress ipaddr = IPAddress("www.google.com")`
+It should be able to store IPv4 and v6 addresses and have a method like: Network.IPVersion v = myIPAddress.version
 
 
 | Definition | Type | Mode | Description |
 |---|---|---|
-| `u128 ipAddr` | Prop | Private | Actual IP address as numeric value, IPV4 will use only the lower 32 bits |
-| `Root.Network.IPVersion version` | Read only | Version of the IP address |
+| `arr<byte>[16] ipAddr` | Prop | Private | Actual IP address as 16 bytes in network order (stored inline in the struct, spec 11.1.5.4); IPv4 uses only the last 4 bytes |
+| `Network.IPVersion version` | Read only | Version of the IP address |
 |  |  |  |
 
 ```
 public struct IPAddress {
-	u128 ipAddr
-	Root.Network.IPVersion version
-	public IPAddress(string address, IPAddress? dnsIp = null) {}
-	public IPAddress(u128 addressNumeric) {}
-	public IPAddress(u32 addressNumeric) {}
-	public IPAddress(u8 addr1, u8 addr2, u8 addr3, u8 addr4) {}
-	public static fun IPAddress resolveAddress(string address, IPAddress? dnsIp = null [, options])
+	public arr<byte>[16] ipAddr
+	public Network.IPVersion version
+	public static fun IPAddress fromBytes(arr<byte> bytes) {}   // 16 bytes (IPv6) or 4 (IPv4), in network order
+	public static fun IPAddress fromNumbers(u32 addressNumeric) {}
+	public static fun IPAddress fromNumbers(u8 addr1, u8 addr2, u8 addr3, u8 addr4) {}
+	public static fun IPAddress resolveAddress(string address[, options])
+	public static fun IPAddress resolveAddress(string address, IPAddress dnsIp[, options])   // on hold (DNS)
 }
 ```
 
@@ -40,30 +39,51 @@ It needs a port, as u32, reserving values above 65535 to invalid statuses
 
 | Definition | Type | Mode | Description |
 |---|---|---|
-| `IPAddress ipAddr` | Prop | Private | Actual IP address as numeric value, IPV4 will use only the lower 32 bits |
+| `IPAddress ipAddr` | Prop | Private | The IP address of the endpoint |
 | `u32 port` | Prop | Read only | Port associated with the address, u32.MAX if none
 
 ```
 public struct EndPoint {
 	IPAddress ipAddr
 	u32 port
-	public EndPoint(IPAddress address, u32 port) {}
-	public EndPoint(string address, u32 port, IPAddress? dnsIp = null) {}
-	public EndPoint(u128 addressNumeric, u32 port, IPAddress? dnsIp = null) {}
-	public EndPoint(u32 addressNumeric, u32 port, IPAddress? dnsIp = null) {}
+	public static fun EndPoint fromAddress(IPAddress address, u32 port) {}
+	public static fun EndPoint fromAddress(string address, u32 port) {}
+	public static fun EndPoint fromAddress(string address, u32 port, IPAddress dnsIp) {}   // on hold (DNS)
+	public static fun EndPoint fromBytes(arr<byte> bytes, u32 port) {}   // 16 bytes (IPv6) or 4 (IPv4), in network order
+	public static fun EndPoint fromNumbers(u32 addressNumeric, u32 port) {}
 }
 ```
+In case the DNS returns multiple addresses, the first one is used.
 
 ## DNS
-`fun arr<IPAddress> network.resolveIPAddresses(string address, arr<IPAddress> dns)`
-`fun arr<IPAddress> network.resolveIPAddresses(string address, IPAddress dns)`
-`fun arr<IPAddress> network.resolveIPAddresses(string address)` // Uses the OS defined one, raises DNSNotConfiguredException  if none is defined
+```
+public class DNS {
+	public readonly IPAddress primary
+	public readonly IPAddress secondary
+
+	public static fun defineDNSAddress(IPAddress address, bool primary = true)
+	public static fun getDNSAddressFromOS() // Can raise DNSNotConfiguredException
+	public static fun ->arr<IPAddress> resolveIPAddresses(string address, arr<IPAddress> dns)
+	public static fun ->arr<IPAddress> resolveIPAddresses(string address, IPAddress dns)
+	public static fun ->arr<IPAddress> resolveIPAddresses(string address) // Uses the OS defined one, raises DNSNotConfiguredException if none is defined
+}
+```
+Called as `DNS.resolveIPAddresses("www.google.com")`.
+
+On hold: everything that names a DNS server needs DNS queries of the library itself, over UDP (the resolver of the OS always asks the servers the OS is configured with). These forms wait: `primary`, `secondary`, `defineDNSAddress`, `getDNSAddressFromOS`, `resolveIPAddresses` with `dns`, `IPAddress.resolveAddress` and `EndPoint.fromAddress` with `dnsIp`, the `TCPStream` constructors with `IPAddress dns`. The forms without a DNS server use the resolver of the OS.
+
+DNS calls can raise these exceptions:
+- `DNSServerCannotBeContactedException`: When the defined DNS does not answer
+- `NoAvailableNetworkException`: Global exception when the environment is totally missing a network connection
+- `DNSNotConfiguredException`: when the resolving is delegated to the OS and there none is configured
+- `CannotResolveAddressException`: When the passed address is unknown
+
 
 ## Async operations (spec 20)
 
 The library follows the multitasking rules of spec 20: there are no callbacks. Sockets do not call code when something arrives, they are waited on (20.2).
 - Every operation that can wait has a blocking form and an async form. The async form ends with `Async` and gives a `promise<T>` (20.18); a `wait` takes it. A new operation gives a new promise.
-- Timeouts: the `wait` has the timeout, the async operations have none of their own (20.2.8). The `timeOut` properties apply only to the blocking forms, and only those raise `TimedOutException`.
+- Timeouts: the `wait` has the timeout, the async operations have none of their own (20.2.8). The `timeOut` properties apply only to the blocking forms, and only those raise `ReadWriteTimedOutException`. `ConnectionTimedOutException` can also fail a `connectAsync` promise: the OS gives up a connection that gets no answer, whatever the timeout of the wait.
 - Errors: a failed async operation makes its promise fail with the network exception; it is caught with `catch E on p` in the `wait` (20.2.7).
 - Buffers: an async read receives a buffer lent with `&`; it is locked for writing until the promise fires, as for `Stream.readAsync` (stdlib).
 - When a read promise fires: as `Stream.readAsync`, once at least `readAtLeast` bytes arrived, `null` at the end of the stream (spec 20.18: each operation says when its promise fires).
@@ -74,9 +94,9 @@ A server that serves one client stream and accepts new clients:
 
 ```
 import Root.Tasks
-import Root.Network
+import lib Network
 
-TCPListener listener = TCPListener(EndPoint("0.0.0.0", 8080))
+TCPListener listener = TCPListener(EndPoint.fromAddress("0.0.0.0", 8080))
 TCPStream tcp = listener.accept()
 arr<byte> buff = arr<byte>[4096]
 promise<uns?> reading = tcp.readAsync(&buff)
@@ -100,19 +120,43 @@ jump #again#
 ## TCPStream
 Used to connect to another endpoint and have TCP communications.
 
-TCPStream tcp = TCPStream("192.168.1.123:12345")
+TCPStream tcp = TCPStream("192.168.1.123", 12345)
 catch ConnectionRefusedException ex { }
 catch ConnectionTimedOutException ex { }
 catch NetworkInvalidAddressException ex { }
 
-TCPStream tcp = TCPStream(anEndPoint, timeout: 6000) atEnd { tcp.close() }
+TCPStream tcp = TCPStream(anEndPoint, timeOut: 6000) atEnd { tcp.close() }
 
 The async form of the connection: `promise<TCPStream> TCPStream.connectAsync(EndPoint endPoint)` and `promise<TCPStream> TCPStream.connectAsync(string address)`. The promise gives the connected stream, or fails with `ConnectionRefusedException`, `NetworkInvalidAddressException`, ... The waiter owns the stream it receives.
+
+
+```
+public class TCPStream : Root.IO.Stream {
+	public TCPStream(EndPoint endPoint, u32 timeOut = 30000)
+	public TCPStream(string host, u32 port, u32 timeOut = 30000)
+	public TCPStream(string endPoint, IPAddress dns, u32 timeOut = 30000)          // on hold (DNS)
+	public TCPStream(string host, u32 port, IPAddress dns, u32 timeOut = 30000)   // on hold (DNS)
+	public TCPStream(IPAddress address, u32 port, u32 timeOut = 30000)
+
+	// Async connection (static methods, add to Methods table)
+	public static fun ->promise<TCPStream> connectAsync(EndPoint endPoint)
+	public static fun ->promise<TCPStream> connectAsync(string endPoint)
+	public static fun ->promise<TCPStream> connectAsync(string host, u32 port)
+	public static fun ->promise<TCPStream> connectAsync(IPAddress address, u32 port)
+}
+```
+
+These exceptions can be generated:
+- `CannotCreateTCPStreamException` When the costruction of the class itself fails
+- `ConnectionRefusedException` The other endpoint refused the connection
+- `ConnectionTimedOutException` No answer from the other endpoint inside the timeout period
+- `NetworkInvalidAddressException` The IP Address is invalid
+
 
 ### Properties
 ```
 public readonly bool isConnected // true if there is a connection
-public u32 timeOut // timeout in milliseconds of the blocking operations (the constructor, read, write); the async ones use the timeout of the wait
+public u32 timeOut // timeout in milliseconds of the blocking operations (the constructor, read, write); the async ones use the timeout of the wait. 0 raises InvalidZeroTimeoutException (15.3): there is no infinite wait
 public const EndPoint endPoint // connected endpoint
 public readonly EndPoint localPoint // local endpoint
 public readonly bool isClosed // To check if the connection was already closed
@@ -142,15 +186,24 @@ using the original connection parameters. |
 |---|---|---|
 |  | NetworkException | The parent exception class for all network exception |
 |  | ConnectionRefusedException | The endpoint is either not running, not listening on that specific port, or actively rejecting connections. |
-|  | ConnectionTimedOutException | The endpoint didn't respond within the allotted time (e.g., the IP address is dead, a firewall is silently dropping packets, or there's severe network congestion). |
+|  | NetworkTimedOutException | The parent of the two timeouts: `catch NetworkTimedOutException ex { }` takes both. |
+|  | ConnectionTimedOutException | (parent NetworkTimedOutException) The endpoint didn't respond within the allotted time (e.g., the IP address is dead, a firewall is silently dropping packets, or there's severe network congestion). |
 |  | NetworkUnreachableException | The local machine has no route to the destination network (e.g., the computer is completely offline or lacks an active gateway). |
 |  | HostUnreachableException | The local machine can reach the router/gateway, but the target host cannot be reached. |
 |  | AddressAlreadyInUseException | (More common on binding) the address/port is already in use or it is saturated |
 |  | ConnectionResetByPeerException | The remote side abruptly terminated the connection (e.g., the server crashed, forcefully killed the process, or closed the socket while data was still expected). |
 |  | UsingClosedSocketException | Trying to write to a socket that has already been closed locally. |
 |  | UsingPeerClosedConnectionException | Trying to write to a socket that has already been closed by the remote peer. (On some operating systems, writing to a broken pipe also triggers a fatal signal unless handled). |
-|  | TimedOutException | A read or write operation exceeded the socket's configured timeout limit because the connection stalled or the peer stopped responding. |
+|  | ReadWriteTimedOutException | (parent NetworkTimedOutException) A blocking read or write operation exceeded the socket's configured timeout limit because the connection stalled or the peer stopped responding. |
 |  | WebSocketHandshakeException | Problems, during the handshake, in the establishing a web socket connection |
+|  | NetworkInvalidAddressException | The IP address, the host name or the endpoint text is invalid. |
+|  | DNSNotConfiguredException | No DNS server is defined by the OS, when a name is resolved without giving one. |
+|  | CannotCreateTCPStreamException | The construction of the TCPStream itself fails. |
+|  | CannotReconnectAnIncomingTCPStreamException | `reconnect()` on a stream that came from a `TCPListener`. |
+|  | DNSServerCannotBeContactedException | The DNS server that was given or defined does not answer. |
+|  | NoAvailableNetworkException | The environment has no network connection at all. |
+|  | CannotResolveAddressException | The DNS does not know the address that was passed. |
+|  | AcceptingConnectionsTimeoutException | (parent NetworkTimedOutException, silent) No connection came to `accept` within its timeout: `accept` gives `null`. |
 |  |  |  |
 
 
@@ -159,16 +212,33 @@ using the original connection parameters. |
 Used to create listeners for incoming connections.
 
 ```
-TCPListener
-bool isListening
-EndPoint localEndpoint
+class TCPListener {
+	public readonly bool isListening
+	public readonly EndPoint localEndpoint
+
+	TCPListener TCPListener(EndPoint endPoint)
+	TCPListener TCPListener(string endPoint)
+	TCPListener TCPListener(string endPoint, u32 port)
+
+	fun TCPStream accept(u32 timeOut = 720000) // Waits for an incoming connection (blocking), at most timeOut milliseconds (12 minutes by default): then the silent AcceptingConnectionsTimeoutException and null. 0 raises InvalidZeroTimeoutException (15.3)
+	fun ->promise<TCPStream> acceptAsync() // The next incoming connection; the waiter owns the stream it receives
+	fun close() // Stops listening; the streams it accepted stay open
+}
 ```
 
-`TCPListener TCPListener(EndPoint endPoint)`
-`TCPListener TCPListener(string endPoint)`
-`TCPListener TCPListener(string endPoint, u32 port)`
-`fun TCPStream accept() // Waits for an incoming connection (blocking)`
-`fun promise<TCPStream> acceptAsync() // The next incoming connection; the waiter owns the stream it receives`
+A server that waits for clients and notes the quiet periods:
+
+```
+while stillAlive {
+  TCPStream tcp = listener.accept(timeOut: 30000)
+  if tcp == null {
+    logger.add("No connections for 30 seconds")
+    numSkippedConnection++
+    continue
+  }
+  doSomething(tcp)
+}
+```
 
 
 
@@ -279,10 +349,5 @@ Some methods are inherited from `Root.IO.Stream`.
 
 ## Things to decide and fix
 
-- DNS in the constructor: IPAddress("www.google.com") blocks on a lookup. A name can also resolve to several addresses (IPv4 and IPv6). Which one wins? What happens when the lookup fails? - There is no DNS exception in the list.
-- Silent exceptions on constructors: if TCPStream(...) is refused and no catch is present, what does the constructor return? Null, since it’s an object?
-- Promises of objects (spec 20.18.1): `acceptAsync` and `connectAsync` make a `PromiseSource<TCPStream>`, give back its promise, and fire it with the new stream when the OS completes the operation; the waiter owns the stream. Pools of listeners and connections can fire the sources from their own tasks.
 - TLS: wss:// needs it, and nothing in the spec covers it. Is TLS in scope for this library, or ws:// only for now? Is TCPStream also used for TLS?
-- TimedOutException (a blocking read or write) overlaps ConnectionTimedOutException (the connection): keep both?
 - Server side: TCPListener has no backlog. WebSocket has no server mode. Is a server in scope for first version?
-- Micro-controllers: u128 addresses and full IPv6 may be heavy on small targets. Should IPv6 be optional there?

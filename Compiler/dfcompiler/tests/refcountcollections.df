@@ -24,13 +24,13 @@ for Dog d in pack {
 Console.log(first.usersCount)
 
 Console.log("2 sort")
-pack.sort((Dog a, Dog b) { a.age - b.age })
+pack.sort((@Dog a, @Dog b) { a.age - b.age })
 Console.log($"{pack[0].name} {pack[1].name} {pack[2].name}")
 var team = vec<@Dog>()
 team.add(Dog("c", 3))
 team.add(Dog("a", 1))
 team.add(@rex)
-team.sort((Dog a, Dog b) { a.age - b.age })
+team.sort((@Dog a, @Dog b) { a.age - b.age })
 Console.log($"{team[0].name} {team[1].name} {team[2].name}")
 
 Console.log("3 resize, fillAtCapacity, fill")

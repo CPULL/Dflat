@@ -1,0 +1,12 @@
+connected: true, accepted: true, same port true
+written: 5
+read: 5 bytes 104 111
+locked: Writing On A Locked Buffer Exception
+after the lock: 1 9
+nothing there: 0
+end of the stream: null
+caught: Writing: the socket is closed
+caught: Connecting: connection refused
+no client in 100 ms: true
+end
+---- exit code 0 ----

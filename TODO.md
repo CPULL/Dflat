@@ -8,7 +8,7 @@ Things we should do
 - We should solve all point in the TODO that require some decisions
 
 - [in progress] have debug mode for compiled files and an ability to attch a real debugger
-- [spec written, not started] network library: `acceptAsync()` / `connectAsync(...)` use `PromiseSource<TCPStream>` (spec 20.18.1, built 0.0.341); later, pools of listeners and connections (tasks that fire the sources)
+- [in progress, steps 1-2 built] network library: `acceptAsync()` / `connectAsync(...)` use `PromiseSource<TCPStream>` (spec 20.18.1, built 0.0.341); later, pools of listeners and connections (tasks that fire the sources)
 - [in progress] self compilation: Compiler/nativeCompiler, the preprocessor, the lexer (2026-12-05) and the parser (2026-12-06, nodes are counted @Node) are ported: same tokens and same trees (or the same error) as dfcompiler --tokens / --ast on all 1521 test files (compare.ps1 [-Ast]); nativecompiler --time n file times the three stages, --version gives its own version. CodeGen, restructured as passes (user 2026-12-08, option b: registration is its own pass, the rest ported straight): next sub-steps of step 1 (the registration, symbols.df; compare.ps1 -Symbols counts the files it does not handle yet, with the reason; today 377 same, 0 different): (1c) classes and traits (652 files); (1d) generics, sets, struct methods, layouts and buffers, the types of the standard library; (1e) globals, top-level variables and consts, handles, extern and natives, pointers, counted and weak; Root.Tasks; the loader for projects (222 files); the namespace pass (today a stdlib name without its import only marks the file not ported)
 - [minimal specs] gfx.ui
 - [in progress] gfx.2d
@@ -18,14 +18,21 @@ Things we should do
 - [not started] embedding ASM and C
 - [pre-spec] Entity Framework
 - [not started] Global input system
-- [not started] u128 and i128 (spec 2): the compiler gives "feature not supported"; the network library needs u128 for IPAddress
+- [not started] `--wide-ints` (spec 2): i128, u128, i256, u256 with a runtime library of their own (clang __int128 on 64-bit targets, linked with clang_rt.builtins on Windows for division; software otherwise); without the option they are not types
 
 
 
 ### Problems
+- projects/dflibasynctwice passes only when run again alone in the full suite (2026-12-08, twice): a timing dependence to find
 - An item of an item (`n.children[i].children[0]`) cannot be passed to an `@Node` parameter ("is a plain object: it starts counting only when it is moved"), while one level (`n.children[0]`) can. Workaround in symbols.df: take it through a `for` loop variable. Found in the nativeCompiler port (2026-12-08).
 
 ### Next build
+- Network library (Libraries/Network, spec-network-lib.md; layout like Json and Regex: Code/ with lib.df and build.ps1, Native/ with netcore.c and sockets.dfbind, NetworkExample/). Each step is its own build and GO:
+  - On hold (user 2026-12-08): everything that names a DNS server (it needs DNS queries of our own over UDP): `resolveIPAddresses(address, dns)`, `resolveAddress(address, dnsIp)`, `EndPoint.fromAddress(address, port, dnsIp)`, the TCPStream constructors with `IPAddress dns`, `DNS.defineDNSAddress`, `getDNSAddressFromOS`, `primary` / `secondary`
+  3. UDPSocket, blocking and async
+  4. WebSocket, `ws://` only
+  5. Example (echo server and client) in NetworkExample, and a Linux check
+  - Later: TLS and `wss://`, server-side choices (backlog, a WebSocket server), pools of listeners and connections
 - IDE support and debugging with vs code, probably vs code plugin to also provide intellisense
   - Publish the DFlat extension: packages are made by IDEs/VS Code/package.ps1 (Linux server built in WSL first: dfcompiler from bin/linux, built with dotnet build --artifacts-path bin/linux). ID DFlat-CPU.dflat-language-support. Left: publish both .vsix with vsce publish --azure-credential --packagePath <both files> (az login --tenant 54a5207b-45d4-4836-bebd-0eae758cf55f --allow-no-subscriptions first); push IDEs/VS Code/images so the README screenshots show. vsce warns that the extension is not bundled (414 files): optional
   - intellisense: the language server written in Dflat (user 2026-12-06, option B: it pushes nativeCompiler toward the full compiler), over ConsoleStream and nativeCompiler; its errors grow as nativeCompiler grows (today: syntax only). The DFlat extension is the folder IDEs/VS Code (one set of files, ready to package; native_documentation.df is in it). Doc comment (user, 2026-12-06): `///` on the line above a declaration or at the end of its line; several `///` lines above form one block (spec 1.1). Built-ins documented in IDEs/VS Code/native_documentation.df (made 2026-12-06 from the compiler tables, the Dflat preludes and the spec; descriptions by the user); keep it in step with the compiler ([decision] a check or a generator)
@@ -77,8 +84,10 @@ What the compiler refuses ("feature not supported", "not built yet"), sorted by 
 
 Nice to have (when there is time)
  Counted and weak
-   [ ]! N3 = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
    [ ]!! N4 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
+   [ ] N5 `for Dog d in pack` on a collection of counted objects compiles: spec 12.7 refuses a plain Dog from a counted object, the loop variable is @Dog or var (found 2026-12-08)
+   [ ] N7 `Dog d = s.match("Rex")` leaks when another class has a method of the same name that lends: the ownership of a declared variable is guessed from every method of that name (CallMoves in CodeGen.Ownership.cs), not from the class of s; the object is never ended (found 2026-12-08)
+   [ ] N8 an array given to a writable pointer parameter of a native: spec 22.3.3 passes it as it is (`uncompress(dest, len, src, src.len)` to `&*u8 dest`), the compiler refuses it ("cannot convert arr<u8> to pointer<&u8> (spec 12.1)"); the mappings write `pointer.to(&buffer)` (found 2026-12-08)
  Values
    [ ]! F17 Set values: a string or object member inside a tuple or a collection; read as an object or a tuple type; keys of sets whose members are not exact natives
    [ ]!! H14 Enums with struct values

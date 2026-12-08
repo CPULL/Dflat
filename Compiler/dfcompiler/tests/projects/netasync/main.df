@@ -1,0 +1,67 @@
+// the async forms of the Network library over the loopback (spec-network-lib.md, spec 20.18, 22.9): connectAsync and acceptAsync give
+// the streams, readAsync and writeAsync their counts, a failure fails the promise, a buffer stays locked while its operation is pending
+namespace app
+import Root
+import Root.Tasks
+import lib network
+
+TCPListener listener = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+u32 port = listener.localEndpoint.port
+
+// both sides in one runnable: the accept and the connection are pending together
+promise<TCPStream> incoming = listener.acceptAsync()
+promise<TCPStream> outgoing = TCPStream.connectAsync("127.0.0.1", port)
+TCPStream client = wait outgoing timeout 5000 { null }
+TCPStream server = wait incoming timeout 5000 { null }
+Console.log($"connected: {client != null}, accepted: {server != null}, same port {client.endPoint.port == port}")
+
+// a read waits for its data: written after the read started
+arr<u8> got = arr<u8>[16]
+promise<u64?> reading = server.readAsync(&got, readAtLeast: 5)
+arr<u8> hello = [104, 101, 108, 108, 111]
+promise<u64> writing = client.writeAsync(&hello)
+Console.log($"written: {wait writing timeout 5000 { 0 }}")
+u64? n = wait reading timeout 5000 { null }
+Console.log($"read: {n} bytes {got[0]} {got[4]}")
+
+// the buffer of a pending read is locked
+arr<u8> pendingBuf = arr<u8>[4]
+promise<u64?> later = server.readAsync(&pendingBuf)
+pendingBuf[0] = 1
+catch Exception ex { Console.log($"locked: {ex.message}") }
+client.writeByte(9)
+u64? one = wait later timeout 5000 { null }
+Console.log($"after the lock: {one} {pendingBuf[0]}")
+
+// readAtLeast 0 fires at once with what is there
+arr<u8> none = arr<u8>[4]
+promise<u64?> now = server.readAsync(&none, readAtLeast: 0)
+Console.log($"nothing there: {wait now timeout 5000 { null }}")
+
+// the end of the stream: null
+client.close()
+promise<u64?> ending = server.readAsync(&got)
+Console.log($"end of the stream: {wait ending timeout 5000 { 7 }}")
+
+// a closed stream fails the promise
+promise<u64> closedWrite = client.writeAsync(&hello)
+u64 w = wait closedWrite timeout 5000 { 0 }
+catch UsingClosedSocketException ex { Console.log($"caught: {ex.message}") }
+
+// a port nobody listens on fails the connection
+u32 freePort = 0
+{
+  TCPListener probe = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+  freePort = probe.localEndpoint.port
+}
+promise<TCPStream> refused = TCPStream.connectAsync(EndPoint.fromAddress("127.0.0.1", freePort))
+TCPStream nobody = wait refused timeout 15000 { null }
+catch ConnectionRefusedException ex { Console.log($"caught: {ex.message}") }
+
+// an accept nobody answers: the wait has the timeout
+promise<TCPStream> quiet = listener.acceptAsync()
+TCPStream late = wait quiet timeout 100 { null }
+Console.log($"no client in 100 ms: {late == null}")
+server.close()
+listener.close()
+Console.log("end")

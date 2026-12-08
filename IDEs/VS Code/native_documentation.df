@@ -665,7 +665,7 @@ public class arr<T> {
   public fun sort()
   /// Sorts the array in the specified direction in place (stable). Forbidden while iterated.
   public fun sort(SortDirection direction)
-  /// Sorts the array in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (stable). Forbidden while iterated.
+  /// Sorts the array in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (stable). Forbidden while iterated. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun sort(int(T, T) compare)
   /// Sorts the array in ascending order in place (unstable pdqsort; no extra memory). Forbidden while iterated.
   public fun sortUnstable()
@@ -681,11 +681,11 @@ public class arr<T> {
   public fun copyFrom(uns dstIndex, arr<T> source, range r)
   /// Moves all items into a new collection of type C (e.g., transformTo<vec>() or transformTo<list>()) and ends this array.
   public fun ->C transformTo<C>()
-  /// Returns a new arr<T> with cloned copies of items for which test returns true; leaves this array unchanged.
+  /// Returns a new arr<T> with cloned copies of items for which test returns true; leaves this array unchanged. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun arr<T> filter(bool(T) test)
-  /// Returns a new arr<U> with transform applied to each item; leaves this array unchanged.
+  /// Returns a new arr<U> with transform applied to each item; leaves this array unchanged. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun arr<U> map<U>(U(T) transform)
-  /// Folds elements left to right starting from start using combine(acc, item); works on value types only.
+  /// Folds elements left to right starting from start using combine(acc, item); works on value types only. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun A reduce(A start, fun A(A, T) combine)
   /// Returns an iterator over indices 0..len-1; while open, size/order-changing operations raise ModifyingIteratedCollectionException.
   public fun arrIterator<T> getIterator()
@@ -813,7 +813,7 @@ public class vec<T> : IndexCollection<T> {
   public fun sort()
   /// Sorts the vector in the specified direction in place (stable). Forbidden while iterated.
   public fun sort(SortDirection direction)
-  /// Sorts the vector in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (stable). Forbidden while iterated.
+  /// Sorts the vector in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (stable). Forbidden while iterated. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun sort(int(T, T) compare)
   /// Sorts the vector in ascending order in place (unstable pdqsort; no extra memory). Forbidden while iterated.
   public fun sortUnstable()
@@ -829,11 +829,11 @@ public class vec<T> : IndexCollection<T> {
   public fun copyFrom(uns dstIndex, IndexCollection<T> source, range r)
   /// Moves all items into a new collection of type C (e.g., transformTo<arr>() or transformTo<list>()) and ends this vector.
   public fun ->C transformTo<C>()
-  /// Returns a new vec<T> with cloned copies of items for which test returns true; leaves this vector unchanged.
+  /// Returns a new vec<T> with cloned copies of items for which test returns true; leaves this vector unchanged. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun vec<T> filter(bool(T) test)
-  /// Returns a new vec<U> with transform applied to each item; leaves this vector unchanged.
+  /// Returns a new vec<U> with transform applied to each item; leaves this vector unchanged. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun vec<U> map<U>(U(T) transform)
-  /// Folds elements left to right starting from start using combine(acc, item); works on value types only.
+  /// Folds elements left to right starting from start using combine(acc, item); works on value types only. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun A reduce(A start, fun A(A, T) combine)
   /// Returns the zero-based index of the first matching item, or uns.MAX if not found.
   public fun uns indexOf(T value)
@@ -893,7 +893,7 @@ public class list<T> : IndexCollection<T> {
   public fun sort()
   /// Sorts the list in the specified direction in place (O(n log n) stable merge sort relinking nodes). Forbidden while iterated.
   public fun sort(SortDirection direction)
-  /// Sorts the list in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (O(n log n) stable merge sort). Forbidden while iterated.
+  /// Sorts the list in place using compare(a, b) (< 0 if a before b, 0 if equal, > 0 if a after b) (O(n log n) stable merge sort). Forbidden while iterated. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun sort(int(T, T) compare)
   /// Sorts the list in ascending order in place (O(n log n) bottom-up merge sort relinking nodes; identical to sort() on list). Forbidden while iterated.
   public fun sortUnstable()
@@ -907,11 +907,11 @@ public class list<T> : IndexCollection<T> {
   public fun copyFrom(uns dstIndex, IndexCollection<T> source, range r)
   /// Moves all items into a new collection of type C (e.g., transformTo<arr>() or transformTo<vec>()) and ends this list.
   public fun ->C transformTo<C>()
-  /// Returns a new list<T> with cloned copies of items for which test returns true; leaves this list unchanged.
+  /// Returns a new list<T> with cloned copies of items for which test returns true; leaves this list unchanged. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun list<T> filter(bool(T) test)
-  /// Returns a new list<U> with transform applied to each item; leaves this list unchanged.
+  /// Returns a new list<U> with transform applied to each item; leaves this list unchanged. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun list<U> map<U>(U(T) transform)
-  /// Folds elements left to right starting from start using combine(acc, item); works on value types only.
+  /// Folds elements left to right starting from start using combine(acc, item); works on value types only. On a collection of counted items (@Dog) the function takes the counted type: (@Dog a, @Dog b).
   public fun A reduce(A start, fun A(A, T) combine)
   /// Appends items from other in O(m) (cloning objects; pass ->other to move items and end other).
   /// Raises ModifyingProtectedSourceException if other is this list. Forbidden while iterated.
@@ -1430,6 +1430,8 @@ public class WritingOnALockedBufferException : Exception { }   // ID 74
 public class YouCanPromiseOnlyOnceException : Exception { }   // ID 75
 /// Taken by the wait on a promise whose PromiseSource ended without firing it.
 public class YouDidNotKeepYourPromiseException : Exception { }   // ID 76
+/// Raised when an operation that waits is given a timeout of 0: a timeout never means "wait forever". Libraries raise it too (Network: TCPStream.timeOut, TCPListener.accept).
+public class InvalidZeroTimeoutException : Exception { }   // ID 77
 
 namespace Root.Console
 

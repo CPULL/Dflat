@@ -1,0 +1,7 @@
+// spec 22.9: a C library fires plain C values, not objects
+namespace app
+import lib dfasyncerr
+import Root
+import Root.Tasks
+
+Console.log("not built")

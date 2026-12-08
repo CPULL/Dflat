@@ -1,0 +1,28 @@
+DFLIB {
+ compiler: 0.0.348alpha
+ library: dfasync
+ namespace: tests.dfasync
+ runtime: arriter,cpromise,ptrack,tasks
+ stdlib: PromiseSource<i64>,PromiseSource<u32?>,promise<i64>,promise<u32?>
+ source: dfbind
+ convention: cdecl
+ binpath: libs
+ LibName, win-*, static: dfasync.lib
+ LibName, linux-*, static: libdfasync.a
+ hidden-native: dfa_now
+ hidden-native: dfa_read
+ hidden-native: dfa_twice
+}
+namespace tests.dfasync
+import Root.Tasks
+class PeerLostException : Exception -> df_cls_tests__dfasync__PeerLostException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; int32_t m_code; }
+  public fun i32 get_code() -> f_dfasync_PeerLostException_get_code
+  public PeerLostException(string message = "", i32 code = 0) -> f_dfasync_PeerLostException
+}
+public fun ->promise<u32?> readAsync(&arr<u8> buffer, i32 mode) -> f_dfasync_readAsync error
+public fun ->promise<i64> now(i64 value) -> f_dfasync_now error
+public fun ->promise<i64> twice(i64 value) -> f_dfasync_twice error
+ids -> df_libids_dfasync
+atLibStart -> df_libstart_dfasync
+atEnd -> df_libend_dfasync

@@ -131,7 +131,7 @@ public sealed partial class CodeGen {
       }
     }
     string raise = $"{{ {CType(name)} {temp} = {created.Code}; "
-      + $"{temp}->function = df_cstr_truncated({fn!.NameConst}, strlen({fn.NameConst}), 1024); df_exc_trace((df_exception*){temp}); {silentRelease}"
+      + $"free({temp}->function); {temp}->function = df_cstr_truncated({fn!.NameConst}, strlen({fn.NameConst}), 1024); df_exc_trace((df_exception*){temp}); {silentRelease}"
       + $"df_err = (df_exception*){temp}; df_err_thrown = true; goto {Handler}; }}";
     sb.Append(condition == "" ? $"{pad}{raise}\n" : $"{pad}if ({condition}) {raise}\n");
     return condition == "";

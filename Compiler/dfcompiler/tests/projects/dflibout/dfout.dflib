@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.343alpha
+ compiler: 0.0.348alpha
  library: dfout
  namespace: tests.dfout
  runtime: io,ptrack
@@ -14,6 +14,7 @@ DFLIB {
  hidden-native: dfo_split
 }
 namespace tests.dfout
+import Root.IO
 handle Conn addr
 cvar i32 counter -> dfo_counter
 cvar i32 limit -> dfo_limit rw

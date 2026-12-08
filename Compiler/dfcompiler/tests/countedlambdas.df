@@ -1,0 +1,27 @@
+// the lambdas of sort, filter, map, reduce on collections of counted items take the counted type, as the loop variable (spec 12.7)
+import Root
+class Dog(i32 age) {
+  public fun i32 get_years() { return age }
+} atEnd { Console.log($"end {age}") }
+fun main() {
+  vec<@Dog> pack = vec<@Dog>()
+  pack.add(Dog(3))
+  pack.add(Dog(1))
+  pack.add(Dog(2))
+  pack.sort((@Dog a, @Dog b) { a.years - b.years })
+  for var d in pack { Console.log(d.years) }
+  vec<@Dog> young = pack.filter((@Dog d) { d.years < 3 })
+  Console.log(young.len)
+  vec<i32> ages = pack.map<i32>((@Dog d) { d.years * 10 })
+  Console.log(ages[2])
+  i32 total = pack.reduce(0, (i32 t, @Dog d) { t + d.years })
+  Console.log(total)
+  list<@i32?> nums = list<@i32?>()
+  nums.add(5)
+  nums.add(null)
+  nums.add(2)
+  list<@i32?> some = nums.filter((@i32? n) { n != null })
+  Console.log(some.len)
+  nums.sort((@i32? a, @i32? b) { (a ?? 0) - (b ?? 0) })
+  for var n in nums { Console.log(n ?? -1) }
+}

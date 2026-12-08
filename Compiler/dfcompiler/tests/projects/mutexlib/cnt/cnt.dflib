@@ -1,11 +1,12 @@
 DFLIB {
- compiler: 0.0.343alpha
+ compiler: 0.0.348alpha
  library: cnt
  namespace: libs.cnt
  runtime: ptrack,tasks
  stdlib: 
 }
 namespace libs.cnt
+import Root.Tasks
 public fun i32 count() -> f_cnt_count
 public fun hit() -> f_cnt_hit
 ids -> df_libids_cnt

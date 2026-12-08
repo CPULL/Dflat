@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.336alpha
+ compiler: 0.0.343alpha
  library: json
  namespace: serialization.json
  runtime: arriter,numfmt,ptrack,text
@@ -8,14 +8,12 @@ DFLIB {
 namespace serialization.json
 public bitfield32 JsonOptions { PrettyPrint: 0, AllowCommentsInSerialization: 1, NoStrict: 2, AllowCommentsInParsing: 3 }
 class JSON -> df_cls_serialization__json__JSON {
-  layout-linux-x64: { const df_class* cls; }
   layout-win-x64: { const df_class* cls; }
   public static fun ->JsonNode parse(string json, JsonOptions options) -> f_json_JSON_parse error
   public static fun ->string serialize(JsonNode node, JsonOptions options) -> f_json_JSON_serialize error
   public JSON() -> f_json_JSON
 }
 class JsonNode -> df_cls_serialization__json__JsonNode {
-  layout-linux-x64: { const df_class* cls; df_opt_string m_key; df_setv m_value; }
   layout-win-x64: { const df_class* cls; df_opt_string m_key; df_setv m_value; }
   unrestricted fun bool isNull() -> f_json_JsonNode_isNull
   unrestricted fun bool isNumberInt() -> f_json_JsonNode_isNumberInt error
@@ -37,7 +35,6 @@ class JsonNode -> df_cls_serialization__json__JsonNode {
   unrestricted fun arr<JsonNode> getObjectValue() -> f_json_JsonNode_getObjectValue error
 }
 class JsonParsingException : Exception -> df_cls_serialization__json__JsonParsingException {
-  layout-linux-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; uint64_t m_position; df_s1k m_part; }
   layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; uint64_t m_position; df_s1k m_part; }
   public u64 position
   public string1k part

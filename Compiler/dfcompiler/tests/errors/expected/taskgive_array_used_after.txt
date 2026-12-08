@@ -1,0 +1,1 @@
+taskgive_array_used_after.df(10): error: 'a' is used after this return!: write return! ->a to give it away or return! a! for a copy (spec 20.1)

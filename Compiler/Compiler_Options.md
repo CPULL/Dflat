@@ -9,6 +9,7 @@ Option names are not case sensitive. The arguments after `CL:`, file names and p
 - `--emit-c` generate only the C file (`.compilation/<name>.c`), no compilation of this file will occur.
 - `--tokens <file.df>` prints the tokens of the file (after the preprocessor, spec 19.1), one per line with its line and column; nothing is compiled.
 - `--ast <file.df>` prints the syntax tree of the file (after the preprocessor), with the warnings of the parser; nothing is compiled.
+- `--symbols <file.df>` prints the declarations of the program once they are registered, before any body is compiled: enums and bitfields with their entries, aliases, structs with their fields, functions with their signatures; one per line, `@n` is its line. The errors and warnings of the registration are printed as in a compilation; no C is made. nativeCompiler prints the same (its `compare.ps1 -Symbols`).
 - `--check-each <file|folder> ...` (for the tests) runs `--emit-c` on each file or project folder, one after the other, in the same process; what each one prints is written between `==== <file>` and `==== exit <code>`. It must be the first option.
 - `--embed-binaries` when building a compiled Dflat library (spec 15.8): one `.dfpack` file with the interface and the binaries of each target inside; without it the interface is a `.dflib` and the binaries go in `<target>/` next to it. A build for another target adds it to the file (spec 15.8). In the project file: `embed-binaries=true`.
 - `--run` run the program after the build. It must be the very last option; everything written after `--` is given to the program as its arguments: `dfcompiler source.df --target linux-x64 --run -- first second`. It can be used only in a direct compilation, not in a `.dsprj` file.
@@ -101,4 +102,4 @@ libdirs=..\..\includes\libraries I need\
 5. `name` is defined in "Program", `libdirs` in "Libraries" and `source` (or `root`), the file to compile, in "Libraries" too.
 6. A folder with several `.dsprj` files is an error, unless the compiler is given the file to use.
 7. Keys are not case sensitive. Values and paths follow the rules of the operating system, and the arguments after `CL:` are passed as they are.
-8. `--emit-c` can be used in a `.dsprj`; `--run`, `--version`, `--tokens` and `--ast` cannot.
+8. `--emit-c` can be used in a `.dsprj`; `--run`, `--version`, `--tokens`, `--ast` and `--symbols` cannot.

@@ -1,0 +1,9 @@
+trait Base {
+  i32 size
+  Base(i32 n) { size = n }
+}
+trait Named : Base {
+  Named(string n) : Base(n.len) { }
+  Named() { }
+}
+class Thing : Named { }

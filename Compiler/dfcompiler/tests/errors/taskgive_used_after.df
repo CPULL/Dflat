@@ -1,0 +1,14 @@
+import Root
+import Root.Tasks
+class Dog(string name) {
+  public fun string get_label() { return name }
+}
+struct Pair { i32 a, string b }
+class M {
+  fun ->Dog taskRun() {
+    Dog d = Dog("a")
+    return! d
+    Console.log(d.label)
+    return Dog("b")
+  }
+}

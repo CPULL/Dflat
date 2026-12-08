@@ -1,0 +1,1 @@
+promisesource_fire_used_after.df(9): error: 'd' is used after this fire: the waiter owns what the promise gives, write fire(->d) to give it away or fire(d!) for a copy (spec 20.18.1)

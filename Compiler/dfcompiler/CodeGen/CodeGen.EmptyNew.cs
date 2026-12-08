@@ -16,6 +16,10 @@ public sealed partial class CodeGen {
     if (!classes.ContainsKey(type) && !IsStruct(type)) {
       throw Error($"() builds an object of a class or a struct, not {DisplayName(type)}", n);
     }
+    if (classes.ContainsKey(type) && funs.TryGetValue(type, out var ctors) && ctors.Count > 0 && !ctors.Any(ctor => ctor.Params.Count == 0)) {
+      // a constructor whose parameters all have default values is not used by () (spec 11.1.1): the class is named
+      throw Error($"() calls the constructor without parameters, and {DisplayName(type)} has none: write {DisplayName(type)}(...) with its arguments", n);
+    }
     var token = new Token(TokenKind.Op, "(", n.Line, 0);
     Node callee;
     if (classInstanceArgs.TryGetValue(type, out var instance)) {

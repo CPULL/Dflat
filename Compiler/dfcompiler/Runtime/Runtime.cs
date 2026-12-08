@@ -381,6 +381,8 @@ static const df_descriptor df_desc_TokenAlreadyRegisteredException = { 71, "Toke
 static const df_descriptor df_desc_IncompatibleTypeInGenericException = { 72, "IncompatibleTypeInGenericException", &df_desc_Exception, true };
 static const df_descriptor df_desc_MissingWritableIteratorForCustomCollectionException = { 73, "MissingWritableIteratorForCustomCollectionException", &df_desc_Exception, false };
 static const df_descriptor df_desc_WritingOnALockedBufferException = { 74, "WritingOnALockedBufferException", &df_desc_Exception, false };
+static const df_descriptor df_desc_YouCanPromiseOnlyOnceException = { 75, "YouCanPromiseOnlyOnceException", &df_desc_Exception, false };
+static const df_descriptor df_desc_YouDidNotKeepYourPromiseException = { 76, "YouDidNotKeepYourPromiseException", &df_desc_Exception, false };
 static const df_descriptor df_desc_DuplicateEventNameWithDataMismatchException = { 69, "DuplicateEventNameWithDataMismatchException", &df_desc_Exception, false };
 /* the soft kill (spec 20.10): the runnable ends at a checkpoint; no catch takes it (not an Exception), atEnd blocks and enforce scopes
    unwind as for any exception */
@@ -455,6 +457,26 @@ static df_exception* df_new_exception(const df_descriptor* descriptor, const cha
   df_exc_silent_strip(exception);
   DF_ATOMIC_ADD(df_exc_live, 1);
   return exception;
+}
+
+/* the part every exception has, copied for source.fail(ex!) (spec 20.18.1): its own message, function and trace */
+static void df_exc_copy_into(df_exception* to, const df_exception* from) {
+  to->cls = from->cls;
+  to->id = from->id;
+  to->descriptor = from->descriptor;
+  to->message = from->message ? df_cstr_truncated(from->message, strlen(from->message), 2048) : NULL;
+  to->function = from->function ? df_cstr_truncated(from->function, strlen(from->function), 1024) : NULL;
+  to->line = from->line;
+  to->trace = NULL;
+  to->traceLen = 0;
+  if (from->trace != NULL && from->traceLen > 0) {
+    to->trace = (df_trace_item*)malloc(from->traceLen * sizeof(df_trace_item));
+    if (to->trace) {
+      memcpy(to->trace, from->trace, from->traceLen * sizeof(df_trace_item));
+      to->traceLen = from->traceLen;
+    }
+  }
+  DF_ATOMIC_ADD(df_exc_live, 1);
 }
 
 /* runtime error: the message is the exception name written with spaces */

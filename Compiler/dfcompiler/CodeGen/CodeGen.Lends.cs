@@ -62,7 +62,8 @@ public sealed partial class CodeGen {
 
   // the value of a declaration is borrowed (a place, or a call with a plain result), not a new one
   bool DeclBorrows(Node init, string type, Scope scope) => init.Kind switch {
-    "Name" or "Member" or "Index" => true,
+    "Member" => !GetterGives(init.Text!, new Dictionary<FunSig, int>()),   // fun ->T get_name() gives a new object (source.promise)
+    "Name" or "Index" => true,
     "Call" => !IsNewResult(init, type, scope),
     "Wait" => WaitedLentCall(init),   // a lent result of a call through the handle (spec 20.12)
     _ => false

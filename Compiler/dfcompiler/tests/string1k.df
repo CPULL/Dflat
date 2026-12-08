@@ -31,5 +31,6 @@ fun check() {
 }
 check()
 string1k forC = "for C"
-addr cText = forC.toCStr()
-Console.log(string(cText))
+arr<byte> cText = forC.toCStr()
+Console.log(cText)
+Console.log(forC.toCStr(StringEncoding.UTF16).len)

@@ -83,6 +83,11 @@ public class Token(u64 handle) {
     Native("TokenProduce", "void", "df_token_produce", "u64", "u64");
     Native("TokenCount", "u64", "df_token_count", "u64");
     Native("PromiseRelease", "void", "df_promise_release", "u64");   // spec 20.18: the object of a promise ends
+    Native("PromiseSourceMake", "u64", "df_psource_make");   // spec 20.18.1
+    Native("PromiseSourceShare", "u64", "df_psource_share", "u64");
+    Native("PromiseSourcePromise", "u64", "df_psource_promise", "u64");
+    Native("PromiseSourceRelease", "void", "df_psource_release", "u64");
+    Native("PromiseSourceDrop", "void", "df_psource_drop", "u64");
   }
 
   // Signal.group([mode,] 1, 35678, "bump", ...) (spec 20.3): a SignalGroup of the signals with those numbers and names,

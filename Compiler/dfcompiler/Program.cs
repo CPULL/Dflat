@@ -4,7 +4,7 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.336alpha";
+  public const string Version = "0.0.343alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
   public const string LanguageVersion = "0.0.42";
@@ -25,7 +25,7 @@ public static class Program {
 
   const string Usage = "usage: dfcompiler <file.df | project.dsprj | folder> [--output <file>] [--target <target>] [--os <os>] [--cpu <cpu>] "
     + "[--native-int <bits>] [--native-real <bits>] [--emit-c] [--cc <path-to-clang>] [--coptlev <0-3>] [--coptmode <size|speed>] [--debug | --release] "
-    + "[--run [-- program arguments]] | --tokens <file.df> | --ast <file.df> | --version\n"
+    + "[--run [-- program arguments]] | --tokens <file.df> | --ast <file.df> | --symbols <file.df> | --version\n"
     + "  target: win-x64 win-x32 linux-x64 linux-arm64 osx-x64 osx-arm64, or CL:<options passed as they are to clang>\n"
     + "  os: windows linux osx; cpu: x86 x64 arm64 (the other cpus of the specification are not supported yet)\n"
     + "  option names are not case sensitive; --run must be the last option, the program arguments follow --";
@@ -45,6 +45,7 @@ public static class Program {
     public string? OptMode { get; set; }
     public string? Build { get; set; }
     public bool Run { get; set; }
+    public bool Symbols { get; set; }                // --symbols: print the declarations once they are registered, compile no C (CodeGen.Symbols.cs)
     public string? Dump { get; set; }                // --tokens / --ast: print the tokens or the syntax tree of the file, compile nothing
     public List<string> ProgramArgs { get; } = new();
     public List<string> LibDirs { get; } = new();    // libdirs= / --libdirs: folders added to the scan for libraries (spec 22)
@@ -331,10 +332,17 @@ public static class Program {
       (string Name, string Folder, string Namespace)? dfiRoot = dfiLibrary == null ? null : loader.DflatLibraries.Cast<(string Name, string Folder, string Namespace)?>().FirstOrDefault(lib => string.Equals(lib!.Value.Name, dfiLibrary, StringComparison.OrdinalIgnoreCase));
       CodeGen.InterfaceLibrary = dfiRoot?.Name;
       CodeGen.InterfaceNamespace = dfiRoot?.Namespace;
+      CodeGen.SymbolsOnly = cli.Symbols;
       var (c, genWarnings) = CodeGen.Compile(tree, build == "release", nativeInt, limits, cli.DoubleGrowLimit ?? project.DoubleGrowLimit ?? 4 * 1024 * 1024, cli.GrowExtra ?? project.GrowExtra ?? 500,
         cli.GrowStep ?? project.GrowStep ?? 0);
       foreach (var warning in genWarnings) {
         Console.Error.WriteLine(SourceMap.Fix(warning));
+      }
+      if (cli.Symbols) {
+        foreach (string line in c.Split('\n', StringSplitOptions.RemoveEmptyEntries)) {
+          Console.WriteLine(line);   // --symbols: the declarations (CodeGen.Symbols.cs), no C
+        }
+        return 0;
       }
       Directory.CreateDirectory(Path.GetDirectoryName(cPath)!);
       if (debugInfo) {
@@ -535,6 +543,9 @@ public static class Program {
         case "--tokens":
         case "--ast":
           settings.Dump = option[2..];
+          break;
+        case "--symbols":
+          settings.Symbols = true;
           break;
         case "--force-lib":
           settings.ForceLib = true;

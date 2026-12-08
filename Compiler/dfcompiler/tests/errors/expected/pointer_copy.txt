@@ -1,0 +1,1 @@
+pointer_copy.df(3): error: a pointer<u8> cannot be copied with !; to copy the C text it points to, put the ! on the addr given to string: string(([addr]p)!) (spec 4.4.6)

@@ -1,0 +1,1 @@
+promisesource_catch_other_fail.df(9): error: the exception 'ex' belongs to its catch and ends with it: it cannot be stored, returned or moved out; copy its id and message, throw it, or give it to source.fail (spec 15.1)

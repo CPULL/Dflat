@@ -1,0 +1,18 @@
+import Root
+import Root.Tasks
+class Dog(string name) {
+  public fun string get_label() { return name }
+}
+struct Pair { i32 a, string b }
+class M {
+  Dog kept = Dog("k")
+  public fun promise<Dog> keeperAsync() {
+    return kept
+  }
+  fun taskRun() { }
+}
+fun go() {
+  Task<M> t = Task(M).start()
+  promise<Dog> p = t.keeperAsync()
+}
+go()

@@ -1,0 +1,14 @@
+42
+hello
+hello
+Rex
+failed: too slow
+twice: refused
+unkept: The source of this promise ended without firing it
+class: late 7
+true
+given: given
+task forgot
+3
+end Rex
+---- exit code 0 ----

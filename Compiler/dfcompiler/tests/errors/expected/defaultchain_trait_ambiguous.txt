@@ -1,0 +1,1 @@
+defaultchain_trait_ambiguous.df(6): error: Soft has no constructor without parameters and several whose parameters all have default values: name one with : Soft(...) (spec 11.1)

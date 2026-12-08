@@ -482,14 +482,13 @@ public sealed partial class CodeGen {
       trait.InitFun = f;
       return;
     }
-    if (trait.ChainsToSuper && trait.CtorNodes.Any(member => !member.Children.Any(child => child.Kind == "Chain"))) {
-      throw NotSupported($"a trait whose constructors do not all chain to its parent trait ({DisplayName(trait.Name)}: write : {DisplayName(trait.Super!.Name)}(...) on each)", trait.Node);
-    }
     foreach (var member in trait.CtorNodes) {
       var block = Synthetic("Block", member);
       if (member.Children.FirstOrDefault(child => child.Kind == "Chain") is Node superCall) {
         var called = superCall.Children[0];
         block.Add(Synthetic("ExprStmt", called).Add(Synthetic("CtorChain", called, called.Text).Add(called.Children[0])));   // the parent trait first
+      } else if (trait.ChainsToSuper && ImplicitSuperTraitChain(trait, member) is Node implicitCall) {
+        block.Add(Synthetic("ExprStmt", member).Add(implicitCall));   // no chain: the constructor without parameters of the parent trait (spec 11.2)
       }
       foreach (var statement in statements) {
         block.Add(CloneNode(statement));
@@ -513,6 +512,26 @@ public sealed partial class CodeGen {
       f.Class = trait;
       trait.InitFun ??= f;
     }
+  }
+
+  // a constructor of a sub-trait without a chain (spec 11.2): : Base() through the constructor without parameters of the parent trait or, when
+  // there is none, the only one whose parameters all have default values (11.1); null when the parent trait has nothing to run
+  Node? ImplicitSuperTraitChain(ClassInfo trait, Node member) {
+    var super = trait.Super!;
+    var chain = Synthetic("CtorChain", member, super.Name).Add(Synthetic("Args", member));
+    if (super.CtorNodes.Count == 0) {
+      return super.InitFun != null ? chain : null;   // its property initializers
+    }
+    var shapes = super.CtorNodes.Select(ctor => ctor.Children.FirstOrDefault(child => child.Kind == "Params")?.Children ?? new List<Node>()).ToList();
+    if (shapes.Any(ps => ps.Count == 0)) {
+      return chain;
+    }
+    int defaulted = shapes.Count(ps => ps.All(p => p.Children.Any(child => child.Kind == "Default")));
+    if (defaulted > 1) {
+      throw AmbiguousDefaultCtor(super.Name, member);
+    }
+    return defaulted == 1 ? chain
+      : throw Error($"a constructor of the trait {DisplayName(trait.Name)} must call a constructor of {DisplayName(super.Name)} (it has none without parameters): write : {DisplayName(super.Name)}(...) after its parameters (spec 11.2)", member);
   }
 
   const string TraitInitSuffix = ".__tinit";
@@ -778,6 +797,15 @@ public sealed partial class CodeGen {
     foreach (var trait in introduced.Where(trait => trait.InitFun != null && !introduced.Any(sub => sub.ChainsToSuper && sub.Super == trait))) {
       if (named != null && named.TryGetValue(trait.Name, out var call)) {
         statements.Add(Synthetic("ExprStmt", call).Add(Synthetic("CtorChain", call, trait.Name).Add(call.Children[0])));
+        continue;
+      }
+      var traitInits = funs[trait.Name + TraitInitSuffix];
+      if (!traitInits.Any(init => init.Params.Count == 0) && traitInits.Count(AllDefaulted) is int defaulted && defaulted > 0) {
+        // the one whose parameters all have default values, as : Trait() (spec 11.1)
+        if (defaulted > 1) {
+          throw AmbiguousDefaultCtor(trait.Name, at);
+        }
+        statements.Add(Synthetic("ExprStmt", at).Add(Synthetic("CtorChain", at, trait.Name).Add(Synthetic("Args", at))));
         continue;
       }
       if (!funs[trait.Name + TraitInitSuffix].Any(init => init.Params.Count == 0)) {

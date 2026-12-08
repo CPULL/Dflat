@@ -1,0 +1,116 @@
+// PromiseSource<T> (spec 20.18.1): fire and fail once, source.promise before or after the fire, a source handed to a task, the
+// promise of a source that ends without firing fails with YouDidNotKeepYourPromiseException, a second fire raises YouCanPromiseOnlyOnceException
+import Root
+import Root.Tasks
+
+class Dog(string name) {
+  public fun string get_label() { return name }
+} atEnd { Console.log($"end {name}") }
+
+class LateException(i32 minutes) : Exception {
+  public fun i32 get_late() { return minutes }
+}
+
+class Worker {
+  public fun promise<i32> deliver(PromiseSource<Dog> source, string name) {
+    wait 50
+    source.fire(Dog(name))
+    return 1
+  }
+  public fun promise<i32> forget(PromiseSource<string> source) {
+    return 1
+  }
+  fun taskRun() { wait 500 }
+}
+
+fun main() {
+  PromiseSource<i32> s1 = PromiseSource<i32>()
+  promise<i32> p1 = s1.promise
+  s1.fire(42)
+  i32 v = wait p1 timeout 1000
+  Console.log(v)
+
+  PromiseSource<string> s2 = PromiseSource<string>()
+  promise<string> p2 = s2.promise
+  string text = "hello"
+  s2.fire(text)
+  Console.log(text)
+  Console.log(wait p2 timeout 1000)
+
+  PromiseSource<Dog> s3 = PromiseSource<Dog>()
+  promise<Dog> p3 = s3.promise
+  Task<Worker> w = Task(Worker).start()
+  promise<i32> done = w.deliver(s3!, "Rex")
+  Dog d = wait p3 timeout 1000
+  Console.log(d.label)
+
+  failing()
+  twice()
+  unkept()
+  classFail()
+  givenFail()
+  forgotten()
+  afterFire()
+}
+
+fun afterFire() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  s.fire(3)
+  Console.log(wait s.promise timeout 100)
+}
+
+fun failing() {
+  PromiseSource<i32> s4 = PromiseSource<i32>()
+  promise<i32> p4 = s4.promise
+  s4.fail(Exception("too slow"))
+  i32 got = wait p4 timeout 1000
+  Console.log(got)
+  catch Exception ex { Console.log($"failed: {ex.message}") }
+}
+
+fun twice() {
+  PromiseSource<i32> s5 = PromiseSource<i32>()
+  s5.fire(1)
+  s5.fire(2)
+  catch YouCanPromiseOnlyOnceException ex { Console.log("twice: refused") }
+}
+
+fun ->promise<string> make() {
+  PromiseSource<string> s = PromiseSource<string>()
+  return s.promise
+}
+
+fun unkept() {
+  promise<string> p = make()
+  string got = wait p timeout 1000
+  Console.log(got)
+  catch YouDidNotKeepYourPromiseException ex { Console.log($"unkept: {ex.message}") }
+}
+
+fun classFail() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  s.fail(LateException("late", 7))
+  i32 got = wait s.promise timeout 1000
+  Console.log(got)
+  catch LateException ex { Console.log($"class: {ex.message} {ex.late}") }
+}
+
+fun givenFail() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  LateException made = LateException("given", 2)
+  s.fail(->made)
+  Console.log(made == null)
+  i32 got = wait s.promise timeout 1000
+  Console.log(got)
+  catch LateException ex { Console.log($"given: {ex.message}") }
+}
+
+fun forgotten() {
+  PromiseSource<string> s = PromiseSource<string>()
+  promise<string> p = s.promise
+  Task<Worker> w = Task(Worker).start()
+  promise<i32> done = w.forget(->s)
+  string got = wait p timeout 1000
+  Console.log(got)
+  catch YouDidNotKeepYourPromiseException ex { Console.log("task forgot") }
+}

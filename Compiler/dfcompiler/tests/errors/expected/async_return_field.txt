@@ -1,0 +1,1 @@
+async_return_field.df(10): error: keeperAsync gives 'kept', which the task keeps: the waiter owns what it receives, write return ->x to give it away or return x! for a copy (spec 20.18)

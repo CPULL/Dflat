@@ -1,0 +1,74 @@
+// PromiseSource<T>.fail with the exception of a catch (spec 15.1, 20.18.1): ->ex gives it away, ex! gives a copy (the catch keeps its own),
+// ex moves when nothing in the catch uses it after; for exception classes and for the exceptions of the runtime
+import Root
+import Root.Tasks
+
+class LateException(i32 minutes) : Exception {
+  public fun i32 get_late() { return minutes }
+}
+
+fun main() {
+  given()
+  copied()
+  moved()
+  standardCopy()
+  standardGiven()
+}
+
+fun given() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  {
+    throw LateException("given", 1)
+    catch LateException ex { s.fail(->ex) }
+  }
+  i32 got = wait s.promise timeout 100
+  catch LateException ex { Console.log($"given: {ex.message} {ex.late}") }
+}
+
+fun copied() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  {
+    throw LateException("copied", 2)
+    catch LateException ex {
+      s.fail(ex!)
+      Console.log($"still here: {ex.message}")
+    }
+  }
+  i32 got = wait s.promise timeout 100
+  catch LateException ex { Console.log($"copied: {ex.message} {ex.late}") }
+}
+
+fun moved() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  {
+    throw LateException("moved", 3)
+    catch LateException ex { s.fail(ex) }
+  }
+  i32 got = wait s.promise timeout 100
+  catch LateException ex { Console.log($"moved: {ex.message} {ex.late}") }
+}
+
+fun standardCopy() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  {
+    i32 zero = 0
+    i32 x = 5 / zero
+    catch DivisionByZeroException ex {
+      s.fail(ex!)
+      Console.log($"kept: {ex.id}")
+    }
+  }
+  i32 got = wait s.promise timeout 100
+  catch DivisionByZeroException ex { Console.log($"standard copy: {ex.message}") }
+}
+
+fun standardGiven() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  {
+    i32 zero = 0
+    i32 x = 5 / zero
+    catch Exception ex { s.fail(->ex) }
+  }
+  i32 got = wait s.promise timeout 100
+  catch DivisionByZeroException ex { Console.log($"standard given: {ex.message}") }
+}

@@ -356,6 +356,9 @@ public sealed partial class CodeGen {
 
     LinkFreeingFunctions();   // [~T name] (spec 22)
     CheckCallbackAliases();   // spec 22
+    if (SymbolsOnly) {
+      return DumpSymbols(program);   // --symbols: the declarations, no bodies (CodeGen.Symbols.cs)
+    }
     FinishFileVars(program);   // the top-level var declarations whose type needs the functions (spec 14.1)
     PlanFileTaskHandles(program);   // what the top-level Task variables hold, for the functions that name them (spec 20.9)
     InferGivenResults();   // spec 13.1.1: a plain result that is built here is given
@@ -2248,6 +2251,9 @@ public sealed partial class CodeGen {
         return new Expr($"({e.Code})", e.Type, e.Fresh);
       }
       case "Gift":
+        if (catchFailGifts.Contains(n)) {
+          throw Error($"the exception '{n.Children[0].Text}' belongs to its catch and ends with it: it cannot be stored, returned or moved out; copy its id and message, throw it, or give it to source.fail (spec 15.1)", n);
+        }
         if (usesTracked && n.Children.Count > 0 && IsPlaceNode(n.Children[0])) {
           CheckTrackedGift(TypingExpr(n.Children[0], scope).Type, n);   // ->s of a tracked struct (spec 12.1)
         }
@@ -2418,6 +2424,10 @@ public sealed partial class CodeGen {
         }
         if (IsNumeric(copied.Type) || copied.Type is "bool" or "char" || enums.ContainsKey(copied.Type)) {
           return new Expr(copied.Code, copied.Type, true);   // x! of a native value: the value itself (spec 13.1)
+        }
+        if (IsPointer(copied.Type) || copied.Type == "addr") {
+          // [addr]p! is [addr](p!): the ! is on the pointer, not on the text string(...) reads
+          throw Error($"a {DisplayName(copied.Type)} cannot be copied with !; to copy the C text it points to, put the ! on the addr given to string: string(([addr]p)!) (spec 4.4.6)", n);
         }
         return CopyObject(n, copied, scope);   // a! of an object: a clone (spec 12.6)
       }
@@ -3185,6 +3195,9 @@ public sealed partial class CodeGen {
       return eventMade;   // Event.register(...), Event(name) (spec 20.4.3)
     }
     CheckPromiseMaker(n);   // promise<T>(...) only in the library (spec 20.18, CodeGen.Promises.cs)
+    if (PromiseSourceCall(n, scope) is Expr promised) {
+      return promised;   // source.fire(value), source.fail(ex) (spec 20.18.1, CodeGen.Promises.cs)
+    }
     if (TokenMaker(n, scope) is Expr token) {
       return token;   // Token.register(name), Token(name) (spec 20.3.2, CodeGen.Signals.cs)
     }

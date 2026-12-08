@@ -1,0 +1,12 @@
+import Root
+import Root.Tasks
+fun main() {
+  PromiseSource<i32> s = PromiseSource<i32>()
+  {
+    throw Exception("late")
+    catch Exception ex {
+      s.fail(ex)
+      Console.log(ex.message)
+    }
+  }
+}

@@ -1,0 +1,1 @@
+promisesource_catch_used_after.df(8): error: 'ex' is used after this fail: the promise owns the exception, write fail(->ex) to give it away or fail(ex!) for a copy (spec 20.18.1)

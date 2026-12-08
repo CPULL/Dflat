@@ -1,0 +1,49 @@
+// the constructor a chain runs when it names none (spec 11.1, 11.2): a sub-trait constructor without a chain runs the one without parameters
+// of its parent trait; without one, the only constructor whose parameters all have defaults (parent class, trait, parent trait)
+import Root
+trait Base {
+  public i32 size
+  Base(i32 n) { size = n }
+  Base() { size = 100 }
+}
+trait Named : Base {
+  public string name
+  Named(string n) : Base((i32)n.len) { name = n }
+  Named() { name = "none" }
+}
+class Thing : Named {
+  public Thing(string n) : Named(n) { }
+  public Thing() { }
+}
+trait Soft {
+  public i32 level
+  Soft(i32 l = 7) { level = l }
+}
+trait Shaped : Soft {
+  public i32 sides
+  Shaped(i32 s) : Soft(s) { sides = s }
+  Shaped() { sides = 0 }
+}
+class Ball : Shaped { }
+class Animal {
+  public i32 legs
+  public Animal(i32 l = 4) { legs = l }
+}
+class Dog : Animal { }
+class Cat : Animal {
+  public string name
+  public Cat(string n) { name = n }
+}
+class Box : Soft { }
+fun main() {
+  Thing a = Thing("abc")
+  Thing b = Thing()
+  Console.log($"{a.name} {a.size} {b.name} {b.size}")
+  Ball ball = Ball()
+  Console.log($"{ball.sides} {ball.level}")
+  Dog d = Dog()
+  Cat c = Cat("tom")
+  Console.log($"{d.legs} {c.legs} {c.name}")
+  Box x = Box()
+  Console.log(x.level)
+}

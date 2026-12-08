@@ -1,0 +1,5 @@
+class Animal {
+  public Animal(i32 l = 4) { }
+  public Animal(string s = "a") { }
+}
+class Dog : Animal { }

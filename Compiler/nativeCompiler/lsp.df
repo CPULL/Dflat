@@ -30,7 +30,7 @@ public class LanguageServer {
         u64? got = io.read(&body, 0, (u64)length, (u64)length)
         if (got ?? 0) < (u64)length then return
       }
-      handle(textOf(&body))
+      handle(textOf(body))
     }
   }
 
@@ -598,7 +598,7 @@ fun ->string jsonString(string text) {
 }
 
 // the text of UTF-8 bytes that end with a 0, copied by string(addr!) (spec 4.4.6)
-fun ->string textOf(&arr<u8> bytes) {
+fun ->string textOf(arr<u8> bytes) {
   addr start = [addr]pointer.to(bytes)
   return string(start!)
 }

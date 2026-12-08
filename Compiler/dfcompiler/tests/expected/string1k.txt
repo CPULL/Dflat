@@ -11,5 +11,6 @@ Entry { name: anna, score: 3 }
 5
 1023
 truncated
-for C
+[102, 111, 114, ...] (6 items)
+12
 ---- exit code 0 ----

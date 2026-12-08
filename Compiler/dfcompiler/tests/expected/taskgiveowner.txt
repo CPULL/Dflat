@@ -1,0 +1,19 @@
+Local
+end Local
+Other
+end Other
+Kept
+end Kept
+New
+end New
+Kept2
+end Kept2
+[1, 2, 3]
+[1, 2, 6]
+[7, 8]
+hello
+32
+32
+33
+end Kept2
+---- exit code 0 ----

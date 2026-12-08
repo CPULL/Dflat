@@ -143,6 +143,10 @@ public class Task(u64 handle) {
     foreach (string record in taskCallRecords.Values) {
       protos.Append($"static void {record}_invoke(void* obj, df_task_call* c);\nstatic void {record}_end(df_task_call* c);\n");
     }
+    foreach (string drop in promiseDrops.Values.Where(d => d != "NULL")) {
+      protos.Append($"static void {drop}(void* p);\n");   // a fire (PromiseSource, spec 20.18.1) can come before them
+    }
+    ExceptionCopyFunctions(protos, bodies);   // fail(ex!) (spec 20.18.1)
     bodies.Append(taskCallCode);
     foreach (var cls in taskClasses) {
       var run = TaskRunOf(cls)!;
@@ -657,6 +661,7 @@ public class Task(u64 handle) {
         string nothing = NewTemp();
         var made = TaskMethodCall(target, waitedCall.Receiver, waitedCall.Cls, true, callTimeout, scope, nothing);
         string value = NewTemp();
+        CheckWaitDefault(callDefault, n, made.Type);
         var other = ExprOf(callDefault.Children[0], scope, made.Type);
         string otherCode = Convert(other, made.Type, callDefault);
         return made with { Code = $"({{ bool {nothing} = false; {CType(made.Type)} {value} = {made.Code}; "
@@ -715,6 +720,7 @@ public class Task(u64 handle) {
       if (ret == "void") {
         throw Error("enforce wait gives a value: this task gives none", n);
       }
+      CheckWaitDefault(defaultNode, n, ret);
       var fallback = ExprOf(defaultNode.Children[0], scope, ret);
       string note = NewTemp();
       string waitCode = WaitOne(n, waited, outCode, timeoutNode!, null, null, scope, note);
@@ -893,6 +899,7 @@ public class Task(u64 handle) {
       fields.Append($"  {CType(f.Ret)} result;\n  bool taken;\n");
     }
     if (isAsync) {
+      CheckAsyncResult(f, at);
       fields.Append("  df_promise* promise;\n  bool fired;\n");   // the promise of the call (spec 20.18)
     }
     fields.Append($"}} {name};\n\n");
@@ -917,7 +924,6 @@ public class Task(u64 handle) {
     if (isAsync) {
       // the value goes into the promise, which fires; a method that failed gives its exception to the promise (spec 20.18)
       invoke.Append("  if (r->head.error) {\n    df_promise_fail(r->promise, r->head.error);\n    r->head.error = NULL;\n  } else {\n"
-        + $"    {AsyncResultCopy(f, "r->result", at)}\n"
         + $"    df_promise_put(r->promise, &r->result, sizeof(r->result), {PromiseDropOf(f.Ret)});\n    r->taken = true;\n  }}\n  r->fired = true;\n");
     }
     invoke.Append("}\n");
@@ -1121,6 +1127,113 @@ public class Task(u64 handle) {
     return name;
   }
 
+  // taskRun() of a class: the body of a task (spec 20.1)
+  static bool IsTaskRun(FunSig f) => f is { Class: not null, IsStatic: false } && f.Name.Split('.')[^1] == "taskRun";
+
+  // what return! and return? hand out that the code would still own: objects, arrays, structs and tuples that own parts (spec 20.1)
+  bool TaskGiveOwnedType(string t) => IsClass(t) || IsArr(t) || IsTuple(t) && TupleHoldsArrays(t) || StructHoldsObjects(t);
+
+  // return! x, return? x (spec 20.1): the task goes on, so nothing is moved or copied in secret. Basic values and strings are copied; an
+  // object, an array or a struct that owns parts is new, ->x, x!, or a local that the code after does not use again (it moves)
+  void CheckTaskGiveOwnership(Node s, Scope scope, string written) {
+    if (s.Children.Count != 1 || !TaskGiveOwnedType(currentRet!)) {
+      return;
+    }
+    CheckHandOver(s.Children[0], s,
+      name => $"'{name}' is used after this {written}: write {written} ->{name} to give it away or {written} {name}! for a copy (spec 20.1)",
+      what => $"{written} hands out {what}, which stays here: write ->x to give it away or x! for a copy (spec 20.1)");
+  }
+
+  // the value of the timeout block of a wait that gives an object, an array or an owning struct (spec 20.2.8, 20.18): the waiter owns it,
+  // so the block gives it as return! does; a local that nothing uses after is given away (written ->x here)
+  void CheckWaitDefault(Node defaultNode, Node wait, string type) {
+    if (!TaskGiveOwnedType(type) || currentFun == null) {
+      return;
+    }
+    var value = defaultNode.Children[0];
+    if (CheckHandOver(value, wait,
+      name => $"'{name}' is used after this wait: the waiter owns what the wait gives, write ->{name} in the timeout block to give it away or {name}! for a copy (spec 20.18)",
+      what => $"the timeout block gives {what}, which stays here: the waiter owns what the wait gives, write ->x to give it away or x! for a copy (spec 20.18)")) {
+      defaultNode.Children[0] = Synthetic("Gift", value).Add(value);
+    }
+  }
+
+  // a value that a new owner receives (spec 20.1, 20.18): new, ->x, x! or null are fine; a local that nothing uses after the statement moves
+  // (true); anything else is a compile error, as is a local used after
+  bool CheckHandOver(Node value, Node statement, Func<string, string> usedAfter, Func<string, string> staysHere) {
+    var e = value;
+    while (e.Kind == "Paren") {
+      e = e.Children[0];
+    }
+    if (e.Kind is "Gift" or "Copy" or "Null" or "List" or "MapLit" or "EmptyNew" || e.Kind == "Call" && CallMoves(e)
+        || e.Kind == "Index" && e.Children[0].Kind == "GenericRef") {
+      return false;   // given away, copied, or new
+    }
+    if (e.Kind == "Name" && IsOwnLocal(e.Text!)) {
+      if (!UsedAfter(currentFun!.Node, statement, e.Text!)) {
+        return true;   // the local moves: nothing uses it again
+      }
+      throw Error(usedAfter(e.Text!), statement);
+    }
+    throw Error(staysHere(e.Kind is "Name" or "Member" ? $"'{e.Text}'" : "a value"), statement);
+  }
+
+  // a local variable of the function (not a parameter, not a field): declared in its body
+  bool IsOwnLocal(string name) {
+    var locals = new Dictionary<string, Node>();
+    CollectDeclarations(currentFun!.Node, locals);
+    return locals.TryGetValue(name, out var declaration) && declaration.Kind == "Decl";
+  }
+
+  // can the code that runs after the statement read the variable again: a later statement of a block around it, the loop around it (a
+  // variable declared outside the loop), or an atEnd of the function. Only the name is looked at: a shadowing local counts too
+  static bool UsedAfter(Node root, Node statement, string name) {
+    var path = new List<Node>();
+    if (!PathTo(root, statement, path)) {
+      return true;
+    }
+    for (int depth = path.Count - 2; depth >= 0; depth--) {
+      var holder = path[depth];
+      var child = path[depth + 1];
+      if (holder.Kind is "Fun" or "Lambda" && depth > 0) {
+        break;   // the statement is in a function of its own
+      }
+      if (holder.Kind == "Block") {
+        int at = holder.Children.IndexOf(child);
+        if (holder.Children.Skip(at + 1).Any(later => MentionsName(later, name))) {
+          return true;
+        }
+      }
+      if (holder.Kind is "While" or "For" or "DoWhile" && !Declares(holder, name)) {
+        return true;   // the next round reaches it again
+      }
+    }
+    return AtEndMentions(root, name);
+  }
+
+  static bool PathTo(Node node, Node target, List<Node> path) {
+    path.Add(node);
+    if (node == target) {
+      return true;
+    }
+    foreach (var child in node.Children) {
+      if (PathTo(child, target, path)) {
+        return true;
+      }
+    }
+    path.RemoveAt(path.Count - 1);
+    return false;
+  }
+
+  static bool MentionsName(Node node, string name) => node.Kind == "Name" && node.Text == name || node.Children.Any(child => MentionsName(child, name));
+
+  // a declaration of the name inside the node (a local of a loop body, the variable of a for)
+  static bool Declares(Node node, string name) =>
+    node.Kind is "Decl" or "Var" or "WritableVar" && node.Text == name || node.Children.Any(child => Declares(child, name));
+
+  static bool AtEndMentions(Node node, string name) =>
+    node.Children.Any(child => child.Kind is not ("Fun" or "Lambda") && (child.Kind is "AtEnd" or "AtEndOf" && MentionsName(child, name) || AtEndMentions(child, name)));
+
   void EmitTaskGive(Node s, StringBuilder sb, Scope scope, string pad) {
     bool hold = s.Kind == "ReturnHold";
     string written = hold ? "return!" : "return?";
@@ -1155,6 +1268,7 @@ public class Task(u64 handle) {
       drop = ThreadRecord(currentFun!, s) + "_drop";
       give = $"df_thread_give_from((void*){currentFun!.CName}, &{{0}}, {mode})";
     }
+    CheckTaskGiveOwnership(s, scope, written);
     givingValue = true;
     string value;
     try {

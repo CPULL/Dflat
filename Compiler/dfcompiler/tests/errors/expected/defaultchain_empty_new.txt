@@ -1,0 +1,1 @@
+defaultchain_empty_new.df(4): error: () calls the constructor without parameters, and Animal has none: write Animal(...) with its arguments

@@ -1,0 +1,19 @@
+import Root
+import Root.Tasks
+class Dog(string name) {
+  public fun string get_label() { return name }
+}
+class Slow {
+  public fun promise<Dog> getAsync() { return Dog("Late") }
+  fun taskRun() { }
+}
+class Late {
+  fun ->Dog taskRun() { return Dog("Late") }
+}
+class H {
+  Dog kept = Dog("Kept")
+  public fun go(Task<Slow> t) {
+    promise<Dog> p = t.getAsync()
+    Dog d = wait p timeout 10 { kept }
+  }
+}

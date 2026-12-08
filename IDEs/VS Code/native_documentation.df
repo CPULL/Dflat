@@ -603,8 +603,8 @@ public class string1k {
   public readonly uns hash
   /// Converts this value to a string.
   public fun string toStr()
-	/// Returns the address of this string1k's internal null-terminated buffer without copying (valid while the string1k lives).
-  public fun addr toCStr()
+  /// Returns an owned, null-terminated byte array encoding the text as a C string (a copy, as string.toCStr()).
+  public fun arr<u8> toCStr(StringEncoding encoding = StringEncoding.UTF8)
 }
 
 /// Character iterator over a string (returned by string.getIterator()).
@@ -1262,6 +1262,17 @@ public class hset<T> : SetCollection<T> {
 public class promise<T> {
 }
 
+/// Makes a promise and fires it from code (requires import Root.Tasks): any code can hand out source.promise and fire it later, a task too.
+/// A source fires once; one that ends without firing fails its promise with YouDidNotKeepYourPromiseException. A clone (source!) shares the same promise.
+public class PromiseSource<T> {
+  /// The promise this source fires; it can be taken before or after the fire.
+  public readonly promise<T> promise
+  /// Fires the promise with value: the waiter owns it, so give it (fire(->x)) or copy it (fire(x!)). A second fire or fail raises YouCanPromiseOnlyOnceException.
+  public fun fire(T value)
+  /// Fires the promise with an exception: a new one, ->ex to give it away, ex! for a copy (a catch's exception too); the wait that takes it gets it. A second fire or fail raises YouCanPromiseOnlyOnceException.
+  public fun fail(Exception error)
+}
+
 // ================================================================ the string encodings (spec 4.3): String.StringEncoding
 
 namespace String
@@ -1415,6 +1426,10 @@ public class IncompatibleTypeInGenericException : Exception { }   // ID 72
 public class MissingWritableIteratorForCustomCollectionException : Exception { }   // ID 73
 /// Raised when writing to an array item while a readAsync operation is still filling it (reading is allowed).
 public class WritingOnALockedBufferException : Exception { }   // ID 74
+/// Raised by a second fire or fail of a PromiseSource: a source fires its promise once.
+public class YouCanPromiseOnlyOnceException : Exception { }   // ID 75
+/// Taken by the wait on a promise whose PromiseSource ended without firing it.
+public class YouDidNotKeepYourPromiseException : Exception { }   // ID 76
 
 namespace Root.Console
 

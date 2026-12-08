@@ -5,12 +5,12 @@ c=[]
 s=[]
 d=[]
 dflt
-true
+[0]
 hi
 hi there
 true
 true
-hi there
+9
 hi there
 null
 opt

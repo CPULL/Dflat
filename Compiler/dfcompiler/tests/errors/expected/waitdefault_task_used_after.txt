@@ -1,0 +1,1 @@
+waitdefault_task_used_after.df(16): error: 'spare' is used after this wait: the waiter owns what the wait gives, write ->spare in the timeout block to give it away or spare! for a copy (spec 20.18)

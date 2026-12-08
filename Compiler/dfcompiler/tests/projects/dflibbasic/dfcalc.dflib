@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.334alpha
+ compiler: 0.0.343alpha
  library: dfcalc
  namespace: tests.dfcalc
  runtime: ptrack
@@ -24,7 +24,7 @@ class Calc -> df_cls_tests__dfcalc__Calc {
 public fun i32 dfc_add(i32 a, i32 b) -> f_dfcalc_dfx_dfc_add
 public fun i32 dfc_mul(i32 a, i32 b) -> f_dfcalc_dfx_dfc_mul
 public fun i32 times(i32 a, i32 b) -> f_dfcalc_times
-public fun i32 sum(arr<i32> values) -> f_dfcalc_sum error
+public fun i32 sum(arr<i32> values) -> f_dfcalc_sum error reads 0
 public unsafe fun ->string name() -> f_dfcalc_name
 public fun i32, i32 divide(i32 a, i32 b) -> f_dfcalc_divide
 ids -> df_libids_dfcalc

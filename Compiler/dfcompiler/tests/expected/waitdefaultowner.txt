@@ -1,0 +1,15 @@
+New
+Spare
+Other Other
+Kept
+Given
+end Given
+end Kept
+end Other
+end Other
+end Spare
+end New
+Fallback
+end Fallback
+end Kept
+---- exit code 0 ----

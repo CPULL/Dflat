@@ -1,0 +1,8 @@
+given: given 1
+still here: copied
+copied: copied 2
+moved: moved 3
+kept: 14
+standard copy: Division By Zero Exception
+standard given: Division By Zero Exception
+---- exit code 0 ----

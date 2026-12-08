@@ -1,0 +1,28 @@
+// spec 12.1, 13.1: pointer.to(x) of a borrowed arr parameter does not keep the array, so the caller still owns it and can pass it as &
+namespace pointerparamowner
+import Root
+
+fun u64 first(arr<u8> bytes) {
+  *u8 p = pointer.to(bytes)
+  return (u64)p[0]
+}
+
+fun fill(&arr<u8> b) {
+  b[0] = 7
+}
+
+fun main() {
+  arr<u8> body = [1, 2, 3]
+  fill(&body)
+  Console.log(first(body))
+  // pointer.to(&a) of a local: it keeps its array
+  arr<u8> a = [1, 2, 3]
+  &*u8 w = pointer.to(&a)
+  w[0] = 9
+  Console.log(a)
+  fill(&a)
+  Console.log(a)
+  // the C text of an array, copied: the ! goes on the addr
+  arr<byte> c = "hey".toCStr()
+  Console.log(string(([addr]pointer.to(c))!))
+}

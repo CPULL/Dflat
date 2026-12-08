@@ -1,5 +1,5 @@
 // promises of objects, arrays, tuples and function values in a branch (on p as x) and in the timeout block of a wait (spec 20.18): the
-// waiter owns what it takes; a value the timeout block lends is copied
+// waiter owns what it takes; the timeout block gives a new value, ->x or x!
 import Root
 import Root.Tasks
 
@@ -14,7 +14,7 @@ class Kennel {
     return Dog(name)
   }
   public fun promise<Dog> keeperAsync() {
-    return keeper
+    return keeper!
   }
   public fun promise<arr<i32>> numbersAsync(i32 n) {
     arr<i32> made = arr<i32>[n]
@@ -71,15 +71,15 @@ fun go() {
   // the timeout block: a new value, or a copy of a lent one; a promise taken already gives the block at once
   Dog fallback = Dog("Fallback")
   promise<Dog> late = t.newAsync("Late")
-  Dog got = wait late timeout 5000 { fallback }
+  Dog got = wait late timeout 5000 { fallback! }
   Console.log($"value: {got.label}")
-  Dog again = wait late timeout 5000 { fallback }
+  Dog again = wait late timeout 5000 { fallback! }
   again.rename("FallbackCopy")
   Console.log($"timeout block: {again.label}, the original: {fallback.label}")
   Dog fresh = wait late timeout 5000 { Dog("Fresh") }
   Console.log($"timeout block: {fresh.label}")
   arr<i32> spare = [7, 8]
-  arr<i32> taken = wait nums timeout 5000 { spare }
+  arr<i32> taken = wait nums timeout 5000 { spare! }
   taken[0] = 70
   Console.log($"array block: {taken[0]}, the original: {spare[0]}")
 

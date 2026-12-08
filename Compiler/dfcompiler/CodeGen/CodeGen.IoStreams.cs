@@ -26,6 +26,28 @@ public class promise<T>(u64 handle) {
 }
 """;
 
+  // PromiseSource<T> (spec 20.18.1): the right to fire a promise, over a df_psource of the runtime; a clone is one more usage of the same
+  // source. fire(value) and fail(ex) are compiled by PromiseSourceCall (CodeGen.Promises.cs): they take a value of any T
+  const string PromiseSourcePrelude = """
+public class PromiseSource<T> {
+  u64 handle = Root.Tasks.Native.PromiseSourceMake()
+  unrestricted fun ->promise<T> get_promise() { promise<T>(Root.Tasks.Native.PromiseSourcePromise(handle)) }
+  unrestricted fun u64 get_sourceHandle() { handle }
+  public fun ->PromiseSource<T> clone() {
+    PromiseSource<T> copy = PromiseSource<T>()
+    copy.adopt(Root.Tasks.Native.PromiseSourceShare(handle))
+    return copy
+  }
+  // the clone takes one more usage of this source; the source it made for itself ends unused
+  fun adopt(u64 shared) {
+    Root.Tasks.Native.PromiseSourceDrop(handle)
+    handle = shared
+  }
+} atEnd {
+  Root.Tasks.Native.PromiseSourceRelease(handle)
+}
+""";
+
   const string IoReadAsyncBase = """
   public fun ->promise<u64?> readAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul, u64 readAtLeast = 1) {
     if get_canRead() then return promise<u64?>(0)   // never: a stream that can read replaces readAsync (the return says that it moves)

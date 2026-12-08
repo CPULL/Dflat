@@ -1,0 +1,1 @@
+promisesource_fail_type.df(8): error: fail takes an exception, not i64 (spec 20.18.1)

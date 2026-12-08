@@ -1,8 +1,15 @@
 Things we should do
 
+### Priorities (user, 2026-12-08)
+1. Self compilation: start the CodeGen passes of nativeCompiler, but not before we are still changing the language.
+2. Network library: the spec is almost written, the build is not started
+3. gfx.ui: the spec is in progress, too early to start
+4. Solve all points in the TODO that require some decisions
+- We should solve all point in the TODO that require some decisions
+
 - [in progress] have debug mode for compiled files and an ability to attch a real debugger
-- [pre-spec] network library
-- [in progress] self compilation: Compiler/nativeCompiler, the preprocessor, the lexer (2026-12-05) and the parser (2026-12-06, nodes are counted @Node) are ported: same tokens and same trees (or the same error) as dfcompiler --tokens / --ast on all 1521 test files (compare.ps1 [-Ast]); nativecompiler --time n file times the three stages, --version gives its own version (0.0.1); next: the passes of CodeGen
+- [spec written, not started] network library: `acceptAsync()` / `connectAsync(...)` use `PromiseSource<TCPStream>` (spec 20.18.1, built 0.0.341); later, pools of listeners and connections (tasks that fire the sources)
+- [in progress] self compilation: Compiler/nativeCompiler, the preprocessor, the lexer (2026-12-05) and the parser (2026-12-06, nodes are counted @Node) are ported: same tokens and same trees (or the same error) as dfcompiler --tokens / --ast on all 1521 test files (compare.ps1 [-Ast]); nativecompiler --time n file times the three stages, --version gives its own version. CodeGen, restructured as passes (user 2026-12-08, option b: registration is its own pass, the rest ported straight): next sub-steps of step 1 (the registration, symbols.df; compare.ps1 -Symbols counts the files it does not handle yet, with the reason; today 377 same, 0 different): (1c) classes and traits (652 files); (1d) generics, sets, struct methods, layouts and buffers, the types of the standard library; (1e) globals, top-level variables and consts, handles, extern and natives, pointers, counted and weak; Root.Tasks; the loader for projects (222 files); the namespace pass (today a stdlib name without its import only marks the file not ported)
 - [minimal specs] gfx.ui
 - [in progress] gfx.2d
 - [pre-spec] gfx.3d
@@ -11,30 +18,31 @@ Things we should do
 - [not started] embedding ASM and C
 - [pre-spec] Entity Framework
 - [not started] Global input system
+- [not started] u128 and i128 (spec 2): the compiler gives "feature not supported"; the network library needs u128 for IPAddress
+
+
 
 ### Problems
-
+- An item of an item (`n.children[i].children[0]`) cannot be passed to an `@Node` parameter ("is a plain object: it starts counting only when it is moved"), while one level (`n.children[0]`) can. Workaround in symbols.df: take it through a `for` loop variable. Found in the nativeCompiler port (2026-12-08).
 
 ### Next build
-- IDE supporrt and debugging with vs code, probably vs code plugin to also provide intellisense
+- IDE support and debugging with vs code, probably vs code plugin to also provide intellisense
   - Publish the DFlat extension: packages are made by IDEs/VS Code/package.ps1 (Linux server built in WSL first: dfcompiler from bin/linux, built with dotnet build --artifacts-path bin/linux). ID DFlat-CPU.dflat-language-support. Left: publish both .vsix with vsce publish --azure-credential --packagePath <both files> (az login --tenant 54a5207b-45d4-4836-bebd-0eae758cf55f --allow-no-subscriptions first); push IDEs/VS Code/images so the README screenshots show. vsce warns that the extension is not bundled (414 files): optional
-  - intellisense: the language server written in Dflat (user 2026-12-06, option B: it pushes nativeCompiler toward the full compiler), over ConsoleStream and nativeCompiler; its errors grow as nativeCompiler grows (today: syntax only). The DFlat extension is the folder IDEs/VS Code (one set of files, ready to package; native_documentation.df is in it). Doc comment (user, 2026-12-06): `///` on the line above a declaration or at the end of its line; several `///` lines above form one block (spec 1.1). Built-ins documented in IDEs/VS Code/native_documentation.df (made 2026-12-06 from the compiler tables, the Dflat preludes and the spec; descriptions by the user); keep it in step with the compiler (a check or a generator: open)
-  - spec 4.3 says `toCStr()` returns `arr<byte>`, the compiler gives an `addr` (4.5 says addr for string1k)
-  - compiler bug (2026-12-06): when a function takes pointer.to(x) of a plain arr parameter x, the caller's &array is refused ("'body' only borrows its array"), even a & before the call; repro: fun u64 first(arr<u8> bytes) { pointer p = pointer.to(bytes) return 0 } then fill(&body) and first(body). lsp.df works around it with textOf(&arr<u8>). Also string([addr]pointer.to(b)!) inline gives "feature not supported: Ownership" (an addr variable works)
+  - intellisense: the language server written in Dflat (user 2026-12-06, option B: it pushes nativeCompiler toward the full compiler), over ConsoleStream and nativeCompiler; its errors grow as nativeCompiler grows (today: syntax only). The DFlat extension is the folder IDEs/VS Code (one set of files, ready to package; native_documentation.df is in it). Doc comment (user, 2026-12-06): `///` on the line above a declaration or at the end of its line; several `///` lines above form one block (spec 1.1). Built-ins documented in IDEs/VS Code/native_documentation.df (made 2026-12-06 from the compiler tables, the Dflat preludes and the spec; descriptions by the user); keep it in step with the compiler ([decision] a check or a generator)
 - Cross build for Linux from Windows (2026-12-05): `--target linux-x64` fails at `#include <stdio.h>` (glfw.c of the gfx bindings, any program): the compiler gives clang only `--target=x86_64-unknown-linux-gnu`, no Linux headers and libraries. Checked by hand: the Visual Studio clang + its ld.lld cross builds a C program with `--sysroot=<folder> -fuse-ld=lld` and it runs in WSL. Needed:
   - compiler: option `--sysroot <folder>` (project `sysroot=`), passed with `-fuse-ld=lld` when building for Linux on another OS, also for the libraries and bindings built for the target (Program.cs, where `--target=` + Triples is added); write it in Compiler_Options.md
-  - a sysroot folder kept outside the repo (user chooses where): from WSL Ubuntu 24.04, usr/include, usr/lib/gcc/x86_64-linux-gnu/13, lib64/ld-linux-x86-64.so.2, and from usr/lib/x86_64-linux-gnu crt1.o crti.o crtn.o Scrt1.o libc.so libc.so.6 libc_nonshared.a libm.so libm.so.6 libmvec.so* libm.a libmvec.a libpthread* libdl* (symlinks resolved, ~160 MB); the same files also in lib/x86_64-linux-gnu, because libm.so names /lib/x86_64-linux-gnu/libm.so.6. A first copy is in the scratchpad (sysroot-linux-x64), not kept
+  - a sysroot folder kept outside the repo ([decision] the user chooses where): from WSL Ubuntu 24.04, usr/include, usr/lib/gcc/x86_64-linux-gnu/13, lib64/ld-linux-x86-64.so.2, and from usr/lib/x86_64-linux-gnu crt1.o crti.o crtn.o Scrt1.o libc.so libc.so.6 libc_nonshared.a libm.so libm.so.6 libmvec.so* libm.a libmvec.a libpthread* libdl* (symlinks resolved, ~160 MB); the same files also in lib/x86_64-linux-gnu, because libm.so names /lib/x86_64-linux-gnu/libm.so.6. A first copy is in the scratchpad (sysroot-linux-x64), not kept
   - gfx: Libs/linux-x64 has only libstbtruetype.a; it needs libglfw.so.3 and libvulkan.so.1 (from WSL), see the Linux item in Later (gfx)
 
 ### Parked
-- [parked 2026-12-06] `text[i]` hint and its shared change counter. State (0.0.324): each thread remembers its last `text[i]` (df_bs_hint for block strings, df_sv_hint for non-ASCII texts of 256 bytes or more; below 256 bytes the text is scanned from its start). A hint is valid while the global counter df_str_gen (Runtime.cs, atomic with tasks) has not moved; it moves on every change of a block string, on df_str_set_lens / a char written in place when the text was or becomes non-ASCII of 256+ bytes, and on the free of such a text, of a block string or of a moved first allocation (class 13).
+- [parked 2026-12-06] [decision] `text[i]` hint and its shared change counter. State (0.0.324): each thread remembers its last `text[i]` (df_bs_hint for block strings, df_sv_hint for non-ASCII texts of 256 bytes or more; below 256 bytes the text is scanned from its start). A hint is valid while the global counter df_str_gen (Runtime.cs, atomic with tasks) has not moved; it moves on every change of a block string, on df_str_set_lens / a char written in place when the text was or becomes non-ASCII of 256+ bytes, and on the free of such a text, of a block string or of a moved first allocation (class 13).
   - Problem: the counter is shared by all strings and all threads. Any thread changing any long non-ASCII or block string makes every other remembered read invalid, so a `text[i]` loop is linear or quadratic depending on what else runs (results stay correct, only the time changes). Same in one thread: a loop that reads `text[i]` and appends to another long non-ASCII string (`out += ...`) loses its hint at every step.
   - Discussed fixes: (a) a counter per string from a pool (user's idea): the first `text[i]` on a string gives it a counter; reuse of the oldest counter bumps it. Block strings can keep the counter number in the unused 16-bit `iters` field of the root (spec 4.4.4 text to change), no extra cost on writes; short strings, literals and C strings have no free header field, so they need a side table address -> counter, a lookup on each change/free of a long non-ASCII text. (b) a table of hint slots, one per thread; a change or free of a string clears the slots that remember it.
   - Open question (user, 2026-12-06): is the hint worth it for short strings at all? It costs a check on every df_str_set_lens and free; it pays only in loops by index over a 256-4091 byte non-ASCII text (3.6 KB read 200 times: 490 ms without, 4 ms with). Without it a read scans at most 4 KB; walking a text is the StringIterator's job. My recommendation was: per-string counter only for block strings (no cost), short strings either keep the shared counter or lose the hint. Before deciding: time appends and frees (ASCII / non-ASCII, short / block) with and without the checks, from the same generated C (A/B, back to back)
 
 ### Later (gfx)
-- gfx on linux (2026-12-05, WSL Ubuntu 24.04, llvmpipe): gfx, Sprite2D, Labels and MazeCrawler build and run (0.0.315alpha). Left: (!) the compiler finds libglfw.so.3 and libvulkan.so.1 only in the library folders (spec 22), not in the system ones (/usr/lib/x86_64-linux-gnu): for the test they were linked into Libs/linux-x64 of the WSL copy; the Labels example defaults to a Windows font (on Linux give one as the argument); the Vulkan validation layer is not installed in WSL (sudo apt install vulkan-validationlayers); clang warns "-lm: linker input unused" on every library object built on Linux
-- Test suite on Linux (2026-12-05): 1407/1428, the 21 failures are Windows expectations (!: per-OS expected files or masking in run-tests.ps1): exit code -1000 is 24 on Linux (9 tests), args3 (.exe), files (InvalidPathException), process (working-directory message), dflibout ("windows"), layout-win-x64 in libraries/counters, forms, packed, the win-x32 cross build (no stdio.h), target names in lib_dfc_no_target, lib_missing_binary, lib_no_binary, lib_old_version (the missing binary is reported first)
+- gfx on linux (2026-12-05, WSL Ubuntu 24.04, llvmpipe): gfx, Sprite2D, Labels and MazeCrawler build and run (0.0.315alpha). Left: [decision] the compiler finds libglfw.so.3 and libvulkan.so.1 only in the library folders (spec 22), not in the system ones (/usr/lib/x86_64-linux-gnu): for the test they were linked into Libs/linux-x64 of the WSL copy; the Labels example defaults to a Windows font (on Linux give one as the argument); the Vulkan validation layer is not installed in WSL (sudo apt install vulkan-validationlayers); clang warns "-lm: linker input unused" on every library object built on Linux
+- Test suite on Linux (2026-12-05): 1407/1428, the 21 failures are Windows expectations ([decision] per-OS expected files or masking in run-tests.ps1): exit code -1000 is 24 on Linux (9 tests), args3 (.exe), files (InvalidPathException), process (working-directory message), dflibout ("windows"), layout-win-x64 in libraries/counters, forms, packed, the win-x32 cross build (no stdio.h), target names in lib_dfc_no_target, lib_missing_binary, lib_no_binary, lib_old_version (the missing binary is reported first)
 - Left from step 4 (done 2026-12-05): Label.size is a tuple, not a field group, because a group named size clashes with Font.size (compiler: "a group name cannot be the name of another member yet" for a member of a class; a struct field with a group name works since 0.0.314alpha, CodeGen.FieldGroups.cs); labels: no vertical alignment, no height limit, no kerning; sheets: no pivot per frame, no frame names; the Labels example does not show align/width yet
 - Canvas: not a priority now
 - Check performance of dfcompiler (low priority): building nativeCompiler (5,800 lines) takes ~37 s to C plus ~13 s of clang, ~50 times slower per line than dotnet build of dfcompiler; sample with dotnet-stack (installed) to find the slow spots; dfcompiler runs as a Debug build
@@ -68,8 +76,6 @@ Multitasking (details in Specs/specs-progress.md, Multitasking)
 What the compiler refuses ("feature not supported", "not built yet"), sorted by need; the user moves items
 
 Nice to have (when there is time)
- Classes and traits
-   [ ]! H2 A trait whose constructors do not all chain (spec 11.2 gives no rule)
  Counted and weak
    [ ]! N3 = null on a shared &@T? (null is "no cell" today); the parameter type of the lambda of filter / map / reduce / sort on a collection of counted objects (@Dog as the loop variable, or Dog as sort takes today); & of a counted value to a &T parameter
    [ ]!! N4 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
@@ -117,7 +123,7 @@ Not now
 - a local array lending a view that is returned is a safe leak (the view is never dead)
 - `var` among several targets (H13)
 - Specs/20 20.18: the line "a promise carries values, strings and structs of values; objects ... not built yet" is stale since 0.0.249 (Specs/20 edits need a go)
-- Lambdas: whether the `a!` / `->a` state of a lambda persists between calls and is shared by its holders (asked, no answer)
+- [decision] Lambdas: whether the `a!` / `->a` state of a lambda persists between calls and is shared by its holders (asked, no answer)
 - Root.ExecProcess: env parameter for the child, tryGetVar
 - Panic exit codes: deferred to 0.1.0
 
@@ -130,8 +136,8 @@ Not now
 - Generics: definition-time checking of bodies
 - dfoot (spec 5): not built yet (refused as a feature)
 - Move parameters on non-objects, volatile references, reference parameters on constructors, (&) borrows that replace an object
-- Lambdas: function types as map keys and set items (undecided); the rest of spec 13.3.6 was built in 0.0.95alpha
-- Pointers (all five steps built, 0.0.137-0.0.141alpha; callbacks 0.0.159alpha): Root.Alignment values are not compile-time constants yet (array sizes, value parameters), cache is always 64 (no compiler option); *T to &*T in unsafe code (its form is open); a pointer to a local const that is not an integer literal; calls to unsafe functions are not restricted (only unsafe classes are); *arr<T> parameters; pointers to pointers given to C. Not built: pointers in fields, collections and tuples, pointers to objects, strings and fields of objects, a pointer to the item of a list node, the lock of an arr given to a pointer by assignment (only declarations lock it)
+- Lambdas: function types as map keys and set items ([decision]); the rest of spec 13.3.6 was built in 0.0.95alpha
+- Pointers (all five steps built, 0.0.137-0.0.141alpha; callbacks 0.0.159alpha): Root.Alignment values are not compile-time constants yet (array sizes, value parameters), cache is always 64 (no compiler option); *T to &*T in unsafe code ([decision] its form); a pointer to a local const that is not an integer literal; calls to unsafe functions are not restricted (only unsafe classes are); *arr<T> parameters; pointers to pointers given to C. Not built: pointers in fields, collections and tuples, pointers to objects, strings and fields of objects, a pointer to the item of a list node, the lock of an arr given to a pointer by assignment (only declarations lock it)
 - Alignment, volatile (volatile *T is parsed and refused); addr is built only as the opaque handle of spec 15.9 (no arithmetic, no printing)
 - 128/256-bit ints, r16/r128 (i128 exists only inside the compiler, for i64 with u64 calculations)
 - dec, and its parse

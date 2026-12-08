@@ -1,0 +1,1 @@
+promisesource_fire_field.df(9): error: fire gives 'kept', which stays here: the waiter owns what the promise gives, write fire(->x) to give it away or fire(x!) for a copy (spec 20.18.1)

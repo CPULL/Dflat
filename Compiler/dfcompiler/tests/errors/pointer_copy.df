@@ -1,0 +1,3 @@
+import Root
+arr<byte> b = "hey".toCStr()
+Console.log(string([addr]pointer.to(b)!))

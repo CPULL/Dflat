@@ -1,0 +1,1 @@
+defaultchain_subtrait_none.df(7): error: a constructor of the trait Named must call a constructor of Base (it has none without parameters): write : Base(...) after its parameters (spec 11.2)

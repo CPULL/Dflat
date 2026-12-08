@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.334alpha
+ compiler: 0.0.343alpha
  library: dfsh
  namespace: tests.dfsh
  runtime: arriter,ptrack,ptrarr,text
@@ -42,7 +42,7 @@ public fun u64 infoSurface(Info info) -> f_dfsh_infoSurface
 public fun i64 infoDevice(Info info) -> f_dfsh_infoDevice
 public fun ->arr<Item>, i32 allItems() -> f_dfsh_allItems error
 public fun ->arr<Item>, i32 someItems(u32 room) -> f_dfsh_someItems error
-public fun i64 sumDevices(arr<Device> devices) -> f_dfsh_sumDevices error
+public fun i64 sumDevices(arr<Device> devices) -> f_dfsh_sumDevices error reads 0
 public fun Device dfsh_device(i32 n) -> f_dfsh_dfx_dfsh_device
 public fun Device device(i32 n) -> f_dfsh_device
 public unsafe fun ->arr<pointer<u8>> names() -> f_dfsh_names error

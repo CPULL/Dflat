@@ -1,0 +1,12 @@
+import Root
+import Root.Tasks
+class Dog(string name) {
+  public fun string get_label() { return name }
+}
+class LateException(i32 minutes) : Exception { }
+fun main() {
+  PromiseSource<Dog> s = PromiseSource<Dog>()
+  LateException made = LateException("late", 3)
+  s.fail(made)
+  Console.log(made.message)
+}

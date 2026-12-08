@@ -1350,6 +1350,104 @@ static int64_t df_promise_value(uint64_t handle) {
   return value;
 }
 
+/* ---- PromiseSource (spec 20.18.1): it holds the reference of the operation of its promise, and fires it once. Its Dflat objects share
+   it (a clone is one more usage); the last one that ends without firing fails the promise with YouDidNotKeepYourPromiseException ---- */
+typedef struct df_psource {
+  int64_t refs;    /* the Dflat objects of the source; under df_sig_lock */
+  bool done;       /* fired or failed */
+  df_promise* p;
+} df_psource;
+
+static uint64_t df_psource_make(void) {
+  df_psource* s = (df_psource*)calloc(1, sizeof(df_psource));
+  if (!s) {
+    df_out_of_memory();
+  }
+  s->refs = 1;
+  s->p = df_promise_new();
+  s->p->refs = 2;   /* the operation (the fire or fail ends it) and the source (source.promise after the fire); each promise object adds one */
+  return (uint64_t)(uintptr_t)s;
+}
+
+/* a clone of the Dflat object: one more usage of the same source */
+static uint64_t df_psource_share(uint64_t handle) {
+  df_psource* s = (df_psource*)(uintptr_t)handle;
+  df_mutex_lock(&df_sig_lock);
+  s->refs++;
+  df_mutex_unlock(&df_sig_lock);
+  return handle;
+}
+
+/* source.promise: a promise object over the promise of the source */
+static uint64_t df_psource_promise(uint64_t handle) {
+  df_psource* s = (df_psource*)(uintptr_t)handle;
+  df_mutex_lock(&df_sig_lock);
+  s->p->refs++;
+  df_mutex_unlock(&df_sig_lock);
+  return (uint64_t)(uintptr_t)s->p;
+}
+
+/* the first fire or fail of the source: false when it fired already (YouCanPromiseOnlyOnceException) */
+static bool df_psource_claim(df_psource* s) {
+  df_mutex_lock(&df_sig_lock);
+  bool first = !s->done;
+  s->done = true;
+  df_mutex_unlock(&df_sig_lock);
+  return first;
+}
+
+/* source.fire(value): the promise keeps the value (it owns what the value holds) and fires */
+static bool df_psource_fire(uint64_t handle, const void* value, size_t size, void (*drop)(void*)) {
+  df_psource* s = (df_psource*)(uintptr_t)handle;
+  if (!df_psource_claim(s)) {
+    return false;
+  }
+  df_promise_put(s->p, value, size, drop);
+  return true;
+}
+
+/* source.fail(ex): the promise fires with the exception, which it owns */
+static bool df_psource_fail(uint64_t handle, df_exception* error) {
+  df_psource* s = (df_psource*)(uintptr_t)handle;
+  if (!df_psource_claim(s)) {
+    return false;
+  }
+  df_promise_fail(s->p, error);
+  return true;
+}
+
+/* a Dflat object of the source ends; the last one fails a promise that was never fired */
+static void df_psource_release(uint64_t handle) {
+  if (handle == 0) {
+    return;
+  }
+  df_psource* s = (df_psource*)(uintptr_t)handle;
+  df_mutex_lock(&df_sig_lock);
+  bool last = --s->refs == 0;
+  df_mutex_unlock(&df_sig_lock);
+  if (!last) {
+    return;
+  }
+  if (df_psource_claim(s)) {
+    const char* text = "The source of this promise ended without firing it";
+    df_promise_fail(s->p, df_new_exception(&df_desc_YouDidNotKeepYourPromiseException, text, strlen(text), "PromiseSource"));
+  }
+  df_mutex_lock(&df_sig_lock);
+  df_promise_unref(&s->p->sig);
+  df_mutex_unlock(&df_sig_lock);
+  free(s);
+}
+
+/* a source that was never handed out ends (the clone of a PromiseSource adopts another one): nobody holds its promise */
+static void df_psource_drop(uint64_t handle) {
+  df_psource* s = (df_psource*)(uintptr_t)handle;
+  df_mutex_lock(&df_sig_lock);
+  df_promise_unref(&s->p->sig);   /* the operation */
+  df_promise_unref(&s->p->sig);   /* the source */
+  df_mutex_unlock(&df_sig_lock);
+  free(s);
+}
+
 static int32_t df_signal_mode(uint64_t handle) {
   return ((df_signal*)(uintptr_t)handle)->mode;
 }

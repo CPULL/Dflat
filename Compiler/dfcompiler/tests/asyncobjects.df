@@ -1,5 +1,5 @@
-// promises of objects, arrays, tuples and collections (spec 20.18): the waiter gets a copy; what the method gives away (a new object,
-// ->x) moves to the waiter with no copy
+// promises of objects, arrays, tuples and collections (spec 20.18): the waiter owns what it receives; a new object or a local of the
+// method moves to it with no marker, a field of the task is given with ->x or copied with x!
 import Root
 import Root.Tasks
 
@@ -14,16 +14,16 @@ class Kennel {
     return Dog(name)
   }
   public fun promise<Dog> keeperAsync() {
-    return keeper
+    return keeper!
   }
   public fun promise<arr<i32>> numbersAsync(i32 n) {
     arr<i32> made = arr<i32>[n]
     for i in 0..n { made[i] = i * i }
-    return ->made
+    return made
   }
   public fun promise<vec<string>> namesAsync() {
     vec<string> names = ["a", "b", "c"]
-    return ->names
+    return names
   }
   public fun promise<(Dog, i32)> pairAsync() {
     return (Dog("Pair"), 2)

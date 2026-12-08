@@ -26,6 +26,9 @@ public sealed partial class CodeGen {
     var all = funs.Values.SelectMany(list => list)
       .Where(f => !f.IsCtor && !f.IsInit && !f.IsAbstract && !f.IsExtern && f.Node.Line < LibraryLine && !IsCountedType(f.Ret)
         && !f.Name.Split('.')[^1].StartsWith("get_") && f.Node.Children.Any(child => child.Kind == "Block")).ToList();
+    foreach (var f in all.Where(f => IsAsyncMethod(f) && !f.Gives.Contains(0) && (IsClass(f.Ret) || IsArr(f.Ret) || f.Ret == "string"))) {
+      f.Gives.Add(0);   // the waiter owns what an async method gives (spec 20.18); CheckAsyncResult refuses what the task keeps
+    }
     bool changed = true;
     while (changed) {
       changed = false;
@@ -146,8 +149,8 @@ public sealed partial class CodeGen {
     }
     state[f] = 1;
     bool? result = null;
-    if (f.IsCtor) {
-      result = true;
+    if (f.IsCtor || IsTaskRun(f) && IsClass(f.Ret)) {
+      result = true;   // taskRun(): the waiter owns what the task gives (spec 20.1)
     } else if (f.IsImported) {
       result = f.Gives.Contains(0);   // a function of a compiled library: its .dfi writes ->T on a result it gives (spec 15.8)
     } else if (IsClass(f.Ret) && f.Node.Children.Any(child => child.Kind == "Block")) {
@@ -217,9 +220,18 @@ public sealed partial class CodeGen {
         return CallMoves(e, state);
       case "Name":
         return locals.TryGetValue(e.Text!, out var declaration) && GuessOwnerInit(declaration.Children.FirstOrDefault(c => c.Kind is "Init" or "WeakInit"), state);
+      case "Member":
+        return GetterGives(e.Text!, state);   // x.name through fun ->T get_name(): a new object (source.promise, spec 20.18.1)
       default:
         return false;
     }
+  }
+
+  // every getter of this name gives its result (fun ->T get_name()); a field of the name is borrowed
+  bool GetterGives(string name, Dictionary<FunSig, int> state) {
+    var getters = funs.Values.SelectMany(list => list).Where(f => f.Name.EndsWith(".get_" + name)).ToList();
+    return getters.Count > 0 && getters.All(f => Classify(f, state))
+      && !classes.Values.Any(c => c.Fields.Any(field => field.Name == name));
   }
 
   // does a call give a new object (a constructor, or a function that returns objects that move)?
@@ -725,6 +737,9 @@ public sealed partial class CodeGen {
   // the uses of an array that keep it local: a[i] (not a view), a.member (not transformTo), the source of a for, an argument to a parameter
   // that keeps it local (ParamStaysLocal), and (for the owner, canReturn) return a, which moves it to the caller
   bool ArrayUsesStayLocal(Node node, Node? parent, Node? grand, int position, string name, bool canReturn, bool plain) {
+    if (node is { Kind: "WritableAddressOf", Children: [{ Kind: "Name" } pointed] } && pointed.Text == name && parent is { Kind: "Args" } && grand is { Kind: "Call" } && IsPointerToNode(grand)) {
+      return true;   // pointer.to(&a): a pointer never outlives the array it points into (spec 12.1)
+    }
     if (node is { Kind: "WritableAddressOf", Children: [{ Kind: "Name" } handed] } && handed.Text == name) {
       // f(&a) to a &arr<T> parameter: the function may replace the array, the variable still owns the one it ends with (spec 13.1); a
       // function of a compiled library too (its interface gives the parameter)
@@ -758,7 +773,7 @@ public sealed partial class CodeGen {
         // return a, or return a, n of several values: a moves out (a mixed local: its own array moves, a borrowed one is copied)
         { Kind: "Return" } => canReturn && (!borrowerPass || MixedBorrower(name)),
         { Kind: "Targets" } => canReturn && !borrowerPass && grand is { Kind: "MultiAssign" } && GivesOwnMultiValues(grand) && NoteReleased(name, true),   // a, n = f(): the old block is freed
-        { Kind: "Args" } => grand is { Kind: "Call" } && ArgumentStaysLocal(grand, position, plain),
+        { Kind: "Args" } => grand is { Kind: "Call" } && (IsPointerToNode(grand) || ArgumentStaysLocal(grand, position, plain)),   // pointer.to(a): the pointer never outlives a (spec 12.1)
         // a = [..]: the old block is freed; a = b: a borrows from now on. A borrower (borrowerPass) only changes what it borrows
         { Kind: "Assign", Text: "=" } when position == 0 => borrowerPass || canReturn && (GivesOwnArray(parent.Children[1])
           || mixedPass && !Mentions(parent.Children[1], name)) && NoteReleased(name),
@@ -784,6 +799,10 @@ public sealed partial class CodeGen {
     }
     return true;
   }
+
+  // pointer.to(x) (spec 12.1)
+  static bool IsPointerToNode(Node call) =>
+    call.Children[0] is { Kind: "Member", Text: "to" } member && member.Children[0] is { Kind: "Name", Text: "pointer" };
 
   // a call of a function of the standard library written in the runtime (Root.X.f, through an alias of Root)
   bool IsRuntimeCall(Node call) {
@@ -2171,6 +2190,17 @@ public sealed partial class CodeGen {
       moves = true;
     } else {
       moves = value.Fresh;
+    }
+    if (givingValue) {
+      return moves == true ? Adopted(value, at) : value;   // return! and return?: checked by CheckTaskGiveOwnership (spec 20.1)
+    }
+    if (moves == false && IsTaskRun(currentFun)) {
+      // return x of taskRun(): the task ends and the waiter owns the value; what the task does not give away is copied (spec 20.1)
+      if (NotClonableReason(ObjInfo(value.Type)) is string reason) {
+        throw Error($"taskRun() gives {Article(value.Type)} {DisplayName(value.Type)} it keeps, and the waiter gets a copy: {DisplayName(value.Type)} cannot be cloned, {reason}; write return ->x (spec 20.1)", at);
+      }
+      cloneUsed = true;
+      return Adopted(new Expr(CloneValue(value.Code, value.Type, at), value.Type, true), at);
     }
     if (currentFun.ReturnsOwned != moves) {
       throw Error(currentFun.ReturnsOwned

@@ -389,13 +389,8 @@ public sealed partial class CodeGen {
     if (IsClass(receiver.Type)) {
       return ObjectCall(receiver, name, args, scope, at);
     }
-    if (receiver.Type == "string1k" && name == "toCStr" && args.Count == 0) {
-      // the address of its own buffer, no copy: a string1k is a C char[1024] (spec 4.5); the receiver must be a place
-      return new Expr($"((void*)(({receiver.Code}).b))", "addr");
-    }
-    if (receiver.Type == "string1k?" && name == "toCStr" && args.Count == 0) {
-      // its own buffer, or a null addr when it is null (spec 4.5)
-      return new Expr($"(({receiver.Code}).has ? (void*)(({receiver.Code}).val.b) : NULL)", "addr");
+    if (receiver.Type == "string1k?" && name == "toCStr") {
+      receiver = new Expr(Convert(receiver, "string1k", at), "string1k");   // a null string1k? is "": its C string holds only the closing 0 (spec 4.5)
     }
     if (receiver.Type == "string1k" && Methods["string"].TryGetValue(name, out var stringOverloads)) {
       // every other string function works on the string it converts to (spec 4.5)
@@ -525,9 +520,13 @@ public sealed partial class CodeGen {
         .Replace("//OPEN-OBJECT", usesStreams ? IoOpenObject : ""));
     }
     // promise<T> (spec 20.18): with import Root.Tasks only, since only a wait takes a promise; readAsync and the async methods of a task
-    bool promises = TasksMode && !userTypes.Contains("promise") && (usesStreams || Mentions(program, node => node.Text == "promise"));
+    bool sources = TasksMode && !userTypes.Contains("PromiseSource") && Mentions(program, node => node.Text == "PromiseSource");   // spec 20.18.1
+    bool promises = TasksMode && !userTypes.Contains("promise") && (usesStreams || sources || Mentions(program, node => node.Text == "promise"));
     if (promises) {
       source.AppendLine(PromisePrelude);
+    }
+    if (sources) {
+      source.AppendLine(PromiseSourcePrelude);
     }
     if (usesStreams) {
       bool readAsync = promises;
@@ -578,6 +577,7 @@ public sealed partial class CodeGen {
     foreach (var child in library.Children.Where(child => child.Kind == "Enum" && child.Text != null)) {
       stdlibEnums.Add(child.Text!);   // StringEncoding, FileWriteMode ...: listed in the interface of a library (spec 15.8)
     }
+    stdlibNodes.UnionWith(library.Children);   // not the program's: --symbols leaves them out (CodeGen.Symbols.cs)
     program.Children.InsertRange(0, library.Children);
   }
 }

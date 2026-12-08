@@ -1,0 +1,77 @@
+// return! and return? (spec 20.1): basic values and strings are copied; an object, an array or a struct that owns parts moves when
+// nothing uses it after, else ->x gives it away and x! copies it; the plain return of taskRun() copies a field the task keeps
+import Root
+import Root.Tasks
+
+class Dog(string name) {
+  public fun string get_label() { return name }
+  public fun rename(string to) { name = to }
+} atEnd { Console.log($"end {name}") }
+
+struct Pair { i32 a, string b }
+
+class Maker {
+  Dog kept = Dog("Kept")
+  fun ->Dog taskRun() {
+    Dog local = Dog("Local")
+    return! local                  // not used after: moves
+    Dog other = Dog("Other")
+    return! ->other                // given away
+    return! kept!                  // a copy of the field
+    kept.rename("Kept2")
+    return! Dog("New")             // new
+    return kept                    // taskRun ends: the field is copied
+  }
+}
+
+class Numbers {
+  fun ->arr<i32> taskRun() {
+    arr<i32> a = [1, 2, 3]
+    return! a!
+    a[2] = 6
+    return! a                      // not used after: moves
+    arr<i32> b = [7, 8]
+    return b
+  }
+}
+
+class Pairs {
+  fun ->Pair taskRun() {
+    Pair p = Pair(1, "hello")
+    return! p
+    return? Pair(2, "two")
+    return Pair(3, "three")
+  }
+}
+
+class Ints {
+  fun i32 taskRun() {
+    i32 n = 32
+    return! n
+    n++
+    return! 32
+    return n
+  }
+}
+
+fun go() {
+  Task<Maker> t = Task(Maker).start()
+  for i in 0..5 {
+    Dog d = wait t timeout 5000
+    Console.log(d.label)
+  }
+  Task<Numbers> nt = Task(Numbers).start()
+  for i in 0..3 {
+    arr<i32> x = wait nt timeout 5000
+    Console.log(x)
+  }
+  Task<Pairs> pt = Task(Pairs).start()
+  Pair p1 = wait pt timeout 5000
+  Console.log(p1.b)
+  Task<Ints> it = Task(Ints).start()
+  for i in 0..3 {
+    i32 v = wait it timeout 5000
+    Console.log(v)
+  }
+}
+go()

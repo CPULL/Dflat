@@ -153,6 +153,8 @@ public sealed partial class CodeGen {
     ["IncompatibleTypeInGenericException"] = 72,   // spec 11.3.6.1: a set value read as a type its member does not convert to
     ["MissingWritableIteratorForCustomCollectionException"] = 73,   // spec 6.7: for &x on a custom collection whose iterator has no writableNext()
     ["WritingOnALockedBufferException"] = 74,   // stdlib 6.8.5, spec 20.18: an item written while an async read writes into the array
+    ["YouCanPromiseOnlyOnceException"] = 75,   // spec 20.18.1: a second fire or fail of a PromiseSource
+    ["YouDidNotKeepYourPromiseException"] = 76,   // spec 20.18.1: the PromiseSource of a promise ended without firing it
     ["DuplicateEventNameWithDataMismatchException"] = 69   // spec 20.4.3: an event name used with another struct
   };
 
@@ -585,6 +587,12 @@ public sealed partial class CodeGen {
   // the exception of a catch belongs to it and ends with it (spec 15.1): the variable cannot be stored, returned or moved out of the catch
   void CheckCatchVariableStays(Node node, string name) {
     bool IsVariable(Node n) => n.Kind == "Name" && n.Text == name;
+    if (node.Kind == "Call" && node.Children[0] is { Kind: "Member", Text: "fail" } && node.Children.Count > 1
+        && node.Children[1].Children is [{ Kind: "Gift" } gift] && IsVariable(gift.Children[0])) {
+      catchFailGifts.Add(gift);   // source.fail(->ex): the promise takes it (spec 15.1, 20.18.1); any other fail refuses it (the Gift)
+      CheckCatchVariableStays(node.Children[0], name);
+      return;
+    }
     bool escapes = node.Kind switch {
       "Return" => node.Children.Any(child => IsVariable(child)),
       "Decl" => node.Children.FirstOrDefault(child => child.Kind is "Init" or "WeakInit") is { } init && IsVariable(init.Children[0]),
@@ -699,6 +707,8 @@ public sealed partial class CodeGen {
       string variableType = CatchClass(catchNode)?.Name ?? "Exception";
       sb.Append($"{pad}  {CType(variableType)} {cname} = ({CType(variableType)}){caught};\n");
       catchScope.Vars[variable] = new VarInfo(variableType, cname, true);
+      catchCaughtVars[cname] = caught;   // fail(->ex) takes it from the catch (spec 15.1, 20.18.1)
+      catchBlocks[cname] = catchNode.Children.First(child => child.Kind == "Block");
       CheckCatchVariableStays(catchNode.Children.First(child => child.Kind == "Block"), variable);
     }
     sb.Append($"{pad}  df_err = NULL;\n");

@@ -1,0 +1,1248 @@
+// The declarations of a program, registered before any body is compiled: the first pass of the CodeGen of nativeCompiler.
+// A port of the registration of dfcompiler/CodeGen (CodeGen.Generate, up to the functions): the same symbols, the same errors and
+// warnings. nativecompiler --symbols prints them as dfcompiler --symbols does (CodeGen.Symbols.cs); compare.ps1 -Symbols checks the two.
+// Step 1a: enums, bitfields, aliases, structs and the signatures of the functions (top level and enum methods). A file that needs
+// more (classes, traits, generics, globals, handles, counted and weak values, pointers, the collections and the types of the standard
+// library ...) raises NotPortedException: compare.ps1 counts it apart.
+namespace dflat.compiler
+
+import Root
+
+// something the port does not do yet; the message says what
+public class NotPortedException : Exception {
+}
+
+// an integer value of an enum entry, as sign and size: enum values fit in 64 bits (dfcompiler keeps them as BigInteger)
+public struct EnumValue { bool neg, u64 mag }
+
+public class EnumSym(string name, i32 line) {
+  public string name
+  public i32 line
+  public string valueType = "i32"
+  public bool bitfield = false
+  public u64 mask = 0
+  public vec<string> entryNames = []
+  public vec<EnumValue> entryValues = []
+}
+
+public class FieldSym(string name, string type, i32 line) {
+  public string name
+  public string type
+  public i32 line
+}
+
+public class StructSym(string name, i32 line, uns index) {
+  public string name
+  public i32 line
+  public uns index   // its node: the child of the program
+  public vec<FieldSym> fields = []
+  public bool emitted = false
+  public bool emitting = false
+}
+
+public class ParamSym(string name, string type) {
+  public string name
+  public string type
+  public bool gift = false
+  public i32 ref = 0          // 2: &T name, a writable reference
+  public bool variadic = false
+  public bool hasDefault = false
+}
+
+public class FunSym(string name, string ret, i32 line) {
+  public string name
+  public string ret
+  public i32 line
+  public vec<ParamSym> params = []
+  public vec<i32> gives = []    // the results written ->T
+  public vec<i32> writes = []   // the results written &T
+}
+
+public class Symbols {
+  static hset<string> signedTypes = ["i8", "i16", "i32", "i64"]
+  static hset<string> unsignedTypes = ["u8", "u16", "u32", "u64"]
+  static hset<string> realTypes = ["r32", "r64"]
+  // the sets of types every program knows (dfcompiler PredefinedSets): a parameter of one of them makes a generic function
+  static hset<string> predefinedSets = ["Signed", "Unsigned", "Integers", "Reals", "Numeric", "Strings"]
+  // the types that dfcompiler refuses as a feature (TypeFeatures); map is a collection, not ported yet
+  static hset<string> typeFeatures = ["dfoot", "var", "i128", "i256", "u128", "u256", "r16", "r128", "dec"]
+  // the collections and the classes of the standard library: their types need the generic classes and the prelude (not ported yet)
+  static hset<string> libraryTypes = [
+    "vec", "list", "map", "bmap", "hmap", "set", "bset", "hset", "View", "pointer", "promise", "Task", "Thread", "Signal", "Token",
+    "Event", "Sender", "MailBox", "PostOffice", "MessageStream", "File", "FileStream", "Stream", "ConsoleStream", "Folder",
+    "StringIterator", "StringEncoding", "ConsoleColor", "ExecProcess", "RunResult", "DeleteOptions", "OverwriteOptions",
+    "FileSystemObjectsType", "FileWriteMode", "StreamReadWriteAccessMode", "StreamOpenMode", "StreamSeekOrigin", "Mutex", "Semaphore",
+    "Runnable", "Comparable", "Equatable", "Hashable", "Keyable", "Iterator", "IndexIterator", "Collection"
+  ]
+
+  public vec<EnumSym> enums = []
+  public vec<StructSym> structs = []
+  public vec<FunSym> funs = []
+  hmap<string, string> typeAliases = []   // alias name -> its type
+  hmap<string, string> nameAliases = []   // alias name -> the name it stands for (Root.IO)
+  public vec<string> warnings = []        // "(line): warning L1: ..." as dfcompiler keeps them
+
+  // ---------------------------------------------------------------- the program
+
+  // registers the declarations of the program in the order of dfcompiler: the names of the enums and structs, the aliases, the
+  // entries of the enums (and their methods), the fields of the structs, then the functions
+  public fun register(Node program) {
+    checkHeader(program)
+    checkLibraryCode(program)
+    checkPorted(program)
+    for statement in program.children {
+      checkIntLimits(statement)
+    }
+    for statement in program.children {
+      checkMutexDecls(statement)
+    }
+    for statement in program.children {
+      checkTrailingAtEnds(statement)
+      if lowersAtEnd(statement) then checkStatementWithAtEnd(statement)
+    }
+    for statement in program.children {
+      if statement.kind == "Enum" {
+        if findEnum(statement.text ?? "") >= 0 then throw SourceException("enum '" + (statement.text ?? "") + "' already defined", statement.line, 0)
+        enums.add(EnumSym(statement.text ?? "", statement.line))
+      }
+    }
+    for statement in program.children {
+      checkSizedDecls(statement)
+    }
+    uns index = 0
+    for statement in program.children {
+      if statement.kind == "Struct" {
+        string name = statement.text ?? ""
+        if findStruct(name) >= 0 || isKnownType(name) || name == "Exception" || predefinedSets.has(name) {
+          throw SourceException("the name '" + name + "' is already used by a type", statement.line, 0)
+        }
+        structs.add(StructSym(name, statement.line, index))
+      }
+      index++
+    }
+    for statement in program.children {
+      if statement.kind != "Struct" then checkNestedStructs(statement)
+    }
+    for statement in program.children {
+      if statement.kind == "Alias" then registerAlias(statement)
+    }
+    for statement in program.children {
+      if statement.kind == "Enum" then registerEnum(statement)
+    }
+    registerStructs(program)
+    for statement in program.children {
+      if statement.kind == "Semaphore" then throw SourceException("a semaphore is part of Root.Tasks: it needs import Root.Tasks (spec 20.0, 20.14)", statement.line, 0)
+    }
+    for statement in program.children {
+      if statement.kind == "Fun" then registerFun(statement, "")
+    }
+  }
+
+  // what step 1a does not register yet, before anything is checked (dfcompiler would check it in its own order)
+  fun checkPorted(Node program) {
+    for statement in program.children {
+      string k = statement.kind
+      if k == "Class" || k == "Trait" then throw NotPortedException("classes and traits")
+      if k == "GenericSet" then throw NotPortedException("sets")
+      if k == "Handle" then throw NotPortedException("handles")
+      if k == "NamespaceLocal" || k == "FunVar" then throw NotPortedException(k)
+      if k == "Import" {
+        string what = statement.text ?? ""
+        if what != "Root" && what != "Root.IO" && what != "Root.Math" then throw NotPortedException("import " + what)
+      }
+      if k == "Decl" {
+        if statement.hasKind("Mods") {
+          for child in statement.children {
+            if child.kind == "Mods" && (child.text ?? "").indexOf("global") >= 0 then throw NotPortedException("globals")
+          }
+        }
+      }
+      if k == "Fun" {
+        for child in statement.children {
+          if child.kind == "GenericParams" || child.kind == "Where" then throw NotPortedException("generic functions")
+          if child.kind == "Native" || child.kind == "Imported" || child.kind == "CVariadicForward" then throw NotPortedException("natives")
+          if child.kind == "Mods" && (child.text ?? "").indexOf("extern") >= 0 then throw NotPortedException("extern functions")
+          if child.kind == "Params" {
+            for p in child.children {
+              if p.children.len > 0 && p.children[0].kind == "Type" && p.children[0].children.len == 0 && predefinedSets.has(p.children[0].text ?? "") {
+                throw NotPortedException("generic functions")
+              }
+            }
+          }
+        }
+      }
+      if k == "Struct" {
+        for child in statement.children {
+          if child.kind == "GenericParams" then throw NotPortedException("generic structs")
+          if child.kind == "Layout" then throw NotPortedException("struct layouts")
+          if child.kind == "Fun" then throw NotPortedException("struct methods")
+          if child.kind == "FieldGroup" then throw NotPortedException("field groups")
+          if child.kind == "Field" && child.hasKind("Size") then throw NotPortedException("buffers")
+        }
+      }
+      if k == "Enum" {
+        for child in statement.children {
+          if child.kind == "ValueType" && child.children[0].kind != "Type" then throw NotPortedException("enum value types")
+        }
+      }
+    }
+    // a name of the standard library without its import is an error of the namespace pass (dfcompiler Namespaces.StdlibNamespace),
+    // which is not ported: a file that may have one is not compared
+    bool rootImported = false
+    bool ioImported = false
+    bool mathImported = false
+    hset<string> declared = []
+    for statement in program.children {
+      string what = statement.text ?? ""
+      if statement.kind == "Import" {
+        if what == "Root" then rootImported = true
+        if what == "Root.IO" then ioImported = true
+        if what == "Root.Math" then mathImported = true
+      } else if what != "" {
+        declared.add(what)
+      }
+    }
+    if !rootImported || !ioImported {
+      for statement in program.children {
+        checkStdlibNames(statement, rootImported, ioImported, mathImported, declared)
+      }
+    }
+  }
+
+  // the names directly inside Root, and inside Root.IO (dfcompiler CodeGen.StdlibPaths)
+  static hset<string> rootNames = ["Alignment", "Console", "Exception", "ExecProcess", "IO", "Math", "Math32", "Random", "Tasks", "Text", "Time", "exit", "getArgs"]
+  static hset<string> ioNames = [
+    "File", "Folder", "Stream", "FileStream", "ConsoleStream", "TextStream", "DeleteOptions", "OverwriteOptions", "FileSystemObjectsType",
+    "FileWriteMode", "StreamReadWriteAccessMode", "StreamOpenMode", "StreamSeekOrigin", "getCurrentDir", "setCurrentDir", "getFullPath",
+    "getRelativePath"
+  ]
+
+  fun checkStdlibNames(@Node node, bool rootImported, bool ioImported, bool mathImported, hset<string> declared) {
+    if node.kind == "Name" || node.kind == "Type" {
+      string first = node.text ?? ""
+      i64 dot = first.indexOf('.')
+      if dot >= 0 then first = first.substr(0, (uns)dot)
+      if !declared.has(first) {
+        if !rootImported && rootNames.has(first) && !(first == "Math" && mathImported) then throw NotPortedException("the names of the standard library (the namespace pass)")
+        if !ioImported && ioNames.has(first) then throw NotPortedException("the names of the standard library (the namespace pass)")
+      }
+    }
+    for child in node.children {
+      checkStdlibNames(child, rootImported, ioImported, mathImported, declared)
+    }
+  }
+
+  // a struct is declared at the top level of a file: none inside this statement
+  fun checkNestedStructs(@Node node) {
+    for child in node.children {
+      if child.kind == "Struct" then throw SourceException("a struct is declared at namespace level, not inside a class, a function or a block: types are never nested (spec 11.1)", child.line, 0)
+      checkNestedStructs(child)
+    }
+  }
+
+  // ---------------------------------------------------------------- before the registration (dfcompiler loader and Generate)
+
+  // the header of the file (dfcompiler Sources.ApplyFileHeader, spec 16.2): the imports and unsafe come before the first line of code
+  fun checkHeader(Node program) {
+    bool code = false
+    for statement in program.children {
+      string k = statement.kind
+      if k != "Namespace" && k != "NamespaceLocal" && k != "Import" && k != "ImportGroup" && k != "ImportLib" && k != "FileUnsafe" {
+        code = true
+      } else if code && k != "Namespace" && k != "NamespaceLocal" {
+        string what = "import"
+        if k == "FileUnsafe" {
+          what = "unsafe"
+        } else if k == "ImportLib" {
+          what = "import lib"
+        }
+        throw SourceException(what + " goes in the header of the file, after namespace and before the first line of code (spec 16.2)", statement.line, 0)
+      }
+    }
+    for statement in program.children {
+      checkNestedUnsafe(statement)
+    }
+  }
+
+  fun checkNestedUnsafe(@Node node) {
+    for child in node.children {
+      if child.kind == "FileUnsafe" then throw SourceException("unsafe alone on a line goes in the header of the file (spec 16.2); a block is unsafe { ... }", child.line, 0)
+      checkNestedUnsafe(child)
+    }
+  }
+
+  // atLibStart and atLibEnd are written only in the lib.df of a library (dfcompiler SourceLoader, spec 15.8): never in one file
+  fun checkLibraryCode(Node program) {
+    for statement in program.children {
+      if statement.kind == "AtLibStart" then throw SourceException("atLibStart is the startup code of a library: it is written only in lib.df (spec 15.8)", statement.line, 0)
+      if statement.kind == "AtLibEnd" then throw SourceException("atLibEnd is the end code of a library: it is written only in lib.df (spec 15.8)", statement.line, 0)
+    }
+  }
+
+  // MIN and MAX are constants of the integer types (dfcompiler LowerIntegerLimits, spec 2.1)
+  fun checkIntLimits(@Node node) {
+    for child in node.children {
+      string what = child.text ?? ""
+      if child.kind == "Member" && (what == "MIN" || what == "MAX") && child.children.len == 1 && child.children[0].kind == "Name" {
+        string written = child.children[0].text ?? ""
+        if written == "r32" || written == "r64" || written == "real" || written == "bool" || written == "char" || written == "string" {
+          throw SourceException(what + " is a constant of the integer types, not of " + written + " (spec 2.1)", child.line, 0)
+        }
+      }
+      checkIntLimits(child)
+    }
+  }
+
+  // is word one of the modifiers of the declaration (its Mods: "const mutex")?
+  static fun bool hasMod(@Node decl, string word) {
+    for child in decl.children {
+      if child.kind == "Mods" {
+        for w in (child.text ?? "").split(" ") {
+          if w == word then return true
+        }
+        return false
+      }
+    }
+    return false
+  }
+
+  // a mutex needs Root.Tasks; a timeout in a declaration is for a mutex (dfcompiler LowerMutexDecls, spec 20.13). With import Root.Tasks
+  // the file is not ported, so a mutex here is always an error
+  fun checkMutexDecls(@Node node) {
+    for child in node.children {
+      checkMutexDecls(child)
+    }
+    if node.kind != "Decl" then return
+    if hasMod(node, "mutex") then throw SourceException("a mutex is part of Root.Tasks: it needs import Root.Tasks (spec 20.0, 20.13)", node.line, 0)
+    for child in node.children {
+      if child.kind == "Timeout" then throw SourceException("a timeout in a declaration is for a mutex: mutex i32 counter = 0 timeout 1000 (spec 20.13)", child.line, 0)
+    }
+  }
+
+  // ---- S atEnd { B } (dfcompiler LowerTrailingAtEnds, spec 14.2 form 3): the locals of S that B uses are declared before S, so a name
+  // declared twice in S has one type. Only the checks: nativeCompiler lowers nothing yet
+
+  static hset<string> ownTrailingAtEnd = ["Fun", "Class", "Constructor", "Trait", "Struct", "Lambda"]
+  static hset<string> typeNodeKinds = ["Type", "ResolvedType", "Nullable", "TupleType", "FunType", "Pointer", "WritablePointer", "Volatile", "Specific"]
+  hset<string> atEndUsed = []
+  hmap<string, string> atEndDeclared = []   // name -> the shape of its type and markers
+
+  static fun bool isTrailingAtEnd(@Node part) {
+    return part.kind == "AtEnd" && (part.text ?? "") == "trailing"
+  }
+
+  // a statement of form 3: not a function, class ... (forms 2, 4, 5) and not an atEnd or a catch itself
+  static fun bool lowersAtEnd(@Node statement) {
+    string k = statement.kind
+    if ownTrailingAtEnd.has(k) || k == "AtEnd" || k == "AtEndOf" || k == "Catch" then return false
+    for part in statement.children {
+      if isTrailingAtEnd(part) then return true
+    }
+    return false
+  }
+
+  fun checkTrailingAtEnds(@Node node) {
+    for child in node.children {
+      checkTrailingAtEnds(child)
+      if lowersAtEnd(child) then checkStatementWithAtEnd(child)
+    }
+  }
+
+  fun checkStatementWithAtEnd(@Node statement) {
+    atEndUsed = []
+    atEndDeclared = []
+    for part in statement.children {
+      if isTrailingAtEnd(part) then collectNames(part)
+    }
+    for part in statement.children {
+      if !isTrailingAtEnd(part) then visitAtEndDecls(part, statement.kind, "")
+    }
+  }
+
+  fun collectNames(@Node node) {
+    if node.kind == "Name" then atEndUsed.add(node.text ?? "")
+    for child in node.children {
+      collectNames(child)
+    }
+  }
+
+  // node is a child of a node of kind parentKind, itself a child of one of kind holderKind
+  fun visitAtEndDecls(@Node node, string parentKind, string holderKind) {
+    if ownTrailingAtEnd.has(node.kind) then return
+    if node.kind == "Decl" && node.text != null && atEndUsed.has(node.text ?? "") && parentKind != "Params" {
+      bool target = parentKind == "Targets"
+      checkHoisted(node, target, target && holderKind == "MultiAssign")
+      return
+    }
+    for child in node.children {
+      visitAtEndDecls(child, node.kind, parentKind)
+    }
+  }
+
+  static fun ->string shape(@Node n) {
+    string s = n.kind + ":" + (n.text ?? "") + "("
+    bool first = true
+    for child in n.children {
+      if !first then s += ","
+      s += shape(child)
+      first = false
+    }
+    return s + ")"
+  }
+
+  fun checkHoisted(@Node decl, bool target, bool multi) {
+    string name = decl.text ?? ""
+    bool typed = false
+    bool isVar = false
+    for child in decl.children {
+      if !typed && typeNodeKinds.has(child.kind) {
+        typed = true
+        isVar = child.kind == "Type" && (child.text ?? "") == "var"
+      }
+    }
+    bool noValue = !decl.hasKind("Init")
+    if target then noValue = !multi
+    if !typed || isVar && noValue {
+      string how = "without a value"
+      if target then how = "among several targets"
+      throw SourceException("feature not supported: '" + name + "' is used by the atEnd of its statement and declared with var " + how + ": write its type (14.2)", decl.line, 0)
+    }
+    if decl.hasKind("AtEndOf") || decl.hasKind("Size") {
+      throw SourceException("feature not supported: '" + name + "' is used by the atEnd of its statement and has its own atEnd or a size (14.2)", decl.line, 0)
+    }
+    if hasMod(decl, "const") then throw SourceException("feature not supported: the const '" + name + "' used by the atEnd of its statement (14.2)", decl.line, 0)
+    if decl.hasKind("ReadWrite") then throw NotPortedException("counted and weak types")
+    string written = ""
+    for child in decl.children {
+      if child.kind != "Init" && child.kind != "WeakInit" && child.kind != "Mods" {
+        if written != "" then written += " "
+        written += shape(child)
+      }
+    }
+    if isVar then written = "var"
+    if atEndDeclared.hasKey(name) {
+      if atEndDeclared[name] != written then throw SourceException("'" + name + "' is declared with two types in a statement that has an atEnd (spec 14.2)", decl.line, 0)
+    } else {
+      atEndDeclared[name] = written
+    }
+  }
+
+  // ---- T<..>[n] name (dfcompiler RewriteSizedArrays, spec 6.3): arr, vec, hmap and hset take a size; set, list and map do not
+
+  static fun uns childAt(@Node node, string kind) {
+    uns i = 0
+    for child in node.children {
+      if child.kind == kind then return i
+      i++
+    }
+    return i
+  }
+
+  fun checkSizedDecls(@Node node) {
+    for child in node.children {
+      checkSizedDecls(child)
+    }
+    if node.kind != "Decl" then return
+    uns sizeAt = childAt(node, "Size")
+    uns typeAt = childAt(node, "Type")
+    if sizeAt == node.children.len || typeAt == node.children.len then return
+    string t = node.children[typeAt].text ?? ""
+    if t == "set" || t == "bset" then throw SourceException("a set has no capacity: the form set<T>[n] name does not apply (spec 6.3); hset<T>[n] has one", node.line, 0)
+    if t == "list" then throw SourceException("a list has no capacity: the form list<T>[n] name does not apply (spec 6.3); vec<T>[n] has one", node.line, 0)
+    if t == "map" then throw SourceException("a map has no capacity: the form map<K, V>[n] name does not apply (spec 6.3); hmap<K, V>[n] has one", node.line, 0)
+    uns args = node.children[typeAt].children.len
+    bool collection = (t == "vec" || t == "hset") && args == 1 || t == "hmap" && args == 2
+    if !collection && !(t == "arr" && args == 1) then return
+    uns initAt = childAt(node, "Init")
+    bool empty = initAt == node.children.len
+    if !empty {
+      empty = node.children[initAt].children[0].kind == "List" && node.children[initAt].children[0].children.len == 0
+    }
+    if collection {
+      string items = "T"
+      if t == "hmap" then items = "K, V"
+      if !empty then throw SourceException(t + "<" + items + ">[n] name is an empty " + t + " with capacity n: it takes nothing or []", node.line, 0)
+      return
+    }
+    if empty then return
+    bool known = false
+    EnumValue declared = EnumValue(false, 0)
+    for size in node.children[sizeAt].children {
+      known, declared = intLiteral(size)
+      break
+    }
+    if node.children[initAt].children[0].kind == "List" {
+      uns count = node.children[initAt].children[0].children.len
+      if known && (declared.neg || declared.mag != (u64)count) {
+        throw SourceException("arr<T>[" + showValue(declared) + "] " + (node.text ?? "") + " has a literal of " + count + " items: the sizes must be the same", node.line, 0)
+      }
+      return
+    }
+    if node.children[initAt].children[0].kind == "Index" && node.children[initAt].children[0].children.len == 2 && node.children[initAt].children[0].children[0].kind == "GenericRef" {
+      bool otherKnown = false
+      EnumValue other = EnumValue(false, 0)
+      for part in node.children[initAt].children[0].children {
+        otherKnown, other = intLiteral(part)
+      }
+      if known && otherKnown && (declared.neg != other.neg || declared.mag != other.mag) {
+        throw SourceException("the size on the declaration (" + showValue(declared) + ") and the size of arr<T>[" + showValue(other) + "] are different", node.line, 0)
+      }
+      return
+    }
+    throw SourceException("arr<T>[n] name takes nothing, [], a literal of n items or arr<T>[n]", node.line, 0)
+  }
+
+  // ---------------------------------------------------------------- lookups
+
+  unrestricted fun i32 findEnum(string name) {
+    for i in 0..enums.len {
+      if enums[i].name == name then return (i32)i
+    }
+    return -1
+  }
+
+  unrestricted fun i32 findStruct(string name) {
+    for i in 0..structs.len {
+      if structs[i].name == name then return (i32)i
+    }
+    return -1
+  }
+
+  static fun bool isInt(string t) {
+    return signedTypes.has(t) || unsignedTypes.has(t)
+  }
+
+  static fun bool isNumeric(string t) {
+    return isInt(t) || realTypes.has(t)
+  }
+
+  static fun bool isTimeType(string t) {
+    return t == "date" || t == "time" || t == "clock" || t == "lapse"
+  }
+
+  unrestricted fun bool isEnum(string t) {
+    return findEnum(t) >= 0
+  }
+
+  unrestricted fun bool isStruct(string t) {
+    return findStruct(t) >= 0
+  }
+
+  unrestricted fun bool isKnownType(string t) {
+    return isNumeric(t) || t == "bool" || t == "char" || t == "string" || t == "string1k" || t == "byte" || t == "uns" || t == "int" ||
+      t == "real" || isTimeType(t) || t == "Exception" || t == "addr" || isEnum(t) || isStruct(t)
+  }
+
+  // the native sizes of the host x64 (dfcompiler Normalize, nativeInt 64)
+  static fun ->string normalize(string t) {
+    if t == "byte" then return "u8"
+    if t == "uns" then return "u64"
+    if t == "int" then return "i64"
+    if t == "real" then return "r64"
+    return t
+  }
+
+  static fun bool isNullable(string t) {
+    return t.endsWith("?")
+  }
+
+  static fun ->string baseOf(string t) {
+    if isNullable(t) then return t.substr(0, t.len - 1)
+    return t
+  }
+
+  static fun bool isTuple(string t) {
+    return t.startsWith("(") && t.endsWith(")")
+  }
+
+  static fun bool isMulti(string t) {
+    return t.startsWith("*")
+  }
+
+  static fun bool isArr(string t) {
+    return t.startsWith("arr<")
+  }
+
+  static fun bool isFunType(string t) {
+    return t.startsWith("fun(")
+  }
+
+  // ---------------------------------------------------------------- tuple types as text: "(i32 id,string name)"
+
+  // the parts of a tuple type: their types and their names ("" for none); also accepts "*(...)"
+  static fun ->vec<string> tupleTypes(string tupleType) {
+    vec<string> types = []
+    for part in tupleParts(tupleType) {
+      types.add(partType(part))
+    }
+    return types
+  }
+
+  static fun ->vec<string> tupleNames(string tupleType) {
+    vec<string> names = []
+    for part in tupleParts(tupleType) {
+      names.add(partName(part))
+    }
+    return names
+  }
+
+  static fun ->vec<string> tupleParts(string tupleType) {
+    string t = tupleType
+    if t.startsWith("*") then t = t.substr(1, t.len - 1)
+    string inner = t.substr(1, t.len - 2)
+    vec<string> parts = []
+    i32 depth = 0
+    uns start = 0
+    uns i = 0
+    for c in inner {
+      if c == '(' {
+        depth++
+      } else if c == ')' {
+        depth--
+      } else if c == ',' && depth == 0 {
+        parts.add(inner.substr(start, i - start))
+        start = i + 1
+      }
+      i++
+    }
+    parts.add(inner.substr(start, inner.len - start))
+    return parts
+  }
+
+  // the index of the space between the type and the name of a part, outside parentheses; -1 when it has no name
+  static fun i64 nameSplit(string part) {
+    i64 split = -1
+    i32 depth = 0
+    i64 i = 0
+    for c in part {
+      if c == '(' {
+        depth++
+      } else if c == ')' {
+        depth--
+      } else if c == ' ' && depth == 0 {
+        split = i
+      }
+      i++
+    }
+    return split
+  }
+
+  static fun ->string partType(string part) {
+    i64 split = nameSplit(part)
+    if split < 0 then return part
+    return part.substr(0, (uns)split)
+  }
+
+  static fun ->string partName(string part) {
+    i64 split = nameSplit(part)
+    if split < 0 then return ""
+    return part.substr((uns)split + 1, part.len - (uns)split - 1)
+  }
+
+  static fun ->string makeTuple(vec<string> types, vec<string> names) {
+    string out = "("
+    for i in 0..types.len {
+      if i > 0 then out += ","
+      out += types[i]
+      if names[i] != "" then out += " " + names[i]
+    }
+    return out + ")"
+  }
+
+  // ---------------------------------------------------------------- types (dfcompiler ResolveType)
+
+  public fun ->string resolveType(@Node n) {
+    string k = n.kind
+    if k == "Nullable" {
+      string inner = resolveType(n.children[0])
+      if inner == "string" then return "string?"   // null is not "" (spec 7.1)
+      if isTimeType(inner) then throw SourceException(inner + " is already nullable; '" + inner + "?' is not allowed", n.line, 0)
+      if isArr(inner) then throw SourceException("collections are already nullable; 'arr<T>?' is not allowed", n.line, 0)
+      if isStruct(inner) then throw SourceException("a struct is never nullable; '" + inner + "?' is not allowed (spec 11.1.5)", n.line, 0)
+      if isNullable(inner) then throw SourceException("'" + inner + "' is already nullable", n.line, 0)
+      return inner + "?"
+    }
+    if k == "TupleType" {
+      vec<string> types = []
+      vec<string> names = []
+      for field in n.children {
+        string name = field.text ?? ""
+        if name != "" && names.indexOf(name) < names.len then throw SourceException("duplicate tuple field '" + name + "'", field.line, 0)
+        types.add(resolveType(field.children[0]))
+        names.add(name)
+      }
+      return makeTuple(types, names)
+    }
+    if k == "FunType" then return resolveFunType(n)
+    if k == "Type" then return resolveNamedType(n)
+    if k == "Pointer" || k == "WritablePointer" then throw NotPortedException("pointers")
+    if k == "CountedType" || k == "WeakType" || k == "LendType" then throw NotPortedException("counted and weak types")
+    throw NotPortedException("the type " + k)
+  }
+
+  fun ->string resolveNamedType(@Node n) {
+    string t = n.text ?? ""
+    if t.indexOf('.') >= 0 then throw NotPortedException("qualified type names")
+    if libraryTypes.has(t) then throw NotPortedException("the types of the standard library")
+    if typeFeatures.has(t) {
+      string feature = t
+      if t == "dfoot" then feature = "Collections"
+      throw SourceException("feature not supported: " + feature, n.line, 0)
+    }
+    if t == "arr" {
+      if n.children.len != 1 then throw SourceException("arr needs one element type: arr<T>", n.line, 0)
+      string ek = n.children[0].kind
+      if ek == "Pointer" || ek == "WritablePointer" then throw NotPortedException("pointers")
+      string element = resolveType(n.children[0])
+      if isMulti(element) then throw SourceException("an array cannot hold multiple values", n.line, 0)
+      return "arr<" + element + ">"
+    }
+    if predefinedSets.has(t) then throw NotPortedException("sets")
+    if n.children.len > 0 then throw SourceException("'" + t + "' is not generic", n.line, 0)
+    if typeAliases.hasKey(t) then return typeAliases[t]
+    if !isKnownType(t) {
+      // a name that starts with a capital may be a class of the standard library that is not listed here: not ported, not unknown
+      throw SourceException("unknown type '" + t + "'", n.line, 0)
+    }
+    return normalize(t)
+  }
+
+  // fun i32(string, &i32): "fun(i32)(string,&i32)" (spec 13.3.2)
+  fun ->string resolveFunType(@Node n) {
+    string ret = "void"
+    for child in n.children {
+      if child.kind == "Returns" then ret = resolveType(child.children[0])
+    }
+    string out = "fun(" + ret + ")("
+    bool first = true
+    for child in n.children {
+      if child.kind == "ParamTypes" {
+        for p in child.children {
+          if !first then out += ","
+          first = false
+          out += paramTypeText(p)
+        }
+      }
+    }
+    return out + ")"
+  }
+
+  // a parameter of a function type with its mode: T, &T, ->T (spec 13.3.2)
+  fun ->string paramTypeText(@Node typeNode) {
+    if typeNode.kind != "ModeType" then return resolveType(typeNode)
+    string type = resolveType(typeNode.children[0])
+    string mode = typeNode.text ?? ""
+    if mode == "@" || mode == "&@" || mode == "%" || mode == "&%" then throw NotPortedException("counted and weak types")
+    if mode == "->" {
+      if type == "string" || isArr(type) || structHoldsObjects(type) then return "->" + type
+      return type   // ->i32: a basic value is a copy anyway (spec 13.1.1)
+    }
+    return "&" + type
+  }
+
+  // ---------------------------------------------------------------- what a struct holds (dfcompiler CodeGen.StructObjects.cs)
+
+  unrestricted fun bool isPlainValueType(string t) {
+    return isNumeric(t) || t == "bool" || t == "char" || isTimeType(t) || t == "addr" || t == "string1k" || isEnum(t)
+  }
+
+  unrestricted fun bool plainTupleField(string t) {
+    for part in tupleTypes(t) {
+      if !(isPlainValueType(part) || isNullable(part) && isPlainValueType(baseOf(part)) || isTuple(part) && plainTupleField(part)) then return false
+    }
+    return true
+  }
+
+  // a tuple field that owns strings, arrays or function values: cloned and ended with the struct (spec 11.1.5.3)
+  unrestricted fun bool owningTupleField(string t) {
+    if !isTuple(t) || plainTupleField(t) then return false
+    for part in tupleTypes(t) {
+      bool ok = isPlainValueType(part) || isNullable(part) && isPlainValueType(baseOf(part)) || part == "string" || part == "string?" ||
+        isFunType(part) || isArr(part) || isTuple(part) && (plainTupleField(part) || owningTupleField(part))
+      if !ok then return false
+    }
+    return true
+  }
+
+  unrestricted fun bool isOwningFieldType(string t) {
+    return t == "string" || t == "string?" || isFunType(t) || owningTupleField(t)
+  }
+
+  unrestricted fun bool structHoldsObjects(string t) {
+    i32 index = findStruct(t)
+    if index < 0 then return false
+    for field in structs[(uns)index].fields {
+      if isOwningFieldType(field.type) || structHoldsObjects(field.type) then return true
+    }
+    return false
+  }
+
+  // ---------------------------------------------------------------- aliases (spec 16)
+
+  fun registerAlias(@Node a) {
+    @Node target = a.children[0]
+    if target.kind == "FunType" then throw NotPortedException("aliases of function types")
+    if target.kind != "Type" || target.children.len > 0 {
+      if target.kind == "Type" && libraryTypes.has(target.text ?? "") then throw NotPortedException("the types of the standard library")
+      throw SourceException("alias target must be a plain name or type", a.line, 0)
+    }
+    string t = target.text ?? ""
+    if libraryTypes.has(t) then throw NotPortedException("the types of the standard library")
+    if isKnownType(t) {
+      typeAliases[a.text ?? ""] = normalize(t)
+    } else {
+      nameAliases[a.text ?? ""] = t
+    }
+  }
+
+  // ---------------------------------------------------------------- enums and bitfields (spec 3.1, 3.1.1)
+
+  fun registerEnum(@Node node) {
+    uns at = (uns)findEnum(node.text ?? "")
+    for child in node.children {
+      if child.kind == "Bitfield" {
+        registerBitfield(node, at, child.text ?? "")
+        return
+      }
+    }
+    &EnumSym info = enums[at]
+    for child in node.children {
+      if child.kind == "ValueType" {
+        string valueType = enumValueType(child.children[0], node.line)
+        if !isInt(valueType) then throw SourceException("enum values must be integers for now, not " + valueType, node.line, 0)
+        info.valueType = valueType
+      }
+    }
+    EnumValue next = EnumValue(false, 0)
+    for entry in node.children {
+      if entry.kind != "Entry" then continue
+      string entryName = entry.text ?? ""
+      if info.entryNames.indexOf(entryName) < info.entryNames.len then throw SourceException("duplicate entry '" + entryName + "' in enum '" + info.name + "'", entry.line, 0)
+      EnumValue value = next
+      if entry.children.len > 0 then value = entryValue(entry.children[0], info)
+      if !fits(value, info.valueType) then throw SourceException(showValue(value) + " doesn't fit in " + info.valueType, entry.line, 0)
+      info.entryNames.add(entryName)
+      info.entryValues.add(value)
+      next = plusOne(value, entry.line)
+    }
+    if info.entryNames.len == 0 then throw SourceException("enum '" + info.name + "' needs at least one entry", node.line, 0)
+    for method in node.children {
+      if method.kind == "Fun" then registerFun(method, info.name)
+    }
+  }
+
+  // the value type of an enum: a type that cannot be resolved is reported as not supported
+  fun ->string enumValueType(@Node typeNode, i32 enumLine) {
+    return resolveType(typeNode)
+    catch SourceException {
+      string shown = typeNode.text ?? typeNode.kind
+      if typeNode.children.len > 0 then shown += "<...>"
+      throw SourceException("enum value type '" + shown + "' is not supported yet (struct values need classes)", enumLine, 0)
+    }
+  }
+
+  // bitfield32 Name { Flag: bitPosition, ... }: NONE (0) and ALL (every defined bit) exist on every bitfield
+  fun registerBitfield(@Node node, uns at, string keyword) {
+    &EnumSym info = enums[at]
+    i32 bits = 0
+    if !i32.tryParse(keyword.substr(8, keyword.len - 8), &bits) then throw NotPortedException("bitfield " + keyword)
+    info.bitfield = true
+    info.valueType = "u" + bits
+    info.entryNames.add("NONE")
+    info.entryValues.add(EnumValue(false, 0))
+    vec<string> usedBy = []
+    for i in 0..bits {
+      usedBy.add("")
+    }
+    for entry in node.children {
+      if entry.kind != "Entry" then continue
+      string name = entry.text ?? ""
+      if name == "NONE" || name == "ALL" then throw SourceException("'" + name + "' exists on every bitfield: it cannot be declared", entry.line, 0)
+      if info.entryNames.indexOf(name) < info.entryNames.len then throw SourceException("duplicate flag '" + name + "' in bitfield '" + info.name + "'", entry.line, 0)
+      bool literal = false
+      EnumValue position = EnumValue(false, 0)
+      if entry.children.len > 0 {
+        literal, position = intLiteral(entry.children[0])
+      }
+      if !literal then throw SourceException("flag '" + name + "' needs its bit position: " + name + ": 0", entry.line, 0)
+      if position.neg || position.mag >= (u64)bits {
+        throw SourceException("bit position " + showValue(position) + " is outside " + keyword + " (0 to " + (bits - 1) + ")", entry.line, 0)
+      }
+      uns slot = (uns)position.mag
+      if usedBy[slot] != "" then throw SourceException("flags '" + usedBy[slot] + "' and '" + name + "' use the same bit", entry.line, 0)
+      usedBy[slot] = name
+      u64 value = (u64)1 << position.mag
+      info.mask = info.mask | value
+      info.entryNames.add(name)
+      info.entryValues.add(EnumValue(false, value))
+    }
+    if info.entryNames.len == 1 then throw SourceException("bitfield '" + info.name + "' needs at least one flag", node.line, 0)
+    if node.hasKind("Fun") then throw SourceException("a bitfield cannot have functions", node.line, 0)
+    info.entryNames.add("ALL")
+    info.entryValues.add(EnumValue(false, info.mask))
+  }
+
+  // an integer literal, or another entry (an alias)
+  fun EnumValue entryValue(@Node valueNode, EnumSym info) {
+    bool literal, EnumValue value = intLiteral(valueNode)
+    if literal then return value
+    if valueNode.kind == "Name" {
+      uns index = info.entryNames.indexOf(valueNode.text ?? "")
+      if index >= info.entryNames.len then throw SourceException("unknown entry '" + (valueNode.text ?? "") + "' in enum '" + info.name + "'", valueNode.line, 0)
+      return info.entryValues[index]
+    }
+    throw SourceException("enum values must be integer literals or another entry for now", valueNode.line, 0)
+  }
+
+  // the value of an integer literal node (decimal, hex, binary, negated, in parentheses); false when the node is not one
+  static fun bool, EnumValue intLiteral(@Node node) {
+    if node.kind == "Paren" then return intLiteral(node.children[0])
+    if node.kind == "Neg" {
+      bool ok, EnumValue inner = intLiteral(node.children[0])
+      if !ok then return false, EnumValue(false, 0)
+      return true, EnumValue(!inner.neg && inner.mag != 0, inner.mag)
+    }
+    if node.kind != "Int" then return false, EnumValue(false, 0)
+    string raw = (node.text ?? "").replace("_", "").toLower()
+    u64 value = 0
+    if raw.startsWith("0x") {
+      for c in raw.substr(2, raw.len - 2) {
+        if c == 'u' then break
+        u64 digit = 0
+        if c >= '0' && c <= '9' {
+          digit = (u64)((i32)c - (i32)'0')
+        } else if c >= 'a' && c <= 'f' {
+          digit = (u64)((i32)c - (i32)'a' + 10)
+        } else {
+          throw NotPortedException("the integer literal " + raw)
+        }
+        if value > 0x0FFFFFFFFFFFFFFF then throw NotPortedException("integer literals wider than 64 bits")
+        value = value * 16 + digit
+      }
+      return true, EnumValue(false, value)
+    }
+    if raw.startsWith("0b0") || raw.startsWith("0b1") {
+      for c in raw.substr(2, raw.len - 2) {
+        if c == 'u' then break
+        if value > 0x7FFFFFFFFFFFFFFF then throw NotPortedException("integer literals wider than 64 bits")
+        value = value * 2 + (u64)((i32)c - (i32)'0')
+      }
+      return true, EnumValue(false, value)
+    }
+    for c in raw {
+      if c < '0' || c > '9' then break
+      u64 digit = (u64)((i32)c - (i32)'0')
+      if value > (18446744073709551615 - digit) / 10 then throw NotPortedException("integer literals wider than 64 bits")
+      value = value * 10 + digit
+    }
+    return true, EnumValue(false, value)
+  }
+
+  static fun ->string showValue(EnumValue v) {
+    if v.neg then return "-" + v.mag
+    return "" + v.mag
+  }
+
+  // the value after v (the next entry of an enum without a value)
+  static fun EnumValue plusOne(EnumValue v, i32 line) {
+    if v.neg {
+      if v.mag == 1 then return EnumValue(false, 0)
+      return EnumValue(true, v.mag - 1)
+    }
+    if v.mag == 18446744073709551615 then return EnumValue(false, v.mag)   // only an entry after it can see it: no 65-bit values
+    return EnumValue(false, v.mag + 1)
+  }
+
+  // the value is inside the range of the integer type (dfcompiler IntRange)
+  static fun bool fits(EnumValue v, string type) {
+    i32 bits = 64
+    if type.endsWith("8") then bits = 8
+    if type.endsWith("16") then bits = 16
+    if type.endsWith("32") then bits = 32
+    bool signed = signedTypes.has(type)
+    if v.neg {
+      if !signed then return false
+      return v.mag <= (u64)1 << (u64)(bits - 1)
+    }
+    if signed then return v.mag <= ((u64)1 << (u64)(bits - 1)) - 1
+    if bits == 64 then return true
+    return v.mag <= ((u64)1 << (u64)bits) - 1
+  }
+
+  // ---------------------------------------------------------------- structs (spec 11.1.5)
+
+  fun registerStructs(Node program) {
+    for s in 0..structs.len {
+      &StructSym info = structs[s]
+      @Node node = program.children[info.index]
+      for member in node.children {
+        if member.kind != "Field" then continue
+        string fieldName = member.text ?? ""
+        for field in info.fields {
+          if field.name == fieldName then throw SourceException("the struct '" + info.name + "' already has a field '" + fieldName + "'", member.line, 0)
+        }
+        string type = resolveType(member.children[0])
+        checkStructFieldType(type, member.line)
+        info.fields.add(FieldSym(fieldName, type, member.line))
+      }
+      if info.fields.len == 0 then throw SourceException("the struct '" + info.name + "' has no fields", node.line, 0)
+    }
+    for i in 0..structs.len {
+      emitStruct(i, structs[i].line)
+    }
+  }
+
+  unrestricted fun checkStructFieldType(string type, i32 line) {
+    if isArr(type) then throw SourceException("a struct cannot have an array of undefined size: an arr field needs a size known at compile time, arr<T>[N] (spec 11.1.5.4)", line, 0)
+    if isStruct(type) || isEnum(type) || isNumeric(type) || type == "bool" || type == "char" || type == "addr" || type == "string1k" || isTimeType(type) then return
+    if isNullable(type) && !isStruct(baseOf(type)) && baseOf(type) != "string" && !isTuple(baseOf(type)) then return   // i32?, date?
+    if type == "string" || type == "string?" then return
+    if isFunType(type) then return
+    if isTuple(type) {
+      if !plainTupleField(type) && !owningTupleField(type) {
+        throw SourceException("feature not supported: a tuple field that holds " + type + ": values, strings, objects, arrays, function values and tuples of them are built", line, 0)
+      }
+      return
+    }
+    throw SourceException("feature not supported: " + type + " inside a struct", line, 0)
+  }
+
+  // the structs it holds come first; a struct that holds itself is an error (dfcompiler EmitStructType)
+  fun emitStruct(uns index, i32 at) {
+    &StructSym info = structs[index]
+    if info.emitted then return
+    if info.emitting then throw SourceException("the struct '" + info.name + "' holds itself: a struct is stored inline and cannot contain itself", at, 0)
+    info.emitting = true
+    for field in info.fields {
+      i32 inner = findStruct(field.type)
+      if inner >= 0 then emitStruct((uns)inner, field.line)
+    }
+    info.emitting = false
+    info.emitted = true
+  }
+
+  // ---------------------------------------------------------------- functions (dfcompiler RegisterFun)
+
+  // enumName: the enum of a method declared inside it ("" for a function of the top level)
+  fun registerFun(@Node funNode, string enumName) {
+    string name = funNode.text ?? ""
+    if enumName != "" then name = enumName + "." + name
+    for child in funNode.children {
+      if child.kind == "GenericParams" || child.kind == "Where" then throw SourceException("feature not supported: Generics", child.line, 0)
+    }
+    string ret = "void"
+    vec<i32> gives = []
+    vec<i32> writes = []
+    i32 retsLine = funNode.line
+    bool hasRets = false
+    for rets in funNode.children {
+      if rets.kind != "Returns" then continue
+      hasRets = true
+      retsLine = rets.line
+      string marks = rets.text ?? ""
+      if marks == "counted" || marks == "counted-rw" || marks == "weak" || marks == "weak-rw" then throw NotPortedException("counted and weak results")
+      if rets.children.len == 1 {
+        @Node only = rets.children[0]
+        bool mainInt = enumName == "" && name == "main" && only.kind == "Type" && only.text == "int"
+        if mainInt {
+          ret = "i32"   // the exit code of main is an int, given to the system as an i32
+        } else {
+          ret = resolveType(only)
+        }
+      } else {
+        vec<string> types = []
+        vec<string> names = []
+        for typeNode in rets.children {
+          types.add(resolveType(typeNode))
+          names.add("")
+        }
+        ret = "*" + makeTuple(types, names)
+      }
+      if marks.startsWith("marks:") {
+        for mark in marks.substr(6, marks.len - 6).split(",") {
+          i32 index = 0
+          if !i32.tryParse(mark.substr(1, mark.len - 1), &index) then continue
+          char kind = mark[0]
+          if kind == 'c' || kind == 'r' || kind == 'k' || kind == 'q' then throw NotPortedException("counted and weak results")
+          if kind == 'g' then gives.add(index)
+          if kind == 'w' then writes.add(index)
+        }
+      }
+    }
+    FunSym sig = FunSym(name, ret, funNode.line)
+    for paramsNode in funNode.children {
+      if paramsNode.kind != "Params" then continue
+      uns count = paramsNode.children.len
+      uns variadics = 0
+      for p in paramsNode.children {
+        if p.kind == "VariadicParam" then variadics++
+      }
+      for i in 0..count {
+        @Node p = paramsNode.children[i]
+        string pname = p.text ?? ""
+        if p.kind == "VariadicParam" && variadics > 1 then throw SourceException("a function has at most one variadic parameter (T name...) (spec 13.4)", p.line, 0)
+        if p.kind == "VariadicParam" && i != count - 1 then throw SourceException("a variadic parameter (T name...) must be the last one", p.line, 0)
+        if p.hasKind("Volatile") then throw SourceException("feature not supported: Pointers", p.line, 0)
+        if p.hasKind("AsParent") then throw SourceException("'as parent' goes on a parameter in the header of a class (spec 12.5)", p.line, 0)
+        for existing in sig.params {
+          if existing.name == pname then throw SourceException("duplicate parameter '" + pname + "'", p.line, 0)
+        }
+        if p.hasKind("Counted") || p.hasKind("Weak") || p.hasKind("ReadWrite") then throw NotPortedException("counted and weak parameters")
+        bool hasDefault = p.hasKind("Default")
+        string paramType = resolveType(p.children[0])
+        bool variadic = p.kind == "VariadicParam"
+        if variadic {
+          if hasDefault then throw SourceException("the variadic parameter '" + pname + "...' has no default value: with no arguments it is empty (spec 13.4)", p.line, 0)
+          if isArr(paramType) then throw SourceException("a variadic parameter takes basic values, objects or structs, not a collection (" + paramType + ") (spec 13.4)", p.line, 0)
+        }
+        i32 reference = 0
+        if p.kind == "WritableRefParam" then reference = 2
+        if reference == 2 && hasDefault then throw SourceException("the writable reference '" + pname + "' cannot have a default value: it needs a variable", p.line, 0)
+        string type = paramType
+        if variadic then type = "arr<" + paramType + ">"
+        ParamSym param = ParamSym(pname, type)
+        param.gift = p.kind == "GiftParam" && (paramType == "string" || isArr(paramType) || structHoldsObjects(paramType) || isFunType(paramType) || paramType == "string?")
+        param.ref = reference
+        param.variadic = variadic
+        param.hasDefault = hasDefault
+        sig.params.add(->param)
+      }
+    }
+    if funNode.hasKind("NoBody") then throw SourceException("functions without a body are only valid in traits", funNode.line, 0)
+    for other in funs {
+      if other.name != name || other.params.len != sig.params.len then continue
+      bool same = true
+      bool sameUnmarked = true
+      for i in 0..sig.params.len {
+        if other.params[i].type != sig.params[i].type then same = false
+        if unmarked(other.params[i].type) != unmarked(sig.params[i].type) then sameUnmarked = false
+      }
+      if same then throw SourceException("function '" + name + "' with these parameter types is already defined", funNode.line, 0)
+      if sameUnmarked then throw SourceException("function '" + name + "' differs from another '" + name + "' only by the markers of its parameters: a call needs no marker, so it cannot choose (spec 13.2)", funNode.line, 0)
+    }
+    // &T results: the address of the place, unless the result is an array (spec 13.1.1)
+    vec<i32> lentParts = []
+    for written in writes {
+      string writtenType = ret
+      if isMulti(ret) then writtenType = tupleTypes(ret)[(uns)written]
+      if !isArr(writtenType) {
+        if isMulti(ret) {
+          lentParts.add(written)
+          continue
+        }
+        ret = "&" + ret
+      }
+    }
+    if lentParts.len > 0 {
+      vec<string> types = tupleTypes(ret)
+      vec<string> names = tupleNames(ret)
+      string out = "*("
+      for i in 0..types.len {
+        if i > 0 then out += ","
+        if lentParts.indexOf((i32)i) < lentParts.len then out += "&"
+        out += types[i]
+        if names[i] != "" then out += " " + names[i]
+      }
+      ret = out + ")"
+    }
+    for given in gives {
+      string givenType = ret
+      if isMulti(ret) then givenType = tupleTypes(ret)[(uns)given]
+      if isNumeric(givenType) || givenType == "bool" || givenType == "char" || isEnum(givenType) {
+        warn("-> on a " + givenType + " result is ignored: a basic value is a copy (spec 13.1.1)", retsLine, 1)
+      }
+    }
+    sig.ret = ret
+    sig.gives = ->gives
+    sig.writes = ->writes
+    funs.add(->sig)
+  }
+
+  static fun ->string unmarked(string type) {
+    string t = type
+    while t.startsWith("@") || t.startsWith("_") || t.startsWith("^") || t.startsWith("~") {
+      t = t.substr(1, t.len - 1)
+    }
+    return t
+  }
+
+  // the same warning on the same line once (dfcompiler Warn)
+  fun warn(string message, i32 line, i32 level) {
+    string text = "(" + line + "): warning L" + level + ": " + message
+    if warnings.indexOf(text) >= warnings.len then warnings.add(text)
+  }
+
+  // ---------------------------------------------------------------- the dump (dfcompiler CodeGen.Symbols.cs)
+
+  // the declarations in the order of the source: one per line, the members indented, @n the line of the declaration
+  unrestricted fun ->string dump(Node program) {
+    string out = ""
+    for statement in program.children {
+      string k = statement.kind
+      if k == "Enum" {
+        EnumSym info = enums[(uns)findEnum(statement.text ?? "")]
+        if info.bitfield {
+          out += "bitfield "
+        } else {
+          out += "enum "
+        }
+        out += info.name + " " + info.valueType + " @" + statement.line + "\n"
+        for i in 0..info.entryNames.len {
+          out += "  " + info.entryNames[i] + " " + showValue(info.entryValues[i]) + "\n"
+        }
+        for method in statement.children {
+          if method.kind == "Fun" then out += dumpFun(info.name + "." + (method.text ?? ""), method.line, "  ")
+        }
+      } else if k == "Alias" {
+        string name = statement.text ?? ""
+        if typeAliases.hasKey(name) {
+          out += "alias " + name + " type " + typeAliases[name] + " @" + statement.line + "\n"
+        } else if nameAliases.hasKey(name) {
+          out += "alias " + name + " name " + nameAliases[name] + " @" + statement.line + "\n"
+        }
+      } else if k == "Struct" {
+        StructSym info = structs[(uns)findStruct(statement.text ?? "")]
+        out += "struct " + info.name + " @" + statement.line + "\n"
+        for field in info.fields {
+          out += "  field " + field.name + " " + field.type + "\n"
+        }
+      } else if k == "Fun" {
+        out += dumpFun(statement.text ?? "", statement.line, "")
+      }
+    }
+    return out
+  }
+
+  // the function of that name declared on that line
+  unrestricted fun ->string dumpFun(string name, i32 line, string indent) {
+    for sig in funs {
+      if sig.name != name || sig.line != line then continue
+      string out = indent + "fun " + name + "("
+      for i in 0..sig.params.len {
+        ParamSym p = sig.params[i]
+        if i > 0 then out += ", "
+        if p.gift then out += "->"
+        if p.ref == 2 then out += "&"
+        out += p.type + " " + p.name
+        if p.variadic then out += "..."
+        if p.hasDefault then out += " = default"
+      }
+      out += ") " + sig.ret
+      if sig.gives.len > 0 then out += " gives " + joinSorted(sig.gives)
+      if sig.writes.len > 0 then out += " writes " + joinSorted(sig.writes)
+      return out + " @" + line + "\n"
+    }
+    return ""
+  }
+
+  static fun ->string joinSorted(vec<i32> values) {
+    vec<i32> sorted = values!
+    sorted.sort()
+    string out = ""
+    for i in 0..sorted.len {
+      if i > 0 then out += ","
+      out += "" + sorted[i]
+    }
+    return out
+  }
+}

@@ -1,0 +1,5 @@
+abc 3 none 100
+0 7
+4 4 tom
+7
+---- exit code 0 ----

@@ -1,0 +1,1 @@
+defaultchain_parent_ambiguous.df(5): error: Animal has no constructor without parameters and several whose parameters all have default values: name one with : Animal(...) (spec 11.1)

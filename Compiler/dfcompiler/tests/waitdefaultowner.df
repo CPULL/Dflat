@@ -1,0 +1,55 @@
+// the timeout block of a wait that gives an object (spec 20.2.8, 20.18): the waiter owns it; new, a local nothing uses after (moves),
+// ->x or x!
+import Root
+import Root.Tasks
+class Dog(string name) {
+  public fun string get_label() { return name }
+} atEnd { Console.log($"end {name}") }
+
+class Slow {
+  public fun promise<Dog> getAsync() {
+    wait 2000
+    return Dog("Late")
+  }
+  fun taskRun() { wait 3000 }
+}
+class Late {
+  fun ->Dog taskRun() {
+    wait 2000
+    return Dog("Late task")
+  }
+}
+
+class Holder {
+  Dog kept = Dog("Kept")
+  public fun go(Task<Slow> t) {
+    promise<Dog> p1 = t.getAsync()
+    Dog a = wait p1 timeout 10 { Dog("New") }
+    Console.log(a.label)
+    Dog spare = Dog("Spare")
+    promise<Dog> p2 = t.getAsync()
+    Dog b = wait p2 timeout 10 { spare }
+    Console.log(b.label)
+    Dog other = Dog("Other")
+    promise<Dog> p3 = t.getAsync()
+    Dog c = wait p3 timeout 10 { other! }
+    Console.log($"{c.label} {other.label}")
+    promise<Dog> p4 = t.getAsync()
+    Dog d = wait p4 timeout 10 { kept! }
+    Console.log(d.label)
+    Dog given = Dog("Given")
+    promise<Dog> p5 = t.getAsync()
+    Dog e = wait p5 timeout 10 { ->given }
+    Console.log(e.label)
+  }
+}
+
+fun main() {
+  Task<Slow> t = Task(Slow).start()
+  Holder h = Holder()
+  h.go(t)
+  Task<Late> lt = Task(Late).start()
+  Dog local = Dog("Fallback")
+  Dog f = wait lt timeout 10 { local }
+  Console.log(f.label)
+}

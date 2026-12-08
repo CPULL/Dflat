@@ -1,0 +1,6 @@
+trait Soft {
+  i32 level
+  Soft(i32 l = 7) { level = l }
+  Soft(string s = "x") { level = 1 }
+}
+class Box : Soft { }

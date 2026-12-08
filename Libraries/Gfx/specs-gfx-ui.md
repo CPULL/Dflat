@@ -454,6 +454,12 @@ Layout style:aaa
     ]
   ]
 ]
+
+*<nodeOrWidgetType, optional namespace> [<prop>:<value> ...] [style:<list of styles>] [<styleProperty>:<value> ...] [{ <children> }]
+ // comment -> will map to UIComment node
+ /* comment */ -> will map to UIComment node
+ Quotes are used in case value have reserved characters.
+ values with units can be written as vale followed with the short form of the unit
 ```
 
 #### Earlier syntax candidates

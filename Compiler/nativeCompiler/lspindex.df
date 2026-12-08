@@ -98,9 +98,44 @@ public class SourceFile(string path, string uri, string root) {
       if items != "" then items += ","
       items += diagnostic(line, 1, 2, said)
     }
+    if parser.errors.len == 0 && !docs {
+      string declared = declarationDiagnostics(tree)
+      if declared != "" {
+        if items != "" then items += ","
+        items += declared
+      }
+    }
     return "[" + items + "]"
     catch SourceException ex {
       return "[" + diagnostic(ex.srcLine, ex.srcCol, 1, ex.message) + "]"
+    }
+  }
+
+  // the errors and warnings of the declarations of a file that parses (symbols.df): unknown types, duplicate names, bad signatures. A
+  // file that needs what the registration does not do yet gets none of them
+  fun ->string declarationDiagnostics(Node tree) {
+    Symbols symbols = Symbols()
+    symbols.register(tree)
+    string items = ""
+    for warning in symbols.warnings {
+      // "(line): warning L1: message"
+      i32 line = 1
+      int close = warning.indexOf(')')
+      if close > 1 then i32.tryParse(warning.substr(1, (uns)(close - 1)), &line)
+      string said = warning
+      int colon = warning.indexOf(": ", (uns)(close + 1))
+      if colon > 0 then said = warning.substr((uns)(colon + 2), warning.len)
+      if items != "" then items += ","
+      items += diagnostic(line, 1, 2, said)
+    }
+    return items
+    catch NotPortedException {
+      return ""
+    }
+    catch SourceException ex {
+      i32 col = ex.srcCol
+      if col < 1 then col = 1
+      return diagnostic(ex.srcLine, col, 1, ex.message)
     }
   }
 

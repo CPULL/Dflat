@@ -889,6 +889,9 @@ public sealed partial class CodeGen {
     bool hasPrimary = cls.Node.Children.Any(child => child.Kind == "PrimaryCtor") || cls.IsException;
     var headerArgs = HeaderParentArgs(cls, hasPrimary);   // class Dog(string called) : Animal(called, 4) (spec 11.1.1)
     if (hasPrimary || cls.CtorNodes.Count == 0) {
+      if (headerArgs == null && implicitParent == null) {
+        headerArgs = DefaultedParentChain(cls, at);   // : Parent() through the one whose parameters all have defaults (spec 11.1)
+      }
       if (headerArgs != null) {
         implicitParent = null;   // the header names the constructor of the parent
       } else if (cls.Parent != null && implicitParent == null && PrivateParentInit(cls)) {
@@ -1021,6 +1024,9 @@ public sealed partial class CodeGen {
       if (hasPrimary && selfCall == null) {
         // no field may be left in an unpredictable state: every constructor reaches the primary one
         throw Error($"a constructor of {cls.Name} must reach the primary constructor: write : {cls.Name}(...) after its parameters", member);
+      }
+      if (selfCall == null && parentCall == null && implicitParent == null) {
+        parentCall = DefaultedParentChain(cls, member);   // : Parent() through the one whose parameters all have defaults (spec 11.1)
       }
       if (cls.Parent != null && selfCall == null && parentCall == null && implicitParent == null && PrivateParentInit(cls)) {
         throw Error($"the constructor of {DisplayName(cls.Parent.Name)} without parameters is private: a constructor of {cls.Name} must call another one, with : {cls.Parent.Name}(...)", member);
@@ -1372,6 +1378,24 @@ public sealed partial class CodeGen {
     return cls.Parent.IsException ? (cls.Parent.PrimaryParams.Count == 0 || ExceptionParentArgs(cls) != null ? cls.Parent.Init : null)
       : funs[cls.Parent.Name + InitsSuffix].FirstOrDefault(init => init.Params.Count == 0 && init.Visibility != Vis.Private);
   }
+
+  // the parent has no constructor without parameters: the only one whose parameters all have default values runs, as : Parent() (spec 11.1);
+  // two or more of them are a compile error (the chain must name one)
+  Node? DefaultedParentChain(ClassInfo cls, Node at) {
+    if (cls.Parent == null || cls.Parent.IsException) {
+      return null;
+    }
+    var defaulted = funs[cls.Parent.Name + InitsSuffix].Where(init => init.Visibility != Vis.Private && AllDefaulted(init)).ToList();
+    if (defaulted.Count > 1) {
+      throw AmbiguousDefaultCtor(cls.Parent.Name, at);
+    }
+    return defaulted.Count == 1 ? Synthetic("Call", at, cls.Parent.Name).Add(Synthetic("Args", at)) : null;
+  }
+
+  static bool AllDefaulted(FunSig init) => init.Params.Count > 0 && init.Params.All(p => p.Default != null);
+
+  CompileException AmbiguousDefaultCtor(string owner, Node at) =>
+    Error($"{DisplayName(owner)} has no constructor without parameters and several whose parameters all have default values: name one with : {DisplayName(owner)}(...) (spec 11.1)", at);
 
   // an exception class whose parent has header parameters (spec 15.2): the child repeats them first, with the same names and types (a default
   // of its own is allowed), then adds its own; a parameter of the parent with a default can be left out. For each parameter of the parent:

@@ -1,0 +1,11 @@
+import Root
+import Root.Tasks
+class Dog(string name) {
+  public fun string get_label() { return name }
+}
+class Keeper {
+  Dog kept = Dog("Kept")
+  public fun give(PromiseSource<Dog> s) {
+    s.fire(kept)
+  }
+}

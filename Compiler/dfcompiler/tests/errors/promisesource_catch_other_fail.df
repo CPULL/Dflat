@@ -1,0 +1,11 @@
+import Root
+class Log {
+  public fun fail(Exception e) { }
+}
+fun main() {
+  Log log = Log()
+  {
+    throw Exception("late")
+    catch Exception ex { log.fail(->ex) }
+  }
+}

@@ -14,8 +14,8 @@ Console.log($"s=[{s}]")
 string1k d = null
 Console.log($"d=[{d}]")
 Console.log(a ?? "dflt")
-addr p = a.toCStr()
-Console.log(p == null)
+arr<byte> p = a.toCStr()
+Console.log(p)
 a += "hi"
 Console.log(a)
 a += " there"
@@ -23,7 +23,7 @@ Console.log(a)
 Console.log(a == "hi there")
 Console.log(a != null)
 p = a.toCStr()
-Console.log(string(p))
+Console.log(p.len)
 string1k? b = a
 Console.log(b)
 string? os = null

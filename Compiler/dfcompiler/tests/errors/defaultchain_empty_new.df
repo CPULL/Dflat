@@ -1,0 +1,4 @@
+class Animal {
+  public Animal(i32 l = 4) { }
+}
+fun main() { Animal a = () }

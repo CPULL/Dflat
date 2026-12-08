@@ -1,0 +1,1 @@
+promisesource_fail_kept.df(10): error: 'made' is used after this fail: the promise owns the exception, write fail(->made) to give it away or fail(made!) for a copy (spec 20.18.1)

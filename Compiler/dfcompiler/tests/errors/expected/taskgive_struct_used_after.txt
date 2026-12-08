@@ -1,0 +1,1 @@
+taskgive_struct_used_after.df(10): error: 'p' is used after this return!: write return! ->p to give it away or return! p! for a copy (spec 20.1)

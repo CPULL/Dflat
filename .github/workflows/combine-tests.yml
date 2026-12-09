@@ -1,0 +1,55 @@
+
+name: Combine test files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  combine:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Combine files from tests directory
+        shell: bash
+        run: |
+          SOURCE_DIR="Compiler/dfcompiler/tests"
+          OUTPUT_FILE="combined_tests.txt"
+
+          if [ ! -d "$SOURCE_DIR" ]; then
+            echo "Directory not found: $SOURCE_DIR"
+            exit 1
+          fi
+
+          : > "$OUTPUT_FILE"
+          COUNT=0
+
+          while IFS= read -r -d '' FILE; do
+            # Include text files and empty files; skip binary files.
+            if [ ! -s "$FILE" ] || LC_ALL=C grep -Iq '' "$FILE"; then
+              {
+                echo "=================================================="
+                echo "FILE: ${FILE#"$SOURCE_DIR"/}"
+                echo "=================================================="
+                cat "$FILE"
+                printf '\n\n'
+              } >> "$OUTPUT_FILE"
+
+              COUNT=$((COUNT + 1))
+            fi
+          done < <(find "$SOURCE_DIR" -maxdepth 1 -type f -print0 | sort -z)
+
+          echo "Combined $COUNT files."
+          echo "Output: $OUTPUT_FILE"
+
+      - name: Upload combined text file
+        uses: actions/upload-artifact@v4
+        with:
+          name: combined-tests
+          path: combined_tests.txt
+          retention-days: 7

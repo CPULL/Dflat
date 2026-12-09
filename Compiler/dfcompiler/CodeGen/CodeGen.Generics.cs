@@ -206,7 +206,7 @@ public sealed partial class CodeGen {
         throw Error($"'{name}' is a predefined set", statement);
       }
       if (!genericSets.TryAdd(name, statement)) {
-        throw Error($"the set '{name}' is already declared", statement);
+        throw Redeclared(name, statement, genericSets[name].Line);
       }
     }
     foreach (var plain in program.Children.Where(child => child.Kind == "Class" && child.Children.Any(c => c.Kind == "Where") && !child.Children.Any(c => c.Kind == "GenericParams"))) {

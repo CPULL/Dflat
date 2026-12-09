@@ -210,6 +210,29 @@ static int nc_prepare(nc_sock s, int32_t* err) {
   return 1;
 }
 
+// the options of a UDP socket: non-blocking; on Windows a datagram sent to a port nobody listens on does not fail the next receive
+// (SIO_UDP_CONNRESET off: without it the ICMP answer makes recvfrom give WSAECONNRESET)
+static int nc_prepare_udp(nc_sock s, int32_t* err) {
+  if (!nc_nonblocking(s)) { nc_failsys(err); return 0; }
+#if defined(_WIN32)
+  #ifndef SIO_UDP_CONNRESET
+    #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
+  #endif
+  BOOL off = FALSE;
+  DWORD unused = 0;
+  WSAIoctl(s, SIO_UDP_CONNRESET, &off, sizeof off, NULL, 0, &unused, NULL, NULL);
+#endif
+  return 1;
+}
+
+// a datagram received by an async call: the C layout of RawDatagram (struct<fixed> of sockets.dfbind)
+typedef struct {
+  uint64_t length;
+  int32_t version;
+  uint32_t port;
+  uint8_t addr[16];
+} nc_dgram;
+
 // ---------------------------------------------------------------- addresses
 
 static socklen_t nc_sockaddr(const uint8_t* addr, int32_t version, uint32_t port, struct sockaddr_storage* out) {
@@ -362,6 +385,95 @@ int64_t nc_send(int64_t s, const uint8_t* buf, uint64_t start, uint64_t len, int
   }
 }
 
+// a UDP socket for addresses of version (4 or 6), bound to addr:port when bindIt is not 0. The socket, or -1 with err written
+int64_t nc_udp(const uint8_t* addr, int32_t version, uint32_t port, int32_t bindIt, int32_t* err) {
+  nc_fail(err, NC_OK, 0);
+  if (!nc_ready(err)) return -1;
+  if (port > 65535 || (version != 4 && version != 6)) { nc_fail(err, NC_INVALID_ADDRESS, 0); return -1; }
+  struct sockaddr_storage sa;
+  socklen_t len = nc_sockaddr(addr, version, port, &sa);
+  nc_sock s = socket(sa.ss_family, SOCK_DGRAM, IPPROTO_UDP);
+  if (s == NC_BAD) { nc_failsys(err); return -1; }
+  if (!nc_prepare_udp(s, err)) { nc_closesock(s); return -1; }
+  if (bindIt && bind(s, (struct sockaddr*)&sa, len) != 0) { nc_failsys(err); nc_closesock(s); return -1; }
+  return (int64_t)s;
+}
+
+// a datagram too large for the buffer: Windows fails with WSAEMSGSIZE after filling the buffer, POSIX cuts it silently
+static int nc_truncated(int e) {
+#if defined(_WIN32)
+  return e == WSAEMSGSIZE;
+#else
+  (void)e;
+  return 0;
+#endif
+}
+
+// receives the next datagram into buf + start, at most len bytes (the rest of a larger one is lost), and its sender into addr[16],
+// version and port; waits at most timeoutMs (0: does not wait). len 0 only checks whether a datagram can be taken: it stays queued.
+// The bytes received (>= 0, 0 when len is 0), -1 with err written, -2 when nothing arrived in time
+int64_t nc_recvfrom(int64_t s, uint8_t* buf, uint64_t start, uint64_t len, int32_t timeoutMs, uint8_t* addr, int32_t* version,
+    uint32_t* port, int32_t* err) {
+  nc_fail(err, NC_OK, 0);
+  memset(addr, 0, 16);
+  *version = 4;
+  *port = 0;
+  if (s < 0) { nc_fail(err, NC_CLOSED, 0); return -1; }
+  if (len > 0x40000000u) len = 0x40000000u;
+  char peek[1];
+  for (;;) {
+    struct sockaddr_storage from;
+    socklen_t fromlen = sizeof from;
+    memset(&from, 0, sizeof from);
+#if defined(_WIN32)
+    int got = len == 0 ? recvfrom((nc_sock)s, peek, 1, MSG_PEEK, (struct sockaddr*)&from, &fromlen)
+                       : recvfrom((nc_sock)s, (char*)buf + start, (int)len, 0, (struct sockaddr*)&from, &fromlen);
+#else
+    ssize_t got = len == 0 ? recvfrom((nc_sock)s, peek, 1, MSG_PEEK, (struct sockaddr*)&from, &fromlen)
+                           : recvfrom((nc_sock)s, buf + start, (size_t)len, 0, (struct sockaddr*)&from, &fromlen);
+#endif
+    int e = got < 0 ? nc_errno() : 0;
+    if (got >= 0 || nc_truncated(e)) {
+      nc_fromsockaddr((struct sockaddr*)&from, addr, version, port);
+      if (len == 0) return 0;
+      return got >= 0 ? (int64_t)got : (int64_t)len;
+    }
+    if (nc_interrupted(e)) continue;
+    if (!nc_would_block(e)) { nc_fail(err, nc_code(e), e); return -1; }
+    if (timeoutMs == 0) return -2;
+    int r = nc_wait((nc_sock)s, POLLIN, timeoutMs, err);
+    if (r == 0) return -2;
+    if (r < 0) return -1;
+  }
+}
+
+// sends buf + start, len bytes, as one datagram to addr:port; waits at most timeoutMs for room.
+// The bytes sent, -1 with err written, -2 when it could not be sent in time
+int64_t nc_sendto(int64_t s, const uint8_t* buf, uint64_t start, uint64_t len, const uint8_t* addr, int32_t version, uint32_t port,
+    int32_t timeoutMs, int32_t* err) {
+  nc_fail(err, NC_OK, 0);
+  if (s < 0) { nc_fail(err, NC_CLOSED, 0); return -1; }
+  if (port > 65535 || (version != 4 && version != 6)) { nc_fail(err, NC_INVALID_ADDRESS, 0); return -1; }
+  if (len > 0x40000000u) len = 0x40000000u;
+  struct sockaddr_storage sa;
+  socklen_t salen = nc_sockaddr(addr, version, port, &sa);
+  for (;;) {
+#if defined(_WIN32)
+    int sent = sendto((nc_sock)s, (const char*)buf + start, (int)len, 0, (struct sockaddr*)&sa, salen);
+#else
+    ssize_t sent = sendto((nc_sock)s, buf + start, (size_t)len, NC_SENDFLAGS, (struct sockaddr*)&sa, salen);
+#endif
+    if (sent >= 0) return (int64_t)sent;
+    int e = nc_errno();
+    if (nc_interrupted(e)) continue;
+    if (!nc_would_block(e)) { nc_fail(err, nc_code(e), e); return -1; }
+    if (timeoutMs == 0) return -2;
+    int r = nc_wait((nc_sock)s, POLLOUT, timeoutMs, err);
+    if (r == 0) return -2;
+    if (r < 0) return -1;
+  }
+}
+
 static void nc_async_cancel(int64_t s);
 
 // closes a socket, failing its pending async operations with NC_CLOSED; 0, or the code of the system
@@ -435,7 +547,16 @@ int32_t nc_parse(const char* text, uint8_t* addr, int32_t* version) {
 
 // ---------------------------------------------------------------- async operations: one poll thread for the process
 
-enum { NC_OP_CONNECT, NC_OP_ACCEPT, NC_OP_RECV, NC_OP_SEND };
+enum { NC_OP_CONNECT, NC_OP_ACCEPT, NC_OP_RECV, NC_OP_SEND, NC_OP_RECVFROM, NC_OP_SENDTO };
+
+static const char* nc_what(int kind) {
+  switch (kind) {
+    case NC_OP_CONNECT: return "Connecting";
+    case NC_OP_ACCEPT: return "Accepting";
+    case NC_OP_RECV: case NC_OP_RECVFROM: return "Reading";
+  }
+  return "Writing";
+}
 
 typedef struct nc_op {
   struct nc_op* next;
@@ -445,6 +566,8 @@ typedef struct nc_op {
   uint8_t* buf;                 // RECV, SEND: the array held by the source (spec 22.9), from start
   uint64_t len, atLeast, done;
   dflat_promisesource* src;
+  struct sockaddr_storage to;   // SENDTO: the destination
+  socklen_t tolen;
 } nc_op;
 
 typedef struct {                // an operation that ends, ended outside the lock
@@ -453,6 +576,8 @@ typedef struct {                // an operation that ends, ended outside the loc
   int sys;
   int isNull;                   // a u64? fired null (the end of the stream)
   int64_t value;
+  int isDgram;                  // fired with dgram (a RawDatagram), not value
+  nc_dgram dgram;
   const char* what;             // the operation, the start of the message of a failure
 } nc_end;
 
@@ -477,6 +602,8 @@ static int nc_thread_ok = 0;
 static void nc_end_one(const nc_end* e) {
   if (e->fail) {
     dflat_promisefail(e->src, e->fail, e->what ? e->what : "Network operation");
+  } else if (e->isDgram) {
+    dflat_promisefire(e->src, &e->dgram);
   } else if (e->isNull) {
     dflat_promisefire(e->src, NULL);
   } else {
@@ -509,7 +636,8 @@ static int nc_progress(nc_op* op, nc_end* e) {
   e->sys = 0;
   e->isNull = 0;
   e->value = 0;
-  e->what = op->kind == NC_OP_CONNECT ? "Connecting" : op->kind == NC_OP_ACCEPT ? "Accepting" : op->kind == NC_OP_RECV ? "Reading" : "Writing";
+  e->isDgram = 0;
+  e->what = nc_what(op->kind);
   switch (op->kind) {
     case NC_OP_CONNECT: {
       int soerr = 0;
@@ -571,6 +699,45 @@ static int nc_progress(nc_op* op, nc_end* e) {
       if (op->done >= op->atLeast) { e->value = (int64_t)op->done; return 1; }
       return 0;
     }
+    case NC_OP_RECVFROM: {
+      for (;;) {
+        struct sockaddr_storage from;
+        socklen_t fromlen = sizeof from;
+        memset(&from, 0, sizeof from);
+        uint64_t want = op->len > 0x40000000u ? 0x40000000u : op->len;
+#if defined(_WIN32)
+        int got = recvfrom(op->s, (char*)op->buf, (int)want, 0, (struct sockaddr*)&from, &fromlen);
+#else
+        ssize_t got = recvfrom(op->s, op->buf, (size_t)want, 0, (struct sockaddr*)&from, &fromlen);
+#endif
+        int er = got < 0 ? nc_errno() : 0;
+        if (got >= 0 || nc_truncated(er)) {
+          memset(&e->dgram, 0, sizeof e->dgram);
+          e->dgram.length = got >= 0 ? (uint64_t)got : want;
+          nc_fromsockaddr((struct sockaddr*)&from, e->dgram.addr, &e->dgram.version, &e->dgram.port);
+          e->isDgram = 1;
+          return 1;
+        }
+        if (nc_interrupted(er)) continue;
+        if (nc_would_block(er)) return 0;
+        e->fail = nc_code(er); e->sys = er; return 1;
+      }
+    }
+    case NC_OP_SENDTO: {
+      for (;;) {
+        uint64_t want = op->len > 0x40000000u ? 0x40000000u : op->len;
+#if defined(_WIN32)
+        int sent = sendto(op->s, (const char*)op->buf, (int)want, 0, (struct sockaddr*)&op->to, op->tolen);
+#else
+        ssize_t sent = sendto(op->s, op->buf, (size_t)want, NC_SENDFLAGS, (struct sockaddr*)&op->to, op->tolen);
+#endif
+        if (sent >= 0) { e->value = (int64_t)sent; return 1; }
+        int er = nc_errno();
+        if (nc_interrupted(er)) continue;
+        if (nc_would_block(er)) return 0;
+        e->fail = nc_code(er); e->sys = er; return 1;
+      }
+    }
   }
   return 0;
 }
@@ -600,7 +767,7 @@ static void* nc_poll_thread(void* unused) {
     size_t i = 1;
     for (nc_op* op = nc_ops; op != NULL; op = op->next, i++) {
       fds[i].fd = op->s;
-      fds[i].events = (op->kind == NC_OP_CONNECT || op->kind == NC_OP_SEND) ? POLLOUT : POLLIN;
+      fds[i].events = (op->kind == NC_OP_CONNECT || op->kind == NC_OP_SEND || op->kind == NC_OP_SENDTO) ? POLLOUT : POLLIN;
       fds[i].revents = 0;
       serials[i] = op->serial;
     }
@@ -670,7 +837,8 @@ static int nc_thread_ready(void) { pthread_once(&nc_thread_once, nc_thread_start
 #endif
 
 // queues an operation for the poll thread, or ends its source at once when the thread cannot run
-static void nc_queue(nc_sock s, int kind, uint8_t* buf, uint64_t len, uint64_t atLeast, uint64_t done, dflat_promisesource* src) {
+static void nc_queue_to(nc_sock s, int kind, uint8_t* buf, uint64_t len, uint64_t atLeast, uint64_t done, dflat_promisesource* src,
+    const struct sockaddr_storage* to, socklen_t tolen) {
   if (!nc_thread_ready()) { dflat_promisefail(src, NC_OTHER, "Starting the network thread"); return; }
   nc_op* op = (nc_op*)calloc(1, sizeof *op);
   if (op == NULL) { dflat_promisefail(src, NC_OTHER, "Queuing a network operation"); return; }
@@ -681,12 +849,17 @@ static void nc_queue(nc_sock s, int kind, uint8_t* buf, uint64_t len, uint64_t a
   op->atLeast = atLeast;
   op->done = done;
   op->src = src;
+  if (to != NULL) { op->to = *to; op->tolen = tolen; }
   nc_lock_take();
   op->serial = ++nc_serial;
   op->next = nc_ops;
   nc_ops = op;
   nc_lock_give();
   nc_wake();
+}
+
+static void nc_queue(nc_sock s, int kind, uint8_t* buf, uint64_t len, uint64_t atLeast, uint64_t done, dflat_promisesource* src) {
+  nc_queue_to(s, kind, buf, len, atLeast, done, src, NULL, 0);
 }
 
 // the pending operations of a socket that closes fail with NC_CLOSED
@@ -706,14 +879,19 @@ static void nc_async_cancel(int64_t s) {
   nc_lock_give();
   while (cancelled != NULL) {
     nc_op* next = cancelled->next;
-    dflat_promisefail(cancelled->src, NC_CLOSED, cancelled->kind == NC_OP_ACCEPT ? "Accepting" : cancelled->kind == NC_OP_RECV ? "Reading" : "Writing");
+    dflat_promisefail(cancelled->src, NC_CLOSED, nc_what(cancelled->kind));
     free(cancelled);
     cancelled = next;
   }
 }
 
 static void nc_fail_now(dflat_promisesource* src, int code, int sys, const char* what) {
-  nc_end e = { src, code, sys, 0, 0, what };
+  nc_end e;
+  memset(&e, 0, sizeof e);
+  e.src = src;
+  e.fail = code;
+  e.sys = sys;
+  e.what = what;
   nc_end_one(&e);
 }
 
@@ -784,5 +962,55 @@ void nc_send_async(int64_t s, const uint8_t* buf, uint64_t start, uint64_t len, 
   nc_queue((nc_sock)s, NC_OP_SEND, (uint8_t*)buf + start, len, atLeast, op.done, src);
 }
 
+// receives the next datagram into buf + start, at most len bytes; fires with a RawDatagram: its length and its sender
+void nc_recvfrom_async(int64_t s, uint8_t* buf, uint64_t start, uint64_t len, dflat_promisesource* src) {
+  if (s < 0) { nc_fail_now(src, NC_CLOSED, 0, "Reading"); return; }
+  nc_op op;
+  memset(&op, 0, sizeof op);
+  op.s = (nc_sock)s;
+  op.kind = NC_OP_RECVFROM;
+  op.buf = buf + start;
+  op.len = len;
+  nc_end e;
+  if (nc_progress(&op, &e)) {
+    e.src = src;
+    nc_end_one(&e);
+    return;
+  }
+  nc_queue((nc_sock)s, NC_OP_RECVFROM, buf + start, len, 0, 0, src);
+}
+
+// sends buf + start, len bytes, as one datagram to addr:port; fires with the bytes sent
+void nc_sendto_async(int64_t s, const uint8_t* buf, uint64_t start, uint64_t len, const uint8_t* addr, int32_t version, uint32_t port,
+    dflat_promisesource* src) {
+  if (s < 0) { nc_fail_now(src, NC_CLOSED, 0, "Writing"); return; }
+  if (port > 65535 || (version != 4 && version != 6)) { nc_fail_now(src, NC_INVALID_ADDRESS, 0, "Writing"); return; }
+  nc_op op;
+  memset(&op, 0, sizeof op);
+  op.s = (nc_sock)s;
+  op.kind = NC_OP_SENDTO;
+  op.buf = (uint8_t*)buf + start;
+  op.len = len;
+  op.tolen = nc_sockaddr(addr, version, port, &op.to);
+  nc_end e;
+  if (nc_progress(&op, &e)) {
+    e.src = src;
+    nc_end_one(&e);
+    return;
+  }
+  nc_queue_to((nc_sock)s, NC_OP_SENDTO, (uint8_t*)buf + start, len, 0, 0, src, &op.to, op.tolen);
+}
+
 // a socket fired by a promise, owned from now on by the Socket handle of the caller (sockets.dfbind)
 int64_t nc_adopt(int64_t s) { return s; }
+
+// the reader of a WebSocket (sockets.dfbind): the same socket seen as a RawSocket, which never closes it
+int64_t nc_view(int64_t s) { return s; }
+
+void nc_recv_async_raw(int64_t s, uint8_t* buf, uint64_t start, uint64_t len, uint64_t atLeast, dflat_promisesource* src) {
+  nc_recv_async(s, buf, start, len, atLeast, src);
+}
+
+void nc_send_async_raw(int64_t s, const uint8_t* buf, uint64_t start, uint64_t len, uint64_t atLeast, dflat_promisesource* src) {
+  nc_send_async(s, buf, start, len, atLeast, src);
+}

@@ -529,7 +529,7 @@ public sealed partial class CodeGen {
     if (target.Kind == "Decl") {
       string type = ResolveType(target.Children.First(child => TypeNodeKinds.Contains(child.Kind)));
       if (scope.Vars.ContainsKey(target.Text!)) {
-        throw Error($"'{target.Text}' is already declared in this scope", target);
+        throw Redeclared(target.Text!, target);
       }
       CheckNotShadowing(target.Text!, scope, target);
       if (frames.Peek().Hoisted.TryGetValue(target.Text!, out var hoisted)) {
@@ -607,7 +607,7 @@ public sealed partial class CodeGen {
         throw NotSupported("A weak variable in this place (only in blocks and function bodies for now)", target);
       }
       if (scope.Vars.ContainsKey(target.Text!)) {
-        throw Error($"'{target.Text}' is already declared in this scope", target);
+        throw Redeclared(target.Text!, target);
       }
       sb.Append($"{pad}{hoisted.CName} = {reference};\n");
       scope.Vars[target.Text!] = hoisted;
@@ -684,7 +684,7 @@ public sealed partial class CodeGen {
         throw NotSupported("A counted variable in this place (only in blocks and function bodies for now)", target);
       }
       if (scope.Vars.ContainsKey(target.Text!)) {
-        throw Error($"'{target.Text}' is already declared in this scope", target);
+        throw Redeclared(target.Text!, target);
       }
       sb.Append($"{pad}{hoisted.CName} = {usage};\n");
       scope.Vars[target.Text!] = hoisted;

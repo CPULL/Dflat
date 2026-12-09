@@ -408,8 +408,10 @@ Status: the base class, `FileStream` and `ConsoleStream` are defined. Memory and
 `ConsoleStream()` opens the standard input for reading and the standard output for writing, as one stream.
 
 - Both are switched to binary mode: no byte is changed (on Windows `
-` is not turned into `
-` and `` is not dropped). This is for protocols that count bytes, such as a `Content-Length` header.
+` is not turned into `
+
+` and `
+` is not dropped). This is for protocols that count bytes, such as a `Content-Length` header.
 - `read`, `readByte` and `readAsync` read the standard input. `read` waits until at least one byte arrived (or `readAtLeast` bytes, when larger) and returns what is there, up to `length`; `null` at the end of the input. `readAsync` fires the same way.
 - `write`, `writeByte` and `flush` write the standard output; `flush` sends the buffered bytes at once (`forcePhysical` does nothing more).
 - `canRead` and `canWrite` are true until the stream is closed. `canSeek` and `hasLength` are false: `seek` raises `SeekNotSupportedByStreamException` and `length` is `0`. `position` is the number of bytes read.
@@ -463,5 +465,29 @@ Status: the base class, `FileStream` and `ConsoleStream` are defined. Memory and
 - When a `Process` object ends while its program still runs, the named parameter `endBehavior` of its constructor decides what happens: `enum Root.ExecProcess.ProcessEndBehavior { Wait, Kill, Detach }`, `Kill` by default. `Wait` waits for the program to end, `Kill` stops it, `Detach` leaves it running on its own.
 - An environment for the started program (a parameter of `run` and `exec`); it needs `map`.
 - `tryGetVar(name)`, if a program needs to tell a missing variable from an empty one.
+
+# 8 Hashes
+
+`Root.Hash` computes digests of bytes. Later: MD5, SHA-256, CRC32.
+
+| Definition | Description |
+|---|---|
+| `arr<byte> sha1(arr<byte> data, uns start = 0, uns length = <rest of the array>)` | The 20-byte SHA-1 digest of the slice |
+| `arr<byte> sha1(string text)` | The SHA-1 digest of the UTF-8 bytes of the text |
+
+- SHA-1 is for protocols that require it (the handshake of a WebSocket): it is not safe against collisions made on purpose, so it does not protect passwords or signatures.
+
+# 9 Conversions
+
+`Root.Conversion` holds the conversions of data between representations, one class for each. Later: other encodings.
+
+## 9.1 Base64
+
+`Root.Conversion.Base64` converts bytes to Base64 text and back (RFC 4648).
+
+| Definition | Description |
+|---|---|
+| `string encode(arr<byte> data, bool urlSafe = false)` | The Base64 text of the bytes, padded with `=`; `urlSafe` uses `-` and `_` instead of `+` and `/` |
+| `arr<byte> decode(string text)` | The bytes of a Base64 text, in either alphabet, with or without padding; `null` when the text is not Base64 |
 
 ---

@@ -1,0 +1,3 @@
+; the WebSocket client of the Network library (Libraries/Network) against a small server written here, over the loopback
+source=main.df
+libdirs=../../../../../Libraries/Network

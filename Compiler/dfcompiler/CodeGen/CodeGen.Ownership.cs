@@ -272,6 +272,7 @@ public sealed partial class CodeGen {
     var candidates = funs.Values.SelectMany(list => list)
       .Where(f => !f.IsCtor && !f.IsInit && (f.Name == simple || f.Name.EndsWith("." + simple)))
       .ToList();
+    candidates = ByReceiver(call, candidates);
     if (callee.Kind == "Member" && Path(callee) is string path && funs.TryGetValue(path, out var exact)) {
       candidates = exact;
     }
@@ -818,7 +819,9 @@ public sealed partial class CodeGen {
     return first == "Root";
   }
 
-  // the functions a call can reach, by name (every overload, every class with that method); empty for the functions of the runtime
+  // the functions a call can reach: every overload with that name of the class the receiver is declared with (its parents, and the
+  // classes that derive from it, which may replace the method); by name in every class when the syntax does not show the receiver's class.
+  // Empty for the functions of the runtime.
   // withImported: also the functions of compiled libraries (their declarations: what they give, not how their bodies use the arguments)
   List<FunSig> CalleesOf(Node call, bool withImported = false) {
     var callee = call.Children[0];
@@ -827,9 +830,128 @@ public sealed partial class CodeGen {
       return new List<FunSig>();
     }
     int count = call.Children.Count > 1 ? call.Children[1].Children.Count : 0;
-    return funs.Values.SelectMany(list => list)
+    var all = funs.Values.SelectMany(list => list)
       .Where(f => (f.Name == name || f.Name.EndsWith("." + name)) && count <= f.Params.Count && f.Params.Skip(count).All(p => p.Default != null)
         && !f.IsExtern && (withImported || !f.IsImported) && !f.IsAbstract).ToList();   // the parameters left out have a default
+    return ByReceiver(call, all);
+  }
+
+  // of the functions with the name a call uses, the ones it can reach: those of the receiver's class when the syntax shows it
+  List<FunSig> ByReceiver(Node call, List<FunSig> all) {
+    var callee = call.Children[0];
+    string name = callee.Text!;
+    if (all.Count < 2) {
+      return all;
+    }
+    List<FunSig> narrowed;
+    if (callee.Kind == "Name" && classes.ContainsKey(name)) {
+      return all;   // Type(...): its constructors
+    }
+    if (callee.Kind == "Name") {
+      // m(): inside a class, its own method when the class has one (a derived class may replace it); a function of the program otherwise
+      var own = currentClass != null && currentStruct == null ? all.Where(f => OwnerClass(f) is ClassInfo owner && Related(owner, currentClass)).ToList() : null;
+      narrowed = own is { Count: > 0 } ? own : currentStruct == null ? all.Where(f => OwnerClass(f) == null && f.Struct == null).ToList() : all;
+    } else if (ReceiverClass(callee.Children[0]) is ClassInfo receiver) {
+      narrowed = all.Where(f => OwnerClass(f) is ClassInfo owner && Related(owner, receiver)).ToList();
+    } else {
+      return all;
+    }
+    return narrowed.Count > 0 ? narrowed : all;
+  }
+
+  // the scope of the statement or expression being compiled: CalleesOf reads in it the class a receiver is declared with
+  Scope? callScope;
+
+  ClassInfo? OwnerClass(FunSig f) {
+    if (f.Class != null) {
+      return f.Class;
+    }
+    int dot = f.Name.LastIndexOf('.');
+    return dot > 0 && classes.TryGetValue(f.Name[..dot], out var cls) ? cls : null;
+  }
+
+  // a method of 'owner' can run for a receiver of class 'receiver': owner is the class, one of its parents or traits, or derives from it
+  bool Related(ClassInfo owner, ClassInfo receiver) => Above(owner, receiver) || Above(receiver, owner);
+
+  bool Above(ClassInfo upper, ClassInfo lower) {
+    for (var c = lower; c != null; c = c.Parent ?? c.Super) {
+      if (c == upper || c.Traits.Any(t => Above(upper, t))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // the class of a call's receiver as the syntax shows it: a variable, a parameter or a field declared with a class (x.m(), this.x.m()),
+  // this, or the class itself (Type.m()); null when it is not shown, or when the same name is declared with different types
+  ClassInfo? ReceiverClass(Node receiver) {
+    string? type = null;
+    if (receiver is { Kind: "Name", Text: "this" }) {
+      return currentStruct == null ? currentClass : null;
+    }
+    if (receiver is { Kind: "Name" } named) {
+      string name = named.Text!;
+      var declared = DeclaredTypesIn(currentFun, name);
+      if (declared.Count > 1 || declared.Contains("?")) {
+        return null;   // declared twice in the function (in two blocks) with different types, or with a type not shown
+      }
+      if (callScope?.Find(name) is VarInfo variable) {
+        type = variable.Type;
+      } else if (declared.Count == 1) {
+        type = declared.First();
+      } else if (currentClass != null && FindField(currentClass, name) is FieldInfo field) {
+        type = field.Type;
+      } else if (classes.ContainsKey(name) && !globals.ContainsKey(name) && !importedGlobals.ContainsKey(name)) {
+        type = name;   // Type.m(): a static function
+      }
+    } else if (receiver is { Kind: "Member", Children: [{ Kind: "Name", Text: "this" }] } member && currentClass != null && currentStruct == null
+        && FindField(currentClass, member.Text!) is FieldInfo thisField) {
+      type = thisField.Type;
+    }
+    if (type == null) {
+      return null;
+    }
+    type = type.TrimStart('&', '@', '%').TrimEnd('?');
+    return classes.TryGetValue(type, out var cls) ? cls : null;
+  }
+
+  // the types a name is declared with in a function (its parameters and its declarations), or at the top level of the program outside the
+  // functions; "?" for one whose type the syntax does not show
+  HashSet<string> DeclaredTypesIn(FunSig? f, string name) {
+    var types = new HashSet<string>();
+    foreach (var p in f?.Params.Where(p => p.Name == name) ?? Enumerable.Empty<ParamSig>()) {
+      types.Add(p.Type.TrimStart('&', '@', '%').TrimEnd('?'));
+    }
+    void Visit(Node n) {
+      if (n.Kind == "Decl" && n.Text == name) {
+        var typeNode = n.Children.FirstOrDefault(child => TypeNodeKinds.Contains(child.Kind));
+        var init = n.Children.FirstOrDefault(child => child.Kind == "Init");
+        if (typeNode is { Kind: "Type", Text: "var" } && init?.Children[0] is { Kind: "Call" } made && made.Children[0] is { Kind: "Name" } madeName
+            && classes.ContainsKey(madeName.Text!)) {
+          types.Add(madeName.Text!);   // var x = Type(...)
+        } else if (typeNode is { Kind: "Type", Children.Count: 0 } && typeNode.Text != "var") {
+          types.Add(typeNode.Text!);
+        } else if (typeNode is { Kind: "Nullable", Children: [{ Kind: "Type", Children.Count: 0 } inner] }) {
+          types.Add(inner.Text!);
+        } else {
+          types.Add("?");
+        }
+      }
+      if (f == null && n.Kind is "Fun" or "Class" or "Struct" or "Trait" or "Enum" or "Lambda") {
+        return;   // the top level: not the declarations inside the functions and the types
+      }
+      foreach (var child in n.Children) {
+        Visit(child);
+      }
+    }
+    if (f != null) {
+      Visit(f.Node);
+    } else if (programNode != null) {
+      foreach (var statement in programNode.Children) {
+        Visit(statement);
+      }
+    }
+    return types;
   }
 
   // plain: the array has plain items, so a ->arr<T> (or ->T) parameter gets a copy of it and the argument is only read
@@ -1258,6 +1380,7 @@ public sealed partial class CodeGen {
       return false;
     }
     var candidates = funs.Values.SelectMany(list => list).Where(f => !f.IsCtor && !f.IsInit && (f.Name == callee.Text || f.Name.EndsWith("." + callee.Text))).ToList();
+    candidates = ByReceiver(call, candidates);
     return candidates.Count > 0 && candidates.All(f => IsWeakType(f.Ret));
   }
 
@@ -1267,6 +1390,7 @@ public sealed partial class CodeGen {
       return false;
     }
     var candidates = funs.Values.SelectMany(list => list).Where(f => !f.IsCtor && !f.IsInit && (f.Name == callee.Text || f.Name.EndsWith("." + callee.Text))).ToList();
+    candidates = ByReceiver(call, candidates);
     return candidates.Count > 0 && candidates.All(f => IsCountedType(f.Ret));
   }
 

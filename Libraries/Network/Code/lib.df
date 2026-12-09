@@ -1,4 +1,4 @@
-// The Network library (spec-network-lib.md): addresses, end points, the resolver of the OS, TCP streams and listeners.
+// The Network library (spec-network-lib.md): addresses, end points, the resolver of the OS, TCP streams and listeners, UDP sockets.
 // The sockets of the OS and the exceptions come from ../Native/sockets.dfbind (netcore.c), in the same namespace.
 namespace network
 
@@ -7,6 +7,7 @@ import Root.IO
 import Root.Tasks                    // the async forms
 import lib sockets
 
+/// The version of an IP address: IPv4 (4 bytes) or IPv6 (16 bytes).
 public enum IPVersion { IPv4, IPv6 }
 
 // raises the exception of a failure reported by netcore.c (the exceptions are in sockets.dfbind): err[0] its code
@@ -140,8 +141,8 @@ public struct EndPoint {
   }
 }
 
-// the end point of a text "host:port" ("127.0.0.1:80", "[::1]:80", "example.com:443")
-fun EndPoint endPointOf(string text) {
+// the host and the port of a text "host:port" ("127.0.0.1:80", "[::1]:80", "example.com:443")
+fun ->string, u32 hostPortOf(string text) {
   int colon = text.lastIndexOf(':')
   if colon <= 0 then throw NetworkInvalidAddressException($"'{text}' is not an end point (host:port)")
   string host = text.substr(0, (uns)colon)
@@ -149,7 +150,22 @@ fun EndPoint endPointOf(string text) {
   if host.startsWith("[") && host.endsWith("]") then host = host.substr(1, host.len - 2)
   i64 port = i64.parse(portText, -1)
   if port < 0 || port > 65535 then throw NetworkInvalidAddressException($"'{portText}' is not a port")
-  return EndPoint.fromAddress(host, (u32)port)
+  return host, (u32)port
+}
+
+// the end point of a text "host:port": the first address of the host
+fun EndPoint endPointOf(string text) {
+  string host, u32 port = hostPortOf(text)
+  return EndPoint.fromAddress(host, port)
+}
+
+// every address of a host: the address itself when the text is one, otherwise what the resolver of the OS gives
+fun ->arr<IPAddress> addressesOf(string host) {
+  arr<u8> bytes = arr<u8>[16]
+  i32 ok, i32 v = parseAddress(host, &bytes)
+  if ok == 0 then return DNS.resolveIPAddresses(host)
+  arr<IPAddress> one = [addressFrom(bytes, 0, v)]
+  return one
 }
 
 // ---------------------------------------------------------------- DNS
@@ -190,8 +206,12 @@ public class TCPStream : Stream {
   }
   /// Connects to an address and a port.
   public TCPStream(IPAddress address, u32 port, u32 timeOut = 30000) : TCPStream(EndPoint.fromAddress(address, port), timeOut) { }
-  /// Connects to a host (a name or an address written as text) and a port.
-  public TCPStream(string host, u32 port, u32 timeOut = 30000) : TCPStream(EndPoint.fromAddress(host, port), timeOut) { }
+  /// Connects to a host (a name or an address written as text) and a port: each address of the host in turn, until one connects
+  /// (localhost gives ::1 and 127.0.0.1); when none does, the exception of the last one.
+  public TCPStream(string host, u32 port, u32 timeOut = 30000) {
+    this.timeOut = timeOut
+    connectAny(addressesOf(host), port)
+  }
 
   // a connection made by connectAsync, or accepted by a TCPListener (incoming)
   internal TCPStream(->Socket connected, u32 timeOut, bool incoming) {
@@ -212,17 +232,42 @@ public class TCPStream : Stream {
     Task maker = Task(StreamMaker, ->source, ->pending, false, linked: false).start()
     return ->p
   }
-  /// Connects to an end point written as text ("127.0.0.1:8080", "[::1]:8080", "example.com:80") without blocking.
+  /// Connects to an end point written as text ("127.0.0.1:8080", "[::1]:8080", "example.com:80") without blocking: each address of
+  /// the host in turn, until one connects.
   public static fun ->promise<TCPStream> connectAsync(string endPoint) {
-    return connectAsync(endPointOf(endPoint))
+    string host, u32 port = hostPortOf(endPoint)
+    return connectAsync(host, port)
   }
-  /// Connects to a host (a name or an address written as text) and a port without blocking.
+  /// Connects to a host (a name or an address written as text) and a port without blocking: each address of the host in turn, until
+  /// one connects; when none does, the promise fails with the exception of the last one.
   public static fun ->promise<TCPStream> connectAsync(string host, u32 port) {
-    return connectAsync(EndPoint.fromAddress(host, port))
+    arr<IPAddress> addresses = addressesOf(host)
+    PromiseSource<TCPStream> source = PromiseSource<TCPStream>()
+    promise<TCPStream> p = source.promise
+    Task maker = Task(HostStreamMaker, ->source, ->addresses, port, linked: false).start()
+    return ->p
   }
   /// Connects to an address and a port without blocking.
   public static fun ->promise<TCPStream> connectAsync(IPAddress address, u32 port) {
     return connectAsync(EndPoint.fromAddress(address, port))
+  }
+
+  // connects to the first address that answers; the failure of the last one when none does
+  fun connectAny(arr<IPAddress> addresses, u32 port) {
+    arr<i32> err = arr<i32>[2]
+    err[0] = 10
+    for a in addresses {
+      remote = EndPoint.fromAddress(a, port)
+      sock = connectTo(bytesOf(a), versionOf(a), port, waitOf(timeOut), &err)
+      if sock != null then return
+    }
+    raiseFailure(err, "Connecting")
+  }
+
+  // the socket as a RawSocket that does not close it: for the reader task of a WebSocket (websocket.df)
+  internal fun RawSocket rawSocket() {
+    requireOpen()
+    return viewOf(sock)
   }
 
   fun open() {
@@ -367,19 +412,22 @@ public class TCPListener {
   Socket sock
   EndPoint local
 
-  /// Listens on an end point (port 0: a free port chosen by the OS, see localEndpoint).
-  public TCPListener(EndPoint endPoint) {
+  /// Listens on an end point (port 0: a free port chosen by the OS, see localEndpoint). backlog is the number of connections the OS
+  /// keeps waiting for accept; 0 (the default) is the largest the OS allows.
+  public TCPListener(EndPoint endPoint, u32 backlog = 0) {
     arr<i32> err = arr<i32>[2]
-    sock = listenOn(bytesOf(endPoint.ipAddr), versionOf(endPoint.ipAddr), endPoint.port, 0, &err)
+    i32 waiting = 2147483647
+    if backlog < 2147483647 then waiting = (i32)backlog
+    sock = listenOn(bytesOf(endPoint.ipAddr), versionOf(endPoint.ipAddr), endPoint.port, waiting, &err)
     if sock == null then raiseFailure(err, "Listening")
     arr<u8> bytes = arr<u8>[16]
     i32 ok, i32 v, u32 p = endpointOf(sock, 0, &bytes)
     local = EndPoint.fromAddress(addressFrom(bytes, 0, v), p)
   }
-  /// Listens on an end point written as text ("0.0.0.0:8080", "[::1]:8080").
+  /// Listens on an end point written as text ("0.0.0.0:8080", "[::1]:8080"), with the largest backlog the OS allows.
   public TCPListener(string endPoint) : TCPListener(endPointOf(endPoint)) { }
-  /// Listens on an address written as text, or a host name, and a port.
-  public TCPListener(string endPoint, u32 port) : TCPListener(EndPoint.fromAddress(endPoint, port)) { }
+  /// Listens on an address written as text, or a host name, and a port; backlog as for the first constructor.
+  public TCPListener(string endPoint, u32 port, u32 backlog = 0) : TCPListener(EndPoint.fromAddress(endPoint, port), backlog) { }
 
   /// True while the listener listens.
   public fun bool get_isListening() { sock != null }
@@ -425,5 +473,216 @@ class StreamMaker(->PromiseSource<TCPStream> source, ->promise<RawSocket> pendin
     source.fire(TCPStream(adopt(raw), 30000, incoming))
     catch Exception ex { source.fail(->ex) }
     return 0
+  }
+}
+
+// ---------------------------------------------------------------- UDP
+
+/// A datagram received by UDPSocket.read or receiveAsync: its length (null when read with length 0 found none waiting) and its sender.
+public struct Datagram {
+  u64? length,
+  EndPoint sender
+}
+
+// the number of bytes of a slice of a buffer (length u64.MAX: the rest of the buffer)
+fun u64 sliceOf(u64 total, u64 start, u64 length) {
+  if start > total then throw InvalidBufferRangeException("start is past the end of the buffer")
+  if length == 18446744073709551615ul then return total - start
+  if length > total - start then throw InvalidBufferRangeException("start and length are outside the buffer")
+  return length
+}
+
+// the Datagram of what netcore.c received
+fun Datagram datagramOf(RawDatagram raw) {
+  IPAddress from = IPAddress()
+  if raw.version == 6 then from.version = IPVersion.IPv6
+  u64 i = 0
+  while i < 16 {
+    from.ipAddr[i] = raw.addr[i]
+    i++
+  }
+  Datagram made = Datagram()
+  made.length = raw.length
+  made.sender = EndPoint.fromAddress(from, raw.port)
+  return made
+}
+
+/// A UDP socket: sends datagrams to any end point and, when bound to a local end point, receives the datagrams sent to it.
+/// The blocking calls wait at most timeOut milliseconds.
+public class UDPSocket {
+  Socket sock
+  bool bound = false
+  bool closed = false
+  /// The time out in milliseconds of the blocking operations (read, write); the async ones use the timeout of the wait.
+  /// 0 raises InvalidZeroTimeoutException.
+  public u32 timeOut = 30000
+
+  /// An unbound socket, for sending: the OS gives it a local port at the first write, and the answers to it can be read from then on.
+  public UDPSocket() { }
+  /// A socket bound to a local end point, to receive the datagrams sent to it (port 0: a free port chosen by the OS, see
+  /// localEndpoint).
+  public UDPSocket(EndPoint endPoint) {
+    arr<i32> err = arr<i32>[2]
+    sock = udpOn(bytesOf(endPoint.ipAddr), versionOf(endPoint.ipAddr), endPoint.port, 1, &err)
+    if sock == null then raiseFailure(err, "Binding")
+    bound = true
+  }
+  /// A socket bound to a local end point written as text ("0.0.0.0:5000", "[::1]:5000").
+  public UDPSocket(string endPoint) : UDPSocket(endPointOf(endPoint)) { }
+  /// A socket bound to a local address written as text, or a host name, and a port.
+  public UDPSocket(string endPoint, u32 port) : UDPSocket(EndPoint.fromAddress(endPoint, port)) { }
+  /// A socket bound to a local address, on a free port chosen by the OS.
+  public UDPSocket(IPAddress address) : UDPSocket(EndPoint.fromAddress(address, 0)) { }
+  /// A socket bound to a local address and a port.
+  public UDPSocket(IPAddress address, u32 port) : UDPSocket(EndPoint.fromAddress(address, port)) { }
+
+  /// True when the socket was bound to a local end point by its constructor.
+  public fun bool get_isBound() { bound }
+  /// The local end point (with the port the OS chose); the port is u32.MAX while an unbound socket has sent nothing.
+  public fun EndPoint get_localEndpoint() {
+    if sock == null then return EndPoint.fromAddress(IPAddress(), 4294967295)
+    arr<u8> bytes = arr<u8>[16]
+    i32 ok, i32 v, u32 p = endpointOf(sock, 0, &bytes)
+    return EndPoint.fromAddress(addressFrom(bytes, 0, v), p)
+  }
+
+  // the socket of a write: an unbound socket makes it for the version of its first destination
+  fun forWriting(IPAddress destination) {
+    if closed then throw UsingClosedSocketException("The socket is closed")
+    if sock != null then return
+    arr<i32> err = arr<i32>[2]
+    sock = udpOn(arr<u8>[16], versionOf(destination), 0, 0, &err)
+    if sock == null then raiseFailure(err, "Writing")
+  }
+
+  fun forReading() {
+    if closed then throw UsingClosedSocketException("The socket is closed")
+    if sock == null then throw NetworkException("Reading: the socket is not bound and has sent nothing, so nothing can arrive")
+  }
+
+  /// Reads the next datagram into the buffer, waiting at most timeOut (ReadWriteTimedOutException): its length and its sender. The
+  /// part of a datagram larger than the slice is lost. With length 0 it does not wait: it only checks whether a datagram can be taken,
+  /// and gives length 0 and the sender when one is waiting (it stays to be read), length null when none is.
+  public fun Datagram read(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul) {
+    forReading()
+    u64 count = sliceOf(buffer.len, start, length)
+    i32 waiting = 0
+    if count > 0 then waiting = waitOf(timeOut)
+    arr<u8> addr = arr<u8>[16]
+    arr<i32> err = arr<i32>[2]
+    i64 got, i32 v, u32 p = receiveFrom(sock, &buffer, start, count, waiting, &addr, &err)
+    Datagram made = Datagram()
+    if got == -2 {
+      if count == 0 then return made
+      throw ReadWriteTimedOutException($"Reading: no datagram in {timeOut} ms")
+    }
+    if got < 0 then raiseFailure(err, "Reading")
+    made.length = (u64)got
+    made.sender = EndPoint.fromAddress(addressFrom(addr, 0, v), p)
+    return made
+  }
+
+  /// Sends the slice of the buffer as one datagram to destination, waiting at most timeOut for room (ReadWriteTimedOutException).
+  public fun write(EndPoint destination, arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul) {
+    forWriting(destination.ipAddr)
+    u64 count = sliceOf(buffer.len, start, length)
+    arr<i32> err = arr<i32>[2]
+    i64 sent = transmitTo(sock, buffer, start, count, bytesOf(destination.ipAddr), versionOf(destination.ipAddr), destination.port,
+      waitOf(timeOut), &err)
+    if sent == -2 then throw ReadWriteTimedOutException($"Writing: no room in {timeOut} ms")
+    if sent < 0 then raiseFailure(err, "Writing")
+  }
+
+  /// Does nothing on UDP: a datagram is sent whole by write.
+  public fun flush() { }
+
+  /// Closes the socket; its pending async operations fail with UsingClosedSocketException.
+  public fun close() {
+    closed = true
+    if sock != null then closeSocket(sock)
+  }
+
+  /// Receives the next datagram into the buffer without blocking: the promise fires with its length and its sender. The buffer is
+  /// locked until the promise ends; a network error fails the promise. The wait has the timeout.
+  public fun ->promise<Datagram> receiveAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul) {
+    forReading()
+    u64 count = sliceOf(buffer.len, start, length)
+    PromiseSource<Datagram> source = PromiseSource<Datagram>()
+    promise<Datagram> p = source.promise
+    promise<RawDatagram> pending = receiveFromStart(sock, &buffer, start, count)
+    Task maker = Task(DatagramMaker, ->source, ->pending, linked: false).start()
+    return ->p
+  }
+
+  /// Sends the slice of the buffer as one datagram to destination without blocking: the promise fires with the bytes sent. The
+  /// buffer is locked until the promise ends; a network error fails the promise.
+  public fun ->promise<u64> writeAsync(EndPoint destination, &arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul) {
+    forWriting(destination.ipAddr)
+    u64 count = sliceOf(buffer.len, start, length)
+    return transmitToStart(sock, &buffer, start, count, bytesOf(destination.ipAddr), versionOf(destination.ipAddr), destination.port)
+  }
+}
+
+// the task behind receiveAsync: waits for the datagram of netcore.c and fires it as a Datagram, or fails with the exception of the
+// socket; not linked to the caller, as StreamMaker
+class DatagramMaker(->PromiseSource<Datagram> source, ->promise<RawDatagram> pending) {
+  fun i32 taskRun() {
+    RawDatagram raw = RawDatagram()
+    bool arrived = false
+    while !arrived {
+      wait
+        on pending as got {
+          raw = got
+          arrived = true
+        }
+        timeout 60000 { }
+    }
+    source.fire(datagramOf(raw))
+    catch Exception ex { source.fail(->ex) }
+    return 0
+  }
+}
+
+// the task behind connectAsync with a host: tries each address in turn, fires the first stream that connects, or fails with the
+// exception of the last address
+class HostStreamMaker(->PromiseSource<TCPStream> source, ->arr<IPAddress> addresses, u32 port) {
+  fun i32 taskRun() {
+    if addresses.len == 0 {
+      source.fail(CannotResolveAddressException("Connecting: the host has no address"))
+      return 0
+    }
+    u64 i = 0
+    while i + 1 < addresses.len {
+      RawSocket raw = attempt(addresses[i])
+      if raw != null {
+        source.fire(TCPStream(adopt(raw), 30000, false))
+        return 0
+      }
+      i++
+    }
+    // the last address: its failure is the one of the promise
+    RawSocket last = connected(addresses[i])
+    source.fire(TCPStream(adopt(last), 30000, false))
+    return 0
+    catch Exception ex {
+      source.fail(->ex)
+      return 0
+    }
+  }
+
+  // the socket connected to an address; raises the failure of the connection
+  fun RawSocket connected(IPAddress a) {
+    promise<RawSocket> pending = connectStart(bytesOf(a), versionOf(a), port)
+    RawSocket raw = null
+    while raw == null {
+      raw = wait pending timeout 60000 { null }
+    }
+    return raw
+  }
+
+  // the socket connected to an address that is not the last, or null: the next address is tried
+  fun RawSocket attempt(IPAddress a) {
+    return connected(a)
+    catch Exception ex { return null }
   }
 }

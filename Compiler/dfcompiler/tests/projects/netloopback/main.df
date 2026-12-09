@@ -105,3 +105,11 @@ u32 freePort = 0
 }
 TCPStream refused = TCPStream("127.0.0.1", freePort, timeOut: 10000)
 catch ConnectionRefusedException ex { Console.log("caught: connection refused") }
+
+// a backlog: the connections the OS keeps waiting for accept
+TCPListener small = TCPListener(EndPoint.fromAddress("127.0.0.1", 0), backlog: 2)
+TCPStream first = TCPStream("127.0.0.1", small.localEndpoint.port, timeOut: 5000)
+TCPStream taken = small.accept(timeOut: 5000)
+Console.log($"backlog 2: listening {small.isListening}, accepted {taken != null}")
+TCPListener named = TCPListener("127.0.0.1", 0, backlog: 1)
+Console.log($"backlog 1 by host and port: listening {named.isListening}")

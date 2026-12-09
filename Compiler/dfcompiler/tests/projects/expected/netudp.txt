@@ -1,0 +1,17 @@
+bound: true false, port chosen: true, unbound port: 4294967295
+nothing waiting: null
+one waiting: 0, from the sender: true
+read: 5 bytes 104 111, from the sender: true
+slice: 3 bytes 101 108
+cut: 2 bytes 104 101
+answer: 1 byte 42, from the receiver: true
+caught: Reading: no datagram in 100 ms
+locked: Writing On A Locked Buffer Exception
+written: 3
+received: 3 bytes 7 9, from the sender: true
+nothing in 100 ms: null
+caught: Reading: the socket is closed
+caught: The socket is closed
+caught: Reading: the socket is not bound and has sent nothing, so nothing can arrive
+end
+---- exit code 0 ----

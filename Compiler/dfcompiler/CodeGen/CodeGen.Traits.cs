@@ -179,7 +179,7 @@ public sealed partial class CodeGen {
             throw Error("'var' cannot be used for a property: write its type", member);
           }
           if (FieldCandidates(trait, member.Text!).Any()) {
-            throw Error($"the property '{member.Text}' is already declared in {trait.Name} or its parent trait", member);
+            throw Redeclared(member.Text!, member, FieldCandidates(trait, member.Text!).First().At.Line);
           }
           // private (no keyword, spec 1.6.1): only the code of the trait and, read-only, its sub-traits (spec 11.2)
           string fieldType = ResolveType(typeNode);

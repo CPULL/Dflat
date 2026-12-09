@@ -1773,6 +1773,24 @@ public class ExecProcess {
 /// Returns the value of environment variable name, or "" if it does not exist (case-insensitive on Windows).
 public fun string getEnv(string name)
 
+namespace Root.Hash
+
+/// Returns the 20-byte SHA-1 digest of the slice of data (length uns.MAX: to the end); raises InvalidBufferRangeException when the slice is outside the array.
+/// For protocols that require SHA-1 (WebSocket handshake): not safe against deliberate collisions, so not for passwords or signatures.
+public fun ->arr<byte> sha1(arr<byte> data, uns start = 0, uns length = uns.MAX)
+/// Returns the 20-byte SHA-1 digest of the UTF-8 bytes of text.
+public fun ->arr<byte> sha1(string text)
+
+namespace Root.Conversion
+
+/// Converts bytes to Base64 text and back (RFC 4648).
+public class Base64 {
+  /// Returns the Base64 text of data, padded with '='; urlSafe uses '-' and '_' instead of '+' and '/'.
+  public static fun ->string encode(arr<byte> data, bool urlSafe = false)
+  /// Returns the bytes of a Base64 text (either alphabet, with or without padding), or null when the text is not Base64.
+  public static fun ->arr<byte> decode(string text)
+}
+
 namespace Root.IO
 
 /// Options for File.delete() (None and All are built in; combine flags with |).

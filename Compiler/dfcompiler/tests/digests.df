@@ -1,0 +1,49 @@
+// Root.Hash.sha1 (stdlib 8) and Root.Conversion.Base64 (stdlib 9.1): known digests, the RFC 4648 vectors, both alphabets, invalid text
+namespace app
+import Root
+import Root.Conversion
+
+fun ->string hex(arr<u8> bytes) {
+  string digits = "0123456789abcdef"
+  string text = ""
+  for b in bytes {
+    text += digits[(u64)(b >> 4)]
+    text += digits[(u64)(b & 15)]
+  }
+  return text
+}
+
+Console.log($"sha1 abc: {hex(Hash.sha1("abc"))}")
+Console.log($"sha1 empty: {hex(Root.Hash.sha1(""))}")
+Console.log($"sha1 448 bits: {hex(Hash.sha1("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))}")
+// the lengths around a block of 64 bytes: the padding takes one block more from 56 bytes
+for n in [55, 56, 63, 64, 65, 200] {
+  arr<u8> data = arr<u8>[n]
+  u64 i = 0
+  while i < data.len {
+    data[i] = (u8)(i % 251)
+    i++
+  }
+  Console.log($"sha1 {n} bytes: {hex(Hash.sha1(data))}")
+}
+// a slice: the same digest as the bytes alone
+arr<u8> around = [120, 97, 98, 99, 121]
+Console.log($"sha1 slice: {hex(Hash.sha1(around, 1, 3))}")
+Console.log($"sha1 from 3: {hex(Hash.sha1(around, 3))}")
+arr<u8> d = Hash.sha1(around, 9)
+catch InvalidBufferRangeException ex { Console.log($"caught: {ex.message}") }
+
+// the accept key of a WebSocket handshake (RFC 6455)
+Console.log($"accept: {Base64.encode(Hash.sha1("dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))}")
+
+for word in ["", "f", "fo", "foo", "foob", "fooba", "foobar"] {
+  arr<u8> bytes = word.toCStr()
+  string encoded = Root.Conversion.Base64.encode(bytes[0..bytes.len - 1]!)
+  arr<u8> back = Base64.decode(encoded)
+  Console.log($"'{word}' -> '{encoded}' -> {back.len} bytes, same: {hex(back) == hex(bytes[0..bytes.len - 1]!)}")
+}
+arr<u8> high = [251, 255, 191]
+Console.log($"standard: {Base64.encode(high)}, url safe: {Base64.encode(high, urlSafe: true)}")
+Console.log($"both alphabets: {hex(Base64.decode("-_-/"))}")
+Console.log($"no padding: {hex(Base64.decode("Zm9vYg"))}")
+Console.log($"invalid: {Base64.decode("Zm9$") == null} {Base64.decode("Z") == null} {Base64.decode("Zm9vYg=") == null} {Base64.decode("Zm=v") == null}")

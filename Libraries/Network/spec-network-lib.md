@@ -53,7 +53,7 @@ public struct EndPoint {
 	public static fun EndPoint fromNumbers(u32 addressNumeric, u32 port) {}
 }
 ```
-In case the DNS returns multiple addresses, the first one is used.
+An `EndPoint` holds one address: when the DNS gives several, `fromAddress` takes the first. A connection made from a host name (`TCPStream(host, port)`, `connectAsync(host, port)`, `connectAsync("host:port")`, `WebSocket(url)`) tries each address of the host in turn until one connects (`localhost` gives `::1` and `127.0.0.1`, and a server may listen on only one of them); when none connects it fails with the exception of the last one.
 
 ## DNS
 ```
@@ -196,6 +196,7 @@ using the original connection parameters. |
 |  | UsingPeerClosedConnectionException | Trying to write to a socket that has already been closed by the remote peer. (On some operating systems, writing to a broken pipe also triggers a fatal signal unless handled). |
 |  | ReadWriteTimedOutException | (parent NetworkTimedOutException) A blocking read or write operation exceeded the socket's configured timeout limit because the connection stalled or the peer stopped responding. |
 |  | WebSocketHandshakeException | Problems, during the handshake, in the establishing a web socket connection |
+|  | WebSocketUnexpectedMessageException | `receiveText` found a binary message next, or `receiveBinary` a text one; the message stays for the next receive. From `receiveTextAsync` its field `arr<byte> received` holds the bytes of the binary message |
 |  | NetworkInvalidAddressException | The IP address, the host name or the endpoint text is invalid. |
 |  | DNSNotConfiguredException | No DNS server is defined by the OS, when a name is resolved without giving one. |
 |  | CannotCreateTCPStreamException | The construction of the TCPStream itself fails. |
@@ -216,9 +217,9 @@ class TCPListener {
 	public readonly bool isListening
 	public readonly EndPoint localEndpoint
 
-	TCPListener TCPListener(EndPoint endPoint)
-	TCPListener TCPListener(string endPoint)
-	TCPListener TCPListener(string endPoint, u32 port)
+	TCPListener TCPListener(EndPoint endPoint, u32 backlog = 0) // backlog: the connections the OS keeps waiting for accept; 0 is the largest the OS allows
+	TCPListener TCPListener(string endPoint)                    // "host:port", with the largest backlog
+	TCPListener TCPListener(string endPoint, u32 port, u32 backlog = 0)
 
 	fun TCPStream accept(u32 timeOut = 720000) // Waits for an incoming connection (blocking), at most timeOut milliseconds (12 minutes by default): then the silent AcceptingConnectionsTimeoutException and null. 0 raises InvalidZeroTimeoutException (15.3)
 	fun ->promise<TCPStream> acceptAsync() // The next incoming connection; the waiter owns the stream it receives
@@ -246,9 +247,10 @@ while stillAlive {
 
 ```
 public readonly bool isBound // true if the socket is bound to a local port
-public const EndPoint localEndpoint // local endpoint
+public readonly EndPoint localEndpoint // local endpoint
+public u32 timeOut = 30000 // timeout in milliseconds of the blocking operations (read, write); the async ones use the timeout of the wait. 0 raises InvalidZeroTimeoutException (15.3): there is no infinite wait
 
-UDPSocket UDPSocket() // Creates an unbound socket (useful just for sending).
+UDPSocket UDPSocket() // Creates an unbound socket (useful just for sending). Reading it before its first write raises NetworkException: nothing can arrive
 UDPSocket UDPSocket(string endPoint) // Creates and binds a socket to a local endpoint to listen for incoming datagrams.
 UDPSocket UDPSocket(string endPoint, u32 port) // Creates and binds a socket to a local endpoint to listen for incoming datagrams.
 UDPSocket UDPSocket(IPAddress address) // Creates and binds a socket to a local endpoint to listen for incoming datagrams.
@@ -259,14 +261,14 @@ UDPSocket UDPSocket(EndPoint endPoint) // Creates and binds a socket to a local 
 
 | Definition | Description |
 |---|---|
-| `(uns? length, EndPoint sender) read(arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>)` | Reads into the buffer; returns the number of bytes read and the ip of the sender as tuple. When length is 0 read is a non blocking call |
-| `write(arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>, EndPoint destination)` | Writes from the buffer to the destination IP address | 
-| `flush()` | Sends pending outgoing data immediately, checks if any wait is pending |
+| `Datagram read(&arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>)` | Reads the next datagram into the buffer; gives its length and its sender, the same result as `receiveAsync`. Raises `ReadWriteTimedOutException` when no datagram arrives within `timeOut`. When length is 0 read does not block: it only checks whether a datagram can be taken, and gives `length` 0 and the sender when one is waiting, `length` `null` when none is |
+| `write(EndPoint destination, arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>)` | Writes the slice as a single datagram to destination; raises `ReadWriteTimedOutException` when it cannot be sent within `timeOut` An unbound socket gets its local port from the OS at its first write; from then on the answers to it can be read | 
+| `flush()` | Does nothing on UDP: a datagram is sent whole by `write`. It is there because `flush()` is expected on a socket |
 | `close()` | Closes the socket and releases its resources |
-| `promise<Datagram> receiveAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>)` | Receives the next datagram into the buffer without blocking; the promise fires with its length and its sender |
-| `promise<uns> writeAsync(&arr<byte> buffer, uns start = 0, uns length = uns.MAX, EndPoint destination)` | Sends the slice as a single datagram to destination without blocking; buffer is locked until the promise fires with the number of bytes sent. Fails with a network exception on error. |
+| `promise<Datagram> receiveAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of the buffer>)` | Receives the next datagram into the buffer without blocking; the promise fires with its length and its sender. A length of 0 has no special meaning here (the check of `read` with length 0 is only for the blocking form) |
+| `promise<uns> writeAsync(EndPoint destination, &arr<byte> buffer, uns start = 0, uns length = uns.MAX)` | Sends the slice as a single datagram to destination without blocking; buffer is locked until the promise fires with the number of bytes sent. Fails with a network exception on error. |
 
-`struct Datagram { uns? length, EndPoint sender }`: what `receiveAsync` gives; a struct of plain values, so a promise carries it.
+`struct Datagram { uns? length, EndPoint sender }`: what `read` and `receiveAsync` give; a struct of plain values, so a promise carries it.
 
 ## WebSocket
 WebSockets run on top of TCP (usually initiated via an HTTP handshake on ports 80 or 443, or ws:// / wss://). Since it's message-oriented rather than raw byte-stream-oriented, the API should reflect sending and receiving text or binary frames.
@@ -275,25 +277,40 @@ WebSockets run on top of TCP (usually initiated via an HTTP handshake on ports 8
 
 ```
 public readonly bool isConnected // true if the WebSocket handshake completed successfully
-public const string url // the target ws:// or wss:// URL
-public const EndPoint address // The ip and port of the connection
+public readonly string url // the target ws:// URL
+public readonly EndPoint address // The ip and port of the connection
+public u32 timeOut = 30000 // timeout in milliseconds of the blocking operations (the constructor, receives, sends); the async ones use the timeout of the wait. 0 raises InvalidZeroTimeoutException (15.3)
 
-WebSocket WebSocket(string url) // Connects to a WebSocket server, handling the underlying TCP connection and HTTP upgrade handshake.
+WebSocket WebSocket(string url, u32 timeOut = 30000) // Connects to a WebSocket server, handling the underlying TCP connection and HTTP upgrade handshake.
+static ->promise<WebSocket> connectAsync(string url) // Connects without blocking; the waiter owns the WebSocket it receives
 ```
 
-Exceptions: Can throw ConnectionRefusedException, ConnectionTimedOutException, or WebSocketHandshakeException.
+A blocking operation that runs past `timeOut` raises `ReadWriteTimedOutException` (`ConnectionTimedOutException` while connecting). When the server closes the connection, the receives give `null` (an array can be null without `?`), as `read` at the end of a stream, and `isConnected` becomes false when a blocking receive gives that `null` (an async receive cannot tell the WebSocket; its next receive gives `null` again). A blocking receive that times out leaves the message it waited for on its way: the next receive, blocking or async, gets it.
+
+Exceptions: Can throw ConnectionRefusedException, ConnectionTimedOutException, or WebSocketHandshakeException. A `wss://` url raises NetworkInvalidAddressException until TLS is there (parked, see the end).
+
+Text and binary messages arrive on the same connection, in the order they were sent. `receive` takes the next message of either kind; the typed calls expect one kind and raise `WebSocketUnexpectedMessageException` when the next message is of the other kind: that message is not taken, the next `receive` gives it. An async typed form keeps nothing for the next receive: `receiveTextAsync` fails its promise with the exception, which holds the bytes of the binary message in its field `received`.
+
+Pings of the server are answered inside the receive calls, with nothing in the API.
+
+`class WebSocketMessage { readonly WebSocketMessageKind kind, readonly string? text, readonly arr<byte> data }`, `enum WebSocketMessageKind { Text, Binary }`: what `receive` gives; `text` is set for a text message, `data` for a binary one.
 
 | Definition | Description |
 |---|---|
-| `string receiveText()` | Blocks until a text message frame is received from the server. |
-| `promise<string> receiveTextAsync()` | The next text message frame, without blocking |
+| `WebSocketMessage? receive()` | Blocks until the next message, text or binary, is received. |
+| `promise<WebSocketMessage?> receiveAsync()` | The next message, text or binary, without blocking. |
+| `string? receiveText()` | Blocks until a text message frame is received from the server. |
+| `promise<string?> receiveTextAsync()` | The next text message frame, without blocking |
 | `arr<byte> receiveBinary()` | Blocks until a binary message frame is received. |
-| `promise<Frame> receiveBinaryAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Receives the next part of a binary message into the buffer, without blocking. A message bigger than the buffer comes in several parts: each promise gives the length of its part, and `endOfMessage` is true on the last one |
+| `promise<Frame> receiveBinaryAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Receives the next part of a binary message into the buffer, without blocking. A message bigger than the buffer comes in several parts: each promise gives the length of its part, and `endOfMessage` is true on the last one. Not built: see the end |
 
-`struct Frame { uns length, bool endOfMessage }`: what `receiveBinaryAsync` gives.
-| `bool sendText(string message)` | Sends a text frame. |
-| `bool sendBinary(arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Sends a binary data frame. |
+| `sendText(string message)` | Sends a text frame; raises the network exception on failure. |
+| `promise<u64> sendTextAsync(string message)` | Sends a text frame without blocking; the promise fires with the bytes of the message once the whole frame is handed to the OS. |
+| `sendBinary(arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Sends a binary data frame; raises the network exception on failure. |
+| `promise<u64> sendBinaryAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Sends a binary frame without blocking; the bytes are copied into the masked frame at once, so `buffer` is free again when the call returns; the promise fires with the bytes sent, once the whole frame is handed to the OS. |
 | `close(u16 statusCode = 1000, string reason = "")` | Sends a WebSocket close frame and terminates the underlying TCP connection gracefully. |
+
+`struct Frame { uns? length, bool endOfMessage }`: what `receiveBinaryAsync` gives; `length` is null when the server closed the connection.
 
 ## TLSStream
 Inherits from `Root.IO.Stream`. Provides encrypted TLS communications on top of a `TCPStream`, using the OS certificate store by default to verify the peer.
@@ -349,5 +366,12 @@ Some methods are inherited from `Root.IO.Stream`.
 
 ## Things to decide and fix
 
-- TLS: wss:// needs it, and nothing in the spec covers it. Is TLS in scope for this library, or ws:// only for now? Is TCPStream also used for TLS?
-- Server side: TCPListener has no backlog. WebSocket has no server mode. Is a server in scope for first version?
+First version (user 2026-12-09): TCP and UDP, `TCPListener` with a backlog, the WebSocket client over `ws://`, and an example program (NetworkExample).
+
+Open: `receiveBinaryAsync(&buffer)` in parts is not built. The parts of one message need state kept between two calls (the rest of the message), and the promise of an async call is fired by a task, which cannot write into the WebSocket nor into a buffer lent to the call. Proposal: `promise<arr<byte>> receiveBinaryAsync()` with the whole message, as `receiveTextAsync`.
+
+Parked for a future release:
+- TLS: `TLSStream` and `wss://` (a `WebSocket` given a `wss://` url fails until then).
+- WebSocket server mode.
+- The DNS forms that name a DNS server (see DNS, on hold).
+- Pools of listeners and connections.

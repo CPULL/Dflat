@@ -493,7 +493,7 @@ sealed partial class SourceLoader {
 
   // the namespaces of the stdlib; Console, Math, Random, ExecProcess ... are classes of Root, so importing them gives one name (spec 16.2)
   // Root.Tasks (spec 20): importing it turns on the multitasking runtime (SourceLoader.TasksImported)
-  static readonly HashSet<string> StdNamespaces = new() { "root", "root.io", "root.tasks" };
+  static readonly HashSet<string> StdNamespaces = new() { "root", "root.io", "root.tasks", "root.conversion" };
 
   // the names directly inside a stdlib namespace; none yet for a namespace whose declarations are not written (Root.Tasks)
   static Dictionary<string, string> StdNames(string ns) => StdChildren.TryGetValue(ns, out var names) ? names : new Dictionary<string, string>();
@@ -520,7 +520,7 @@ sealed partial class SourceLoader {
         throw new CompileException($"'{name}' is written '{declared}' in {path[..dot]}: an import writes the name as it is declared, only the namespace part is case-insensitive (spec 16.1)", statement.Line);
       }
       if (!StdNamespaces.Contains(parent) || !StdChildren.TryGetValue(parent, out var names) || !names.TryGetValue(name, out var written)) {
-        throw new CompileException($"'{path}' is not a namespace or a name of the standard library: import Root, Root.IO, Root.Tasks, or one name of them (Root.Console, Root.IO.File)", statement.Line);
+        throw new CompileException($"'{path}' is not a namespace or a name of the standard library: import Root, Root.IO, Root.Tasks, Root.Conversion, or one name of them (Root.Console, Root.IO.File)", statement.Line);
       }
       found.Add((name, written));
     }

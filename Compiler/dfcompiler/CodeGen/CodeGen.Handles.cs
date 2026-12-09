@@ -30,7 +30,8 @@ public sealed partial class CodeGen {
   void DeclareHandles(Node program) {
     foreach (var node in program.Children.Where(statement => statement.Kind == "Handle")) {
       if (handles.ContainsKey(node.Text!) || IsKnownType(node.Text!)) {
-        throw Error($"'{node.Text}' is already declared", node);
+        throw Redeclared(node.Text!, node, handles.TryGetValue(node.Text!, out var first) ? first.Node.Line
+          : classes.TryGetValue(node.Text!, out var cls) ? cls.Node.Line : structs.TryGetValue(node.Text!, out var st) ? st.Node.Line : 0);
       }
       string made = Normalize(ResolveType(node.Children.First(child => TypeNodeKinds.Contains(child.Kind))));
       if (made != "addr" && !IsInt(made)) {

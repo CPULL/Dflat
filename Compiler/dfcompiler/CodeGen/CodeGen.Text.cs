@@ -546,6 +546,13 @@ public sealed partial class CodeGen {
         && Mentions(program, node => node.Text is "ExecProcess" or "RunResult" || node.Text?.Contains("ExecProcess.") == true || node.Text?.EndsWith(".RunResult") == true)) {
       source.AppendLine(ExecPrelude);
     }
+    // Root.Hash (stdlib 8) and Root.Conversion.Base64 (stdlib 9.1): classes written in Dflat (CodeGen.Digests.cs)
+    if (!userTypes.Contains("Hash") && Mentions(program, node => node.Text is "Hash" || node.Text?.Contains("Hash.") == true)) {
+      source.AppendLine(HashPrelude);
+    }
+    if (!userTypes.Contains("Base64") && Mentions(program, node => node.Text is "Base64" || node.Text?.Contains("Base64.") == true)) {
+      source.AppendLine(Base64Prelude);
+    }
     // Root.Tasks (spec 20): the class Task and its enums, written in Dflat (TasksPrelude); only with import Root.Tasks
     if (TasksMode && !userTypes.Contains("Task") && !userTypes.Contains("Thread") && Mentions(program, node => node.Text is "Task" or "Thread" or "RunStatus" or "RunKind"
         or "Signal" or "SignalMode" or "KnownSignals" or "Token" or "Event" or "EventMode" or "EventQueueFullMode")) {

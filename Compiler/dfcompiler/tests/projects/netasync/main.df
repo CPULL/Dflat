@@ -62,6 +62,20 @@ catch ConnectionRefusedException ex { Console.log($"caught: {ex.message}") }
 promise<TCPStream> quiet = listener.acceptAsync()
 TCPStream late = wait quiet timeout 100 { null }
 Console.log($"no client in 100 ms: {late == null}")
+// a host with several addresses: localhost gives ::1 first on Windows, the listener is on 127.0.0.1 only; each address is tried
+TCPListener v4 = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+u32 v4Port = v4.localEndpoint.port
+promise<TCPStream> viaName = TCPStream.connectAsync("localhost", v4Port)
+TCPStream named = wait viaName timeout 15000 { null }
+Console.log($"connectAsync through localhost: {named != null}")
+promise<TCPStream> viaText = TCPStream.connectAsync($"localhost:{v4Port}")
+TCPStream texted = wait viaText timeout 15000 { null }
+Console.log($"connectAsync through localhost:port: {texted != null}")
+TCPStream blocking = TCPStream("localhost", v4Port, timeOut: 5000)
+Console.log($"TCPStream through localhost: {blocking.isConnected}")
+promise<TCPStream> unanswered = TCPStream.connectAsync("localhost", freePort)
+TCPStream nothing = wait unanswered timeout 15000 { null }
+catch ConnectionRefusedException ex { Console.log($"no address answers: {ex.message}") }
 server.close()
 listener.close()
 Console.log("end")

@@ -95,10 +95,98 @@ public sealed partial class CodeGen {
   }
 
   // no shadowing: a local with the same name as one in an enclosing block is an error
-  static void CheckNotShadowing(string name, Scope scope, Node at) {
+  void CheckNotShadowing(string name, Scope scope, Node at) {
     if (scope.Find(name) != null) {
-      throw Error($"'{name}' is already declared in this block or an enclosing one", at);
+      throw Redeclared(name, at);
     }
+  }
+
+  // a name declared again: "'x' declared at line 12 was already declared at line 5", with the file of the first declaration when it is
+  // in another file. firstLine: the line of the first declaration; 0 looks for it before the second one, in the function being compiled
+  // (its parameters and declarations), then at the top level of the program
+  CompileException Redeclared(string name, Node second, int firstLine = 0) {
+    if (firstLine <= 0) {
+      firstLine = EarlierDeclarationLine(name, second);
+    }
+    string message = $"'{name}' declared at line {SourceMap.RealLine(second.Line)} was already declared";
+    if (firstLine <= 0) {
+      return Error(message, second);
+    }
+    string where = firstLine / SourceMap.Stride == second.Line / SourceMap.Stride ? "" : $" of {SourceMap.FileName(firstLine)}";
+    return Error($"{message} at line {SourceMap.RealLine(firstLine)}{where}", second);
+  }
+
+  // a name declared again in the same block or in a block inside it, found before anything is compiled: the passes that read the whole
+  // program by name (the ownership of an array, the type a later use expects) would otherwise stop at a use of the first declaration with
+  // the type of the second. A function, a constructor, a lambda and an atEnd start again; sibling blocks may reuse a name; the top level of
+  // each file of the program is one block
+  void CheckRedeclarations(Node program) {
+    var files = new Dictionary<int, Dictionary<string, Node>>();   // the top level of each file
+    void Declare(Node decl, List<Dictionary<string, Node>> scopes) {
+      if (decl.Text == null || decl.Children.Any(child => child.Kind == "Imported")) {
+        return;
+      }
+      if (scopes.FirstOrDefault(scope => scope.ContainsKey(decl.Text)) is { } holder) {
+        throw Redeclared(decl.Text, decl, holder[decl.Text].Line);
+      }
+      scopes[^1][decl.Text] = decl;
+    }
+    void Walk(Node n, List<Dictionary<string, Node>> scopes) {
+      if (n.Line >= LibraryLine) {
+        return;
+      }
+      if (n.Kind is "Fun" or "Constructor" or "Lambda" or "AtEnd" or "Class" or "Struct" or "Trait" or "Enum") {
+        foreach (var child in n.Children) {
+          Walk(child, new List<Dictionary<string, Node>>());
+        }
+        return;
+      }
+      var inner = n.Kind == "Block" ? new List<Dictionary<string, Node>>(scopes) { new() } : scopes;
+      foreach (var child in n.Children) {
+        if (n.Kind == "Block" && child.Kind == "Decl") {
+          Declare(child, inner);
+        } else {
+          Walk(child, inner);
+        }
+      }
+    }
+    foreach (var statement in program.Children.Where(statement => statement.Line < LibraryLine)) {
+      int file = statement.Line / SourceMap.Stride;
+      if (!files.TryGetValue(file, out var top)) {
+        files[file] = top = new();
+      }
+      var scopes = new List<Dictionary<string, Node>> { top };
+      if (statement.Kind == "Decl") {
+        Declare(statement, scopes);
+      } else {
+        Walk(statement, scopes);
+      }
+    }
+  }
+
+  int EarlierDeclarationLine(string name, Node second) {
+    int found = 0;
+    void Visit(Node n, bool topLevel) {
+      if (n != second && n.Text == name && n.Line <= second.Line && n.Line > found
+          && n.Kind is "Decl" or "Param" or "GiftParam" or "ValueParam" or "VariadicParam" or "WritableRefParam" or "Semaphore" or "Handle") {
+        found = n.Line;
+      }
+      if (topLevel && n.Kind is "Fun" or "Class" or "Struct" or "Trait" or "Enum" or "Lambda") {
+        return;   // the top level of the program: not the declarations inside its functions and types
+      }
+      foreach (var child in n.Children) {
+        Visit(child, topLevel);
+      }
+    }
+    if (currentFun != null) {
+      Visit(currentFun.Node, false);
+    }
+    if (found == 0 && programNode != null) {
+      foreach (var statement in programNode.Children) {
+        Visit(statement, true);
+      }
+    }
+    return found;
   }
 
   // ---------------------------------------------------------------- calls: named arguments and overloading

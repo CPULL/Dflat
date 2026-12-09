@@ -72,7 +72,7 @@ public sealed partial class CodeGen {
         throw Error("a global takes no other modifier: [public] global <Class> <name> = <Class>(...) (spec 18.1)", decl);
       }
       if (globals.ContainsKey(name) || globalConsts.ContainsKey(name)) {
-        throw Error($"'{name}' is already declared in this scope", decl);
+        throw Redeclared(name, decl, globals.TryGetValue(name, out var first) ? first.Decl.Line : 0);
       }
       var typeNode = decl.Children.FirstOrDefault(child => child.Kind == "Type");
       if (typeNode == null || typeNode.Text == "var") {

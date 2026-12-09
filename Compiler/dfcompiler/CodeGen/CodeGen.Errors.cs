@@ -328,7 +328,7 @@ public sealed partial class CodeGen {
       }
       string name = decl.Text!;
       if (frame.Hoisted.ContainsKey(name)) {
-        throw Error($"'{name}' is already declared in this scope", decl);
+        throw Redeclared(name, decl);
       }
       var mods = decl.Children.FirstOrDefault(child => child.Kind == "Mods");
       bool isConst = mods?.Text?.Split(' ').Contains("const") == true;

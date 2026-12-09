@@ -1,0 +1,555 @@
+// The WebSocket client of the Network library over ws:// (spec-network-lib.md, RFC 6455): the handshake over a TCPStream, then text
+// and binary messages. Every message is read by a reader task (WsReader) that the WebSocket keeps as a promise: a blocking receive
+// waits for it with timeOut, and a receive that times out leaves it running for the next one, so no byte is lost.
+namespace network
+
+import Root
+import Root.Tasks
+import Root.Conversion
+
+/// The kind of a WebSocket message.
+public enum WebSocketMessageKind { Text, Binary }
+
+/// A message received by a WebSocket: its kind, and its text (Text) or its bytes (Binary).
+public class WebSocketMessage {
+  WebSocketMessageKind messageKind
+  string? messageText = null
+  arr<u8> messageData = null
+
+  internal WebSocketMessage(WebSocketMessageKind kind, string? text, ->arr<u8> data) {
+    messageKind = kind
+    messageText = text
+    messageData = ->data
+  }
+
+  /// Text or Binary.
+  public fun WebSocketMessageKind get_kind() { messageKind }
+  /// The text of a text message; null for a binary one.
+  public fun string? get_text() { messageText }
+  /// The bytes of a binary message; null for a text one.
+  public fun arr<u8> get_data() { messageData }
+
+  internal fun ->arr<u8> takeData() {
+    return ->messageData
+  }
+}
+
+/// What receiveBinaryAsync gives: the length of the part written into the buffer (null when the server closed the connection) and
+/// whether it is the last part of its message.
+public struct Frame {
+  u64? length,
+  bool endOfMessage
+}
+
+// the parts of a ws:// url: the host, the port (80 by default) and the path with its query ("/" by default)
+class WsUrl {
+  public string host = ""
+  public u32 port = 80
+  public string path = "/"
+
+  public WsUrl(string url) {
+    string rest = ""
+    if url.startsWith("ws://", caseSensitive: false) {
+      rest = url.substr(5, url.len - 5)
+    } else if url.startsWith("wss://", caseSensitive: false) {
+      throw NetworkInvalidAddressException($"'{url}': wss:// needs TLS, which the library does not have yet")
+    } else {
+      throw NetworkInvalidAddressException($"'{url}' is not a ws:// url")
+    }
+    int slash = rest.indexOf('/')
+    int query = rest.indexOf('?')
+    if query >= 0 && (slash < 0 || query < slash) then slash = query
+    string authority = rest
+    if slash >= 0 {
+      authority = rest.substr(0, (uns)slash)
+      path = rest.substr((uns)slash, rest.len - (uns)slash)
+      if path.startsWith("?") then path = "/" + path
+    }
+    if authority.startsWith("[") {
+      int close = authority.indexOf(']')
+      if close < 0 then throw NetworkInvalidAddressException($"'{url}': the IPv6 address has no ]")
+      host = authority.substr(1, (uns)close - 1)
+      string after = authority.substr((uns)close + 1, authority.len - (uns)close - 1)
+      if after.startsWith(":") then port = portOf(after.substr(1, after.len - 1), url)
+    } else {
+      int colon = authority.lastIndexOf(':')
+      host = authority
+      if colon >= 0 {
+        host = authority.substr(0, (uns)colon)
+        port = portOf(authority.substr((uns)colon + 1, authority.len - (uns)colon - 1), url)
+      }
+    }
+    if host == "" then throw NetworkInvalidAddressException($"'{url}' has no host")
+  }
+
+  fun u32 portOf(string text, string url) {
+    i64 n = i64.parse(text, -1)
+    if n < 1 || n > 65535 then throw NetworkInvalidAddressException($"'{url}': '{text}' is not a port")
+    return (u32)n
+  }
+}
+
+// the text of UTF-8 bytes (a 0 inside the bytes ends the text)
+fun ->string textOf(arr<u8> bytes, u64 start, u64 count) {
+  arr<u8> zero = arr<u8>[count + 1]
+  u64 i = 0
+  while i < count {
+    zero[i] = bytes[start + i]
+    i++
+  }
+  string text = string(pointer.to(zero)!)
+  return text
+}
+
+// a frame of a client: the final bit, the opcode, the length, a mask and the masked payload (a client always masks, RFC 6455 5.3)
+fun ->arr<u8> frameOf(u8 opcode, arr<u8> payload, u64 start, u64 count) {
+  u64 head = 2
+  if count >= 126 then head = 4
+  if count > 65535 then head = 10
+  arr<u8> frame = arr<u8>[head + 4 + count]
+  frame[0] = (u8)(128 | opcode)
+  if head == 2 {
+    frame[1] = (u8)(128ul | count)
+  } else if head == 4 {
+    frame[1] = 254
+    frame[2] = (u8)(count >> 8)
+    frame[3] = (u8)(count & 255ul)
+  } else {
+    frame[1] = 255
+    u64 j = 0
+    while j < 8 {
+      frame[2 + j] = (u8)((count >> (56 - j * 8)) & 255ul)
+      j++
+    }
+  }
+  u64 k = 0
+  while k < 4 {
+    frame[head + k] = (u8)Random.int(0, 255)
+    k++
+  }
+  u64 i = 0
+  while i < count {
+    frame[head + 4 + i] = payload[start + i] ^ frame[head + (i % 4)]
+    i++
+  }
+  return frame
+}
+
+// the handshake of RFC 6455 4.1 over a connected stream: the GET with the upgrade, then the answer 101 with the accept key
+fun handshake(&TCPStream tcp, WsUrl target) {
+  arr<u8> nonce = arr<u8>[16]
+  u64 i = 0
+  while i < 16 {
+    nonce[i] = (u8)Random.int(0, 255)
+    i++
+  }
+  string key = Base64.encode(nonce)
+  string request = $"GET {target.path} HTTP/1.1\r\nHost: {target.host}:{target.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+  arr<u8> bytes = request.toCStr()
+  tcp.write(bytes, 0, bytes.len - 1, bytes.len - 1)
+  arr<u8> answer = arr<u8>[8192]
+  u64 n = 0
+  while n < 4 || answer[n - 4] != 13 || answer[n - 3] != 10 || answer[n - 2] != 13 || answer[n - 1] != 10 {
+    if n == answer.len then throw WebSocketHandshakeException("The answer of the server is too long")
+    u64? got = tcp.read(&answer, n, 1, 1)
+    if got == null then throw WebSocketHandshakeException("The server closed the connection during the handshake")
+    n++
+  }
+  string text = textOf(answer, 0, n)
+  arr<string> lines = text.split("\r\n")
+  if !lines[0].startsWith("HTTP/1.1 101") then throw WebSocketHandshakeException($"The server did not accept the upgrade: {lines[0]}")
+  string expected = Base64.encode(Hash.sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+  bool accepted = false
+  for line in lines {
+    if line.startsWith("sec-websocket-accept:", caseSensitive: false) {
+      accepted = line.substr(21, line.len - 21).trim() == expected
+    }
+  }
+  if !accepted then throw WebSocketHandshakeException("The server did not give the accept key of the request")
+}
+
+/// A WebSocket client over ws:// (RFC 6455): connects with the HTTP upgrade, then sends and receives text and binary messages.
+/// The blocking calls wait at most timeOut milliseconds; the pings of the server are answered inside the receives.
+public class WebSocket {
+  TCPStream tcp
+  string target = ""
+  bool connected = false
+  promise<WebSocketMessage> inFlight = null
+  WebSocketMessage held = null
+  /// The time out in milliseconds of the blocking operations (the constructor, the receives, the sends); the async ones use the timeout
+  /// of the wait. 0 raises InvalidZeroTimeoutException.
+  public u32 timeOut = 30000
+
+  /// Connects to a ws:// url ("ws://host:port/path"): the TCP connection (each address of the host in turn) and the HTTP upgrade.
+  /// Raises ConnectionRefusedException, ConnectionTimedOutException or WebSocketHandshakeException; a wss:// url raises
+  /// NetworkInvalidAddressException until TLS is there.
+  public WebSocket(string url, u32 timeOut = 30000) {
+    this.timeOut = timeOut
+    target = url
+    WsUrl parts = WsUrl(url)
+    tcp = TCPStream(parts.host, parts.port, timeOut)
+    handshake(&tcp, parts)
+    connected = true
+  }
+
+  /// Connects to a ws:// url without blocking; the waiter owns the WebSocket it receives. The promise fails with the exception of the
+  /// constructor.
+  public static fun ->promise<WebSocket> connectAsync(string url) {
+    PromiseSource<WebSocket> source = PromiseSource<WebSocket>()
+    promise<WebSocket> p = source.promise
+    Task maker = Task(WsConnector, ->source, url, linked: false).start()
+    return ->p
+  }
+
+  /// True from the handshake until the connection ends (close, or a receive that gave null).
+  public fun bool get_isConnected() { connected }
+  /// The url given to the constructor.
+  public fun string get_url() { target }
+  /// The end point of the server.
+  public fun EndPoint get_address() { tcp.endPoint }
+
+  fun requireOpen() {
+    if !connected then throw UsingClosedSocketException("The WebSocket is closed")
+  }
+
+  // the promise of the next message: the one already running (a receive that timed out), or a new reader
+  fun ->promise<WebSocketMessage> nextPromise() {
+    if inFlight != null {
+      promise<WebSocketMessage> running = ->inFlight
+      return ->running
+    }
+    PromiseSource<WebSocketMessage> source = PromiseSource<WebSocketMessage>()
+    promise<WebSocketMessage> p = source.promise
+    Task reader = Task(WsReader, ->source, tcp.rawSocket(), linked: false).start()
+    return ->p
+  }
+
+  // a promise that is already fired
+  fun ->promise<WebSocketMessage> firedWith(->WebSocketMessage message) {
+    PromiseSource<WebSocketMessage> source = PromiseSource<WebSocketMessage>()
+    promise<WebSocketMessage> p = source.promise
+    source.fire(->message)
+    return ->p
+  }
+
+  // the next message, waiting at most timeOut; null when the connection ended
+  fun ->WebSocketMessage nextMessage() {
+    if held != null {
+      WebSocketMessage kept = ->held
+      return ->kept
+    }
+    if !connected then return null
+    inFlight = nextPromise()
+    bool arrived = false
+    WebSocketMessage message = null
+    wait
+      on inFlight as got {
+        message = ->got
+        arrived = true
+      }
+      timeout waitOf(timeOut) { }
+    if !arrived then throw ReadWriteTimedOutException($"Receiving: no message in {timeOut} ms")
+    inFlight = null
+    if message == null then ended()
+    return ->message
+    catch ReadWriteTimedOutException ex { throw ex }    // the reader goes on: the next receive waits for it
+    catch NetworkException ex {
+      inFlight = null
+      ended()
+      throw ex
+    }
+  }
+
+  // the connection is over: the socket closes
+  fun ended() {
+    connected = false
+    tcp.close()
+  }
+
+  /// Waits for the next message, text or binary; null when the server closed the connection.
+  public fun ->WebSocketMessage receive() {
+    return nextMessage()
+  }
+
+  /// The next message, text or binary, without blocking; null when the server closed the connection. A promise of a receive that is
+  /// not waited for takes its message with it.
+  public fun ->promise<WebSocketMessage> receiveAsync() {
+    if held != null then return firedWith(->held)
+    if !connected then return firedWith(null)
+    return nextPromise()
+  }
+
+  /// Waits for the next message, which must be text; null when the server closed the connection. A binary message raises
+  /// WebSocketUnexpectedMessageException and stays for the next receive.
+  public fun ->string? receiveText() {
+    WebSocketMessage message = nextMessage()
+    if message == null then return null
+    if message.kind != WebSocketMessageKind.Text {
+      held = ->message
+      throw WebSocketUnexpectedMessageException("Receiving text: the next message is binary")
+    }
+    string? text = message.text
+    return ->text
+  }
+
+  /// Waits for the next message, which must be binary; null when the server closed the connection. A text message raises
+  /// WebSocketUnexpectedMessageException and stays for the next receive.
+  public fun ->arr<u8> receiveBinary() {
+    WebSocketMessage message = nextMessage()
+    if message == null then return null
+    if message.kind != WebSocketMessageKind.Binary {
+      held = ->message
+      throw WebSocketUnexpectedMessageException("Receiving binary: the next message is text")
+    }
+    return message.takeData()
+  }
+
+  /// The next message, which must be text, without blocking; null when the server closed the connection. A binary message fails the
+  /// promise with WebSocketUnexpectedMessageException, which holds its bytes in received.
+  public fun ->promise<string?> receiveTextAsync() {
+    PromiseSource<string?> source = PromiseSource<string?>()
+    promise<string?> p = source.promise
+    promise<WebSocketMessage> next = receiveAsync()
+    Task maker = Task(WsTextMaker, ->source, ->next, linked: false).start()
+    return ->p
+  }
+
+  /// Sends a text message; raises the network exception on failure.
+  public fun sendText(string message) {
+    requireOpen()
+    arr<u8> bytes = message.toCStr()
+    arr<u8> frame = frameOf(1, bytes, 0, bytes.len - 1)
+    tcp.timeOut = timeOut
+    tcp.write(frame, 0, frame.len, frame.len)
+  }
+
+  /// Sends a slice of the buffer as a binary message; raises the network exception on failure.
+  public fun sendBinary(arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul) {
+    requireOpen()
+    u64 count = sliceOf(buffer.len, start, length)
+    arr<u8> frame = frameOf(2, buffer, start, count)
+    tcp.timeOut = timeOut
+    tcp.write(frame, 0, frame.len, frame.len)
+  }
+
+  /// Sends a text message without blocking: the promise fires with the bytes of the message once the whole frame is handed to the OS.
+  public fun ->promise<u64> sendTextAsync(string message) {
+    requireOpen()
+    arr<u8> bytes = message.toCStr()
+    arr<u8> frame = frameOf(1, bytes, 0, bytes.len - 1)
+    return sentAsync(->frame, bytes.len - 1)
+  }
+
+  /// Sends a slice of the buffer as a binary message without blocking: the promise fires with the bytes of the message once the whole
+  /// frame is handed to the OS. The message is copied into its frame at once, so the buffer is free again when the call returns.
+  public fun ->promise<u64> sendBinaryAsync(&arr<u8> buffer, u64 start = 0, u64 length = 18446744073709551615ul) {
+    requireOpen()
+    u64 count = sliceOf(buffer.len, start, length)
+    arr<u8> frame = frameOf(2, buffer, start, count)
+    return sentAsync(->frame, count)
+  }
+
+  fun ->promise<u64> sentAsync(->arr<u8> frame, u64 payload) {
+    promise<u64> written = tcp.writeAsync(&frame)
+    PromiseSource<u64> source = PromiseSource<u64>()
+    promise<u64> p = source.promise
+    Task maker = Task(WsSentMaker, ->source, ->written, payload, linked: false).start()
+    return ->p
+  }
+
+  /// Sends a close frame with the status code (1000: a normal end) and the reason, and closes the connection.
+  public fun close(u16 statusCode = 1000, string reason = "") {
+    if !connected then return
+    arr<u8> text = reason.toCStr()
+    arr<u8> payload = arr<u8>[text.len + 1]
+    payload[0] = (u8)(statusCode >> 8)
+    payload[1] = (u8)(statusCode & 255)
+    u64 i = 0
+    while i + 1 < text.len {
+      payload[2 + i] = text[i]
+      i++
+    }
+    arr<u8> frame = frameOf(8, payload, 0, text.len + 1)
+    tcp.write(frame, 0, frame.len, frame.len)
+    ended()
+    catch NetworkException ex { ended() }
+  }
+}
+
+// the reader of one message: reads the frames with a RawSocket of the WebSocket's stream (the WebSocket keeps owning it), answers the
+// pings, joins the fragments, and fires the message; null at the end of the stream or after a close frame of the server
+class WsReader(->PromiseSource<WebSocketMessage> source, RawSocket raw) {
+  fun i32 taskRun() {
+    WebSocketMessage message = next()
+    source.fire(->message)
+    return 0
+    catch Exception ex {
+      source.fail(->ex)
+      return 0
+    }
+  }
+
+  // exactly count bytes into buf; false at the end of the stream
+  fun bool readExact(&arr<u8> buf, u64 count) {
+    if count == 0 then return true
+    promise<u64?> pending = receiveRawStart(raw, &buf, 0, count, count)
+    bool done = false
+    u64? got = null
+    while !done {
+      wait
+        on pending as n {
+          got = n
+          done = true
+        }
+        timeout 60000 { }
+    }
+    return got != null && (got ?? 0) == count
+  }
+
+  fun send(u8 opcode, arr<u8> payload, u64 count) {
+    arr<u8> frame = frameOf(opcode, payload, 0, count)
+    promise<u64> pending = transmitRawStart(raw, &frame, 0, frame.len, frame.len)
+    bool done = false
+    while !done {
+      wait
+        on pending as n { done = true }
+        timeout 60000 { }
+    }
+  }
+
+  fun ->WebSocketMessage next() {
+    arr<u8> head = arr<u8>[8]
+    arr<u8> mask = arr<u8>[4]
+    arr<u8> message = arr<u8>[0]
+    u8 kind = 0
+    while true {
+      if !readExact(&head, 2) then return null
+      bool fin = (head[0] & 128) != 0
+      u8 opcode = head[0] & 15
+      bool masked = (head[1] & 128) != 0
+      u64 count = (u64)(head[1] & 127)
+      if count == 126 {
+        if !readExact(&head, 2) then return null
+        count = ((u64)head[0] << 8) | (u64)head[1]
+      } else if count == 127 {
+        if !readExact(&head, 8) then return null
+        count = 0
+        u64 j = 0
+        while j < 8 {
+          count = (count << 8) | (u64)head[j]
+          j++
+        }
+      }
+      if count > 1073741824ul then throw NetworkException($"Receiving: a frame of {count} bytes is larger than 1 GiB")
+      if masked && !readExact(&mask, 4) then return null
+      arr<u8> payload = arr<u8>[count]
+      if !readExact(&payload, count) then return null
+      if masked {
+        u64 i = 0
+        while i < count {
+          payload[i] = payload[i] ^ mask[i % 4]
+          i++
+        }
+      }
+      if opcode == 9 {
+        send(10, payload, count)                    // a ping: the pong with the same payload
+        continue
+      }
+      if opcode == 10 then continue                 // a pong nobody asked for
+      if opcode == 8 {
+        u64 echoed = 0
+        if count >= 2 then echoed = 2
+        send(8, payload, echoed)                    // the close of the server: the same status back, then the end
+        return null
+      }
+      if opcode == 1 || opcode == 2 {
+        kind = opcode
+        message = ->payload
+      } else if opcode == 0 {
+        arr<u8> joined = arr<u8>[message.len + count]
+        u64 i = 0
+        while i < message.len {
+          joined[i] = message[i]
+          i++
+        }
+        u64 k = 0
+        while k < count {
+          joined[message.len + k] = payload[k]
+          k++
+        }
+        message = ->joined
+      } else {
+        throw NetworkException($"Receiving: unknown opcode {opcode}")
+      }
+      if fin && kind != 0 {
+        if kind == 1 then return WebSocketMessage(WebSocketMessageKind.Text, textOf(message, 0, message.len), null)
+        return WebSocketMessage(WebSocketMessageKind.Binary, null, ->message)
+      }
+    }
+    return null
+  }
+}
+
+// the task behind connectAsync: connects (blocking, in its own task) and fires the WebSocket
+class WsConnector(->PromiseSource<WebSocket> source, string url) {
+  fun i32 taskRun() {
+    WebSocket socket = WebSocket(url)
+    source.fire(->socket)
+    return 0
+    catch Exception ex {
+      source.fail(->ex)
+      return 0
+    }
+  }
+}
+
+// the task behind receiveTextAsync: the text of the next message, or the failure for a binary one
+class WsTextMaker(->PromiseSource<string?> source, ->promise<WebSocketMessage> next) {
+  fun i32 taskRun() {
+    WebSocketMessage message = null
+    bool arrived = false
+    while !arrived {
+      wait
+        on next as got {
+          message = ->got
+          arrived = true
+        }
+        timeout 60000 { }
+    }
+    if message == null {
+      source.fire(null)
+      return 0
+    }
+    if message.kind != WebSocketMessageKind.Text {
+      WebSocketUnexpectedMessageException failure = WebSocketUnexpectedMessageException("Receiving text: the next message is binary")
+      failure.received = message.takeData()
+      source.fail(->failure)
+      return 0
+    }
+    string? text = $"{message.text}"
+    source.fire(->text)
+    return 0
+    catch Exception ex {
+      source.fail(->ex)
+      return 0
+    }
+  }
+}
+
+// the task behind the async sends: the bytes of the message once its frame is written
+class WsSentMaker(->PromiseSource<u64> source, ->promise<u64> written, u64 payload) {
+  fun i32 taskRun() {
+    bool done = false
+    while !done {
+      wait
+        on written as n { done = true }
+        timeout 60000 { }
+    }
+    source.fire(payload)
+    return 0
+    catch Exception ex {
+      source.fail(->ex)
+      return 0
+    }
+  }
+}

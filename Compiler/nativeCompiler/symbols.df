@@ -72,7 +72,7 @@ public class Symbols {
     "Event", "Sender", "MailBox", "PostOffice", "MessageStream", "File", "FileStream", "Stream", "ConsoleStream", "Folder",
     "StringIterator", "StringEncoding", "ConsoleColor", "ExecProcess", "RunResult", "DeleteOptions", "OverwriteOptions",
     "FileSystemObjectsType", "FileWriteMode", "StreamReadWriteAccessMode", "StreamOpenMode", "StreamSeekOrigin", "Mutex", "Semaphore",
-    "Runnable", "Comparable", "Equatable", "Hashable", "Keyable", "Iterator", "IndexIterator", "Collection"
+    "Runnable", "Comparable", "Equatable", "Hashable", "Keyable", "Iterator", "IndexIterator", "Collection", "Hash", "Base64"
   ]
 
   public vec<EnumSym> enums = []
@@ -210,7 +210,7 @@ public class Symbols {
   }
 
   // the names directly inside Root, and inside Root.IO (dfcompiler CodeGen.StdlibPaths)
-  static hset<string> rootNames = ["Alignment", "Console", "Exception", "ExecProcess", "IO", "Math", "Math32", "Random", "Tasks", "Text", "Time", "exit", "getArgs"]
+  static hset<string> rootNames = ["Alignment", "Console", "Conversion", "Exception", "ExecProcess", "Hash", "IO", "Math", "Math32", "Random", "Tasks", "Text", "Time", "exit", "getArgs"]
   static hset<string> ioNames = [
     "File", "Folder", "Stream", "FileStream", "ConsoleStream", "TextStream", "DeleteOptions", "OverwriteOptions", "FileSystemObjectsType",
     "FileWriteMode", "StreamReadWriteAccessMode", "StreamOpenMode", "StreamSeekOrigin", "getCurrentDir", "setCurrentDir", "getFullPath",

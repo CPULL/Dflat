@@ -1,6 +1,12 @@
-Compiler version 0.0.348 alpha for version 0.0.42 of the specs 2026/12/08
+Compiler version 0.0.349 alpha for version 0.0.42 of the specs 2026/12/09
 
 Changes from the previous version -----------------------
+Network library: UDPSocket and Datagram (spec-network-lib.md): bound and unbound sockets, blocking read and write with timeOut, read with length 0 only checks for a waiting datagram, receiveAsync and writeAsync, flush() does nothing; netcore.c gets the UDP calls (Windows and Linux)
+Network library: WebSocket client over ws:// (websocket.df): handshake, text/binary/fragmented messages, pings answered inside the receives, receive/receiveText/receiveBinary and their async forms (not receiveBinaryAsync in parts), sendText/sendBinary and async, close, connectAsync; a connection from a host name tries each address in turn (TCPStream(host, port), connectAsync(host, port), connectAsync("host:port"), WebSocket); NetworkExample gets a ws mode
+Network library: TCPListener takes a backlog (0: the largest of the OS); the NetworkExample program (TCP and UDP echo, both sides or server/client); /// comments on every public declaration of the library and of sockets.dfbind
+Standard library: Root.Hash.sha1 (stdlib 8) and Root.Conversion.Base64 encode/decode (stdlib 9.1), written in Dflat; import Root.Conversion; native_documentation.df updated; nativecompiler 0.0.9 knows the new names
+Fix: a call reaches the methods of its receiver's class, not every method with that name: x.m() with x a variable, parameter or field of a class (its parents and the classes that derive from it), this.m(), this.f.m(), Type.m(), and m() inside a class (its own method, else a function of the program); by name only when the code does not show the class. Methods with the same name in other classes no longer change what a call takes or gives ("'a' only borrows its array", "'message' only borrows its object")
+Errors: a name declared again gives "'x' declared at line n was already declared at line m" (the file of the first declaration too when it is another file), for every kind of redeclaration; it is found before compiling, so a name declared again further down with another type is reported at the second declaration, not as a type error at a use of the first one
 
 Done -----------------------
 

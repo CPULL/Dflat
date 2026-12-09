@@ -41,6 +41,11 @@ public class UsingClosedSocketException : NetworkException { }
 public class UsingPeerClosedConnectionException : NetworkException { }
 /// Problems during the handshake of a web socket connection.
 public class WebSocketHandshakeException : NetworkException { }
+/// receiveText found a binary message next, or receiveBinary a text one: the blocking forms keep the message for the next receive.
+public class WebSocketUnexpectedMessageException : NetworkException {
+  /// receiveTextAsync: the bytes of the binary message it found (an async form keeps nothing for the next receive); null otherwise.
+  public arr<u8> received = null
+}
 /// The IP address, the host name or the end point text is invalid.
 public class NetworkInvalidAddressException : NetworkException { }
 /// No DNS server is defined by the OS.
@@ -86,47 +91,77 @@ handle Socket i64 invalid -1
 
 // closes a socket and fails its pending async operations (UsingClosedSocketException); 0, or the code of the system
 native i32 nc_close(Socket s)
+/// Internal to the Network library: closes a socket and fails its pending async operations; 0 or the code of the system.
 public fun i32 res closeSocket([~Socket s]) -> res = nc_close(s)
 
 // connects to an address and port, waiting at most timeoutMs
 native Socket nc_connect(*u8 addr, i32 version, u32 port, i32 timeoutMs, &*i32 err)
+/// Internal to the Network library: a TCP socket connected to addr:port within timeoutMs, or null with err written.
 public fun Socket s connectTo(arr<u8> addr, i32 version, u32 port, i32 timeoutMs, &arr<i32> err)
   -> s = nc_connect(pointer.to(addr), version, port, timeoutMs, pointer.to(&err))
 
 // a socket bound to an address and port that listens for connections (backlog 0: the largest of the OS)
 native Socket nc_listen(*u8 addr, i32 version, u32 port, i32 backlog, &*i32 err)
+/// Internal to the Network library: a TCP socket listening on addr:port (backlog 0: the largest of the OS), or null with err written.
 public fun Socket s listenOn(arr<u8> addr, i32 version, u32 port, i32 backlog, &arr<i32> err)
   -> s = nc_listen(pointer.to(addr), version, port, backlog, pointer.to(&err))
 
 // the next connection of a listening socket, waiting at most timeoutMs (code 13 when none came)
 native Socket nc_accept(Socket listener, i32 timeoutMs, &*i32 err)
+/// Internal to the Network library: the next connection of a listening socket within timeoutMs, or null with err written (13: none came).
 public fun Socket s acceptFrom(Socket listener, i32 timeoutMs, &arr<i32> err)
   -> s = nc_accept(listener, timeoutMs, pointer.to(&err))
 
 // reads at most len bytes into buf from start; > 0 the bytes read, 0 the end of the stream, -1 an error, -2 nothing arrived in time
 native i64 nc_recv(Socket s, &*u8 buf, u64 start, u64 len, i32 timeoutMs, &*i32 err)
+/// Internal to the Network library: reads into buf; the bytes read, 0 at the end of the stream, -1 an error, -2 nothing in time.
 public fun i64 n receive(Socket s, &arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<i32> err)
   -> n = nc_recv(s, pointer.to(&buf), start, len, timeoutMs, pointer.to(&err))
 
 // writes at most len bytes of buf from start; >= 0 the bytes written, -1 an error, -2 no room in time
 native i64 nc_send(Socket s, *u8 buf, u64 start, u64 len, i32 timeoutMs, &*i32 err)
+/// Internal to the Network library: writes from buf; the bytes written, -1 an error, -2 no room in time.
 public fun i64 n transmit(Socket s, arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<i32> err)
   -> n = nc_send(s, pointer.to(buf), start, len, timeoutMs, pointer.to(&err))
 
 // the local (peer 0) or remote (peer 1) address of a socket into addr; ok is 0 when it is not known
 native i32 nc_endpoint(Socket s, i32 peer, &*u8 addr, &*i32 version, &*u32 port)
+/// Internal to the Network library: the local (peer 0) or remote (peer 1) address, version and port of a socket; ok 0 when unknown.
 public fun i32 ok, i32 version, u32 port endpointOf(Socket s, i32 peer, &arr<u8> addr)
   -> ok = nc_endpoint(s, peer, pointer.to(&addr), =version, =port)
 
 // the addresses of a host name by the resolver of the OS, 17 bytes each in out (the version, then the address); -1 an error
 native i32 nc_resolve(*char host, &*u8 out, i32 max, &*i32 err)
+/// Internal to the Network library: the addresses of a host by the resolver of the OS, 17 bytes each in out; -1 an error.
 public fun i32 count resolveHost(string host, &arr<u8> out, &arr<i32> err)
   -> count = nc_resolve(host, pointer.to(&out), (i32)(out.len / 17), pointer.to(&err))
 
 // an address written as text ("127.0.0.1", "::1") into addr, with no DNS; ok is 0 when the text is not an address
 native i32 nc_parse(*char text, &*u8 addr, &*i32 version)
+/// Internal to the Network library: an address written as text into addr, without DNS; ok 0 when the text is not an address.
 public fun i32 ok, i32 version parseAddress(string text, &arr<u8> addr)
   -> ok = nc_parse(text, pointer.to(&addr), =version)
+
+// a UDP socket for addresses of version (4 or 6), bound to addr:port when bindIt is not 0
+native Socket nc_udp(*u8 addr, i32 version, u32 port, i32 bindIt, &*i32 err)
+/// Internal to the Network library: a UDP socket for addresses of version, bound to addr:port when bindIt is not 0, or null with err written.
+public fun Socket s udpOn(arr<u8> addr, i32 version, u32 port, i32 bindIt, &arr<i32> err)
+  -> s = nc_udp(pointer.to(addr), version, port, bindIt, pointer.to(&err))
+
+// the next datagram into buf from start (at most len bytes) and its sender into addr; len 0 only checks whether one is waiting.
+// >= 0 the bytes received, -1 an error, -2 nothing arrived in time
+native i64 nc_recvfrom(Socket s, &*u8 buf, u64 start, u64 len, i32 timeoutMs, &*u8 addr, &*i32 version, &*u32 port, &*i32 err)
+/// Internal to the Network library: the next datagram into buf and its sender into addr; len 0 only checks; -1 an error, -2 nothing in time.
+public fun i64 n, i32 version, u32 port receiveFrom(Socket s, &arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<u8> addr,
+    &arr<i32> err)
+  -> n = nc_recvfrom(s, pointer.to(&buf), start, len, timeoutMs, pointer.to(&addr), =version, =port, pointer.to(&err))
+
+// sends len bytes of buf from start as one datagram to addr:port; >= 0 the bytes sent, -1 an error, -2 no room in time
+native i64 nc_sendto(Socket s, *u8 buf, u64 start, u64 len, *u8 addr, i32 version, u32 port, i32 timeoutMs, &*i32 err)
+/// Internal to the Network library: sends a slice of buf as one datagram to addr:port; the bytes sent, -1 an error, -2 no room in time.
+public fun i64 n transmitTo(Socket s, arr<u8> buf, u64 start, u64 len, arr<u8> addr, i32 version, u32 port, i32 timeoutMs,
+    &arr<i32> err)
+  -> n = nc_sendto(s, pointer.to(buf), start, len, pointer.to(addr), version, port, timeoutMs, pointer.to(&err))
 
 // ---------------------------------------------------------------- async calls: netcore.c ends the source from its poll thread
 
@@ -134,10 +169,12 @@ public fun i32 ok, i32 version parseAddress(string text, &arr<u8> addr)
 // destructor from then on
 handle RawSocket i64 invalid -1
 native Socket nc_adopt(RawSocket s)
+/// Internal to the Network library: makes the socket fired by a promise a Socket, closed by its destructor from then on.
 public fun Socket s adopt(RawSocket raw) -> s = nc_adopt(raw)
 
 // connects to an address and port; the promise gives the connected socket (the OS gives up a connection that gets no answer)
 native nc_connect_async(*u8 addr, i32 version, u32 port, ->PromiseSource<RawSocket> done)
+/// Internal to the Network library: connects to addr:port without blocking; the promise gives the connected socket.
 public fun ->promise<RawSocket> connectStart(arr<u8> addr, i32 version, u32 port) -> {
     PromiseSource<RawSocket> source = PromiseSource<RawSocket>()
     promise<RawSocket> p = source.promise
@@ -147,6 +184,7 @@ public fun ->promise<RawSocket> connectStart(arr<u8> addr, i32 version, u32 port
 
 // the next connection of a listening socket
 native nc_accept_async(Socket listener, ->PromiseSource<RawSocket> done)
+/// Internal to the Network library: the next connection of a listening socket, without blocking.
 public fun ->promise<RawSocket> acceptStart(Socket listener) -> {
     PromiseSource<RawSocket> source = PromiseSource<RawSocket>()
     promise<RawSocket> p = source.promise
@@ -156,6 +194,7 @@ public fun ->promise<RawSocket> acceptStart(Socket listener) -> {
 
 // reads at most len bytes into buf from start: the bytes read once at least atLeast arrived (0: at once), null at the end of the stream
 native nc_recv_async(Socket s, &*u8 buf, u64 start, u64 len, u64 atLeast, ->PromiseSource<u64?> done)
+/// Internal to the Network library: reads into buf without blocking; fires once at least atLeast bytes arrived, null at the end of the stream.
 public fun ->promise<u64?> receiveStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> {
     PromiseSource<u64?> source = PromiseSource<u64?>()
     promise<u64?> p = source.promise
@@ -165,9 +204,59 @@ public fun ->promise<u64?> receiveStart(Socket s, &arr<u8> buf, u64 start, u64 l
 
 // writes len bytes of buf from start: the bytes written once at least atLeast were taken by the OS
 native nc_send_async(Socket s, *u8 buf, u64 start, u64 len, u64 atLeast, ->PromiseSource<u64> done)
+/// Internal to the Network library: writes from buf without blocking; fires once at least atLeast bytes were taken by the OS.
 public fun ->promise<u64> transmitStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> {
     PromiseSource<u64> source = PromiseSource<u64>()
     promise<u64> p = source.promise
     nc_send_async(s, pointer.to(buf), start, len, atLeast, ->source)
+    return ->p
+}
+
+// a datagram received by receiveFromStart: its length and its sender (the address in 16 bytes with its version)
+/// Internal to the Network library: a datagram received by receiveFromStart, its length and its sender.
+public struct<fixed> RawDatagram { u64 length, i32 version, u32 port, arr<u8>[16] addr }
+
+// the next datagram into buf from start, at most len bytes
+native nc_recvfrom_async(Socket s, &*u8 buf, u64 start, u64 len, ->PromiseSource<RawDatagram> done)
+/// Internal to the Network library: the next datagram into buf without blocking.
+public fun ->promise<RawDatagram> receiveFromStart(Socket s, &arr<u8> buf, u64 start, u64 len) -> {
+    PromiseSource<RawDatagram> source = PromiseSource<RawDatagram>()
+    promise<RawDatagram> p = source.promise
+    nc_recvfrom_async(s, pointer.to(&buf), start, len, ->source)
+    return ->p
+}
+
+// sends len bytes of buf from start as one datagram to addr:port: the bytes sent
+native nc_sendto_async(Socket s, *u8 buf, u64 start, u64 len, *u8 addr, i32 version, u32 port, ->PromiseSource<u64> done)
+/// Internal to the Network library: sends a slice of buf as one datagram to addr:port without blocking; fires with the bytes sent.
+public fun ->promise<u64> transmitToStart(Socket s, &arr<u8> buf, u64 start, u64 len, arr<u8> addr, i32 version, u32 port) -> {
+    PromiseSource<u64> source = PromiseSource<u64>()
+    promise<u64> p = source.promise
+    nc_sendto_async(s, pointer.to(buf), start, len, pointer.to(addr), version, port, ->source)
+    return ->p
+}
+
+// ---------------------------------------------------------------- the reader of a WebSocket (websocket.df): a task that reads with a
+// RawSocket, a copy of the socket that never closes it; closing the Socket fails its pending operations
+
+/// Internal to the Network library: the socket as a RawSocket that does not own it (closing the Socket fails what is pending on it).
+native RawSocket nc_view(Socket s)
+public fun RawSocket r viewOf(Socket s) -> r = nc_view(s)
+
+/// Internal to the Network library: receiveStart on a RawSocket.
+native nc_recv_async_raw(RawSocket s, &*u8 buf, u64 start, u64 len, u64 atLeast, ->PromiseSource<u64?> done)
+public fun ->promise<u64?> receiveRawStart(RawSocket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> {
+    PromiseSource<u64?> source = PromiseSource<u64?>()
+    promise<u64?> p = source.promise
+    nc_recv_async_raw(s, pointer.to(&buf), start, len, atLeast, ->source)
+    return ->p
+}
+
+/// Internal to the Network library: transmitStart on a RawSocket.
+native nc_send_async_raw(RawSocket s, *u8 buf, u64 start, u64 len, u64 atLeast, ->PromiseSource<u64> done)
+public fun ->promise<u64> transmitRawStart(RawSocket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> {
+    PromiseSource<u64> source = PromiseSource<u64>()
+    promise<u64> p = source.promise
+    nc_send_async_raw(s, pointer.to(buf), start, len, atLeast, ->source)
     return ->p
 }

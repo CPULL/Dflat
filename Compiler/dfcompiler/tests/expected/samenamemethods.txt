@@ -1,0 +1,7 @@
+sink 4 6
+courier 1 6
+bytes 3
+message 1, message 2
+held
+accepted 7
+---- exit code 0 ----

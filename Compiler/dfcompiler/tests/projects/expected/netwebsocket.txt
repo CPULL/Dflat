@@ -1,0 +1,24 @@
+connected: true, port true
+text: hello
+caught: Receiving text: the next message is binary
+binary kept for the next receive: 3 bytes 1 3
+fragments: Text fragment
+after the ping: pong 10: 2 bytes, 112 49
+16-bit length: Binary 300 bytes
+caught: Receiving: no message in 100 ms
+async text: echo: 7 bytes
+async sent: 3 bytes
+async binary: Binary 9 7
+caught: Receiving text: the next message is binary, 1 byte 5
+closed by the server: true, connected false
+after the end: true
+caught: The WebSocket is closed
+connectAsync: true, url true
+after close: false
+caught: The server did not accept the upgrade: HTTP/1.1 400 Bad Request
+server: 10001001
+caught: 'wss://example.com/': wss:// needs TLS, which the library does not have yet
+caught: 'http://example.com/' is not a ws:// url
+caught: Connecting: connection refused
+end
+---- exit code 0 ----

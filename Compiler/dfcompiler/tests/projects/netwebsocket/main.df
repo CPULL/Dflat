@@ -1,0 +1,214 @@
+// the WebSocket client of the Network library (spec-network-lib.md, RFC 6455) against a small server written here over a TCPListener:
+// the handshake (through localhost: each address in turn), text, binary and fragmented messages, a ping answered inside a receive,
+// the 16-bit length, the typed receives with a message of the other kind, the time out of a receive, the async forms, the close of the
+// server, connectAsync and close, a refused handshake, wss:// and a refused connection
+namespace app
+import Root
+import Root.Tasks
+import Root.Conversion
+import lib network
+
+// a frame read by the server: its opcode and its unmasked payload
+class Got {
+  public u8 op
+  public arr<u8> data
+  public Got(u8 op, ->arr<u8> data) {
+    this.op = op
+    this.data = ->data
+  }
+}
+
+// the server: one connection after the other, each with its own script
+class Server(->TCPListener listener) {
+  fun i32 taskRun() {
+    // the result: the status of the close the first client answered, and the one the second client sent (10001001 when right)
+    TCPStream first = listener.accept(timeOut: 20000)
+    i32 answered = script(&first)
+    TCPStream second = listener.accept(timeOut: 20000)
+    i32 sent = closing(&second)
+    TCPStream third = listener.accept(timeOut: 20000)
+    refusing(&third)
+    return answered * 10000 + sent
+  }
+
+  // the request up to its empty line, as text
+  fun ->string request(&TCPStream conn) {
+    arr<u8> bytes = arr<u8>[4096]
+    u64 n = 0
+    while n < 4 || bytes[n - 4] != 13 || bytes[n - 3] != 10 || bytes[n - 2] != 13 || bytes[n - 1] != 10 {
+      conn.read(&bytes, n, 1, 1)
+      n++
+    }
+    bytes[n] = 0
+    string text = string(pointer.to(bytes)!)
+    return text
+  }
+
+  fun accept(&TCPStream conn) {
+    string key = ""
+    for line in request(&conn).split("\r\n") {
+      if line.startsWith("Sec-WebSocket-Key:") then key = line.substr(18, line.len - 18).trim()
+    }
+    string accepted = Base64.encode(Hash.sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+    send(&conn, $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accepted}\r\n\r\n")
+  }
+
+  fun send(&TCPStream conn, string text) {
+    arr<u8> bytes = text.toCStr()
+    conn.write(bytes, 0, bytes.len - 1, bytes.len - 1)
+  }
+
+  // a frame of the server: not masked
+  fun frame(&TCPStream conn, u8 first, arr<u8> payload) {
+    u64 head = 2
+    if payload.len >= 126 then head = 4
+    arr<u8> f = arr<u8>[head + payload.len]
+    f[0] = first
+    if head == 2 {
+      f[1] = (u8)payload.len
+    } else {
+      f[1] = 126
+      f[2] = (u8)(payload.len >> 8)
+      f[3] = (u8)(payload.len & 255)
+    }
+    u64 i = 0
+    while i < payload.len {
+      f[head + i] = payload[i]
+      i++
+    }
+    conn.write(f, 0, f.len, f.len)
+  }
+
+  fun text(&TCPStream conn, string t) {
+    arr<u8> bytes = t.toCStr()
+    frame(&conn, 129, bytes[0..bytes.len - 1]!)
+  }
+
+  // a frame of the client: it must be masked
+  fun ->Got read(&TCPStream conn) {
+    arr<u8> head = arr<u8>[2]
+    conn.read(&head, 0, 2, 2)
+    u64 count = (u64)(head[1] & 127)
+    if count == 126 {
+      conn.read(&head, 0, 2, 2)
+      count = ((u64)head[0] << 8) | (u64)head[1]
+    }
+    arr<u8> mask = arr<u8>[4]
+    conn.read(&mask, 0, 4, 4)
+    arr<u8> data = arr<u8>[count]
+    if count > 0 then conn.read(&data, 0, count, count)
+    u64 i = 0
+    while i < count {
+      data[i] = data[i] ^ mask[i % 4]
+      i++
+    }
+    if (head[1] & 128) == 0 then Console.log("server: a frame of the client is not masked")
+    return Got(head[0] & 15, ->data)
+  }
+
+  fun i32 script(&TCPStream conn) {
+    accept(&conn)
+    text(&conn, "hello")
+    frame(&conn, 130, [1, 2, 3])
+    frame(&conn, 1, [102, 114, 97, 103])                      // "frag", not final
+    frame(&conn, 128, [109, 101, 110, 116])                   // "ment", the final continuation
+    frame(&conn, 137, [112, 49])                              // a ping "p1"
+    Got pong = read(&conn)
+    text(&conn, $"pong {pong.op}: {pong.data.len} bytes, {pong.data[0]} {pong.data[1]}")
+    frame(&conn, 130, arr<u8>[300])
+    Got echo = read(&conn)                                    // after the time out of the client
+    text(&conn, $"echo: {echo.data.len} bytes")
+    Got bin = read(&conn)
+    frame(&conn, 130, bin.data)
+    Got please = read(&conn)
+    frame(&conn, 130, [5])
+    Got bye = read(&conn)
+    frame(&conn, 136, [3, 232])                               // close, 1000
+    Got closed = read(&conn)
+    conn.close()
+    if closed.op != 8 || closed.data.len != 2 then return -1
+    return (i32)closed.data[0] * 256 + (i32)closed.data[1]
+  }
+
+  fun i32 closing(&TCPStream conn) {
+    accept(&conn)
+    Got close = read(&conn)
+    conn.close()
+    if close.op != 8 || close.data.len != 12 then return -2     // the status and "going away"
+    return (i32)close.data[0] * 256 + (i32)close.data[1]
+  }
+
+  fun refusing(&TCPStream conn) {
+    request(&conn)
+    send(&conn, "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+    conn.close()
+  }
+}
+
+TCPListener listener = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+u32 port = listener.localEndpoint.port
+Task<Server> server = Task(Server, ->listener, timeout: 60000).start()
+
+WebSocket ws = WebSocket($"ws://localhost:{port}/chat?room=1", timeOut: 5000)
+Console.log($"connected: {ws.isConnected}, port {ws.address.port == port}")
+Console.log($"text: {ws.receiveText()}")
+string? wrong = ws.receiveText()
+catch WebSocketUnexpectedMessageException ex { Console.log($"caught: {ex.message}") }
+arr<u8> bin = ws.receiveBinary()
+Console.log($"binary kept for the next receive: {bin.len} bytes {bin[0]} {bin[2]}")
+WebSocketMessage joined = ws.receive()
+Console.log($"fragments: {joined.kind} {joined.text}")
+WebSocketMessage afterPing = ws.receive()
+Console.log($"after the ping: {afterPing.text}")
+WebSocketMessage big = ws.receive()
+Console.log($"16-bit length: {big.kind} {big.data.len} bytes")
+
+ws.timeOut = 100
+WebSocketMessage none = ws.receive()
+catch ReadWriteTimedOutException ex { Console.log($"caught: {ex.message}") }
+ws.timeOut = 5000
+ws.sendText("echo me")
+promise<string?> echoed = ws.receiveTextAsync()
+Console.log($"async text: {wait echoed timeout 5000 { "none" }}")
+
+arr<u8> three = [9, 8, 7]
+promise<u64> sent = ws.sendBinaryAsync(&three)
+Console.log($"async sent: {wait sent timeout 5000 { 0 }} bytes")
+promise<WebSocketMessage> back = ws.receiveAsync()
+WebSocketMessage b = wait back timeout 5000 { null }
+Console.log($"async binary: {b.kind} {b.data[0]} {b.data[2]}")
+
+ws.sendText("binary please")
+promise<string?> notText = ws.receiveTextAsync()
+string? n = wait notText timeout 5000 { "none" }
+catch WebSocketUnexpectedMessageException ex { Console.log($"caught: {ex.message}, {ex.received.len} byte {ex.received[0]}") }
+
+ws.sendText("bye")
+WebSocketMessage end = ws.receive()
+Console.log($"closed by the server: {end == null}, connected {ws.isConnected}")
+Console.log($"after the end: {ws.receive() == null}")
+ws.sendText("late")
+catch UsingClosedSocketException ex { Console.log($"caught: {ex.message}") }
+
+promise<WebSocket> later = WebSocket.connectAsync($"ws://127.0.0.1:{port}/")
+WebSocket second = wait later timeout 5000 { null }
+Console.log($"connectAsync: {second.isConnected}, url {second.url == $"ws://127.0.0.1:{port}/"}")
+second.close(1001, "going away")
+Console.log($"after close: {second.isConnected}")
+
+WebSocket refused = WebSocket($"ws://127.0.0.1:{port}/", timeOut: 5000)
+catch WebSocketHandshakeException ex { Console.log($"caught: {ex.message}") }
+Console.log($"server: {wait server timeout 20000}")
+
+WebSocket secure = WebSocket("wss://example.com/")
+catch NetworkInvalidAddressException ex { Console.log($"caught: {ex.message}") }
+WebSocket bad = WebSocket("http://example.com/")
+catch NetworkInvalidAddressException ex { Console.log($"caught: {ex.message}") }
+u32 freePort = 0
+{
+  TCPListener probe = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+  freePort = probe.localEndpoint.port
+}
+WebSocket nobody = WebSocket($"ws://127.0.0.1:{freePort}/", timeOut: 5000)
+catch ConnectionRefusedException ex { Console.log($"caught: {ex.message}") }
+Console.log("end")

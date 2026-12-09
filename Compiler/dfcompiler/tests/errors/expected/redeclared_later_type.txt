@@ -1,0 +1,1 @@
+redeclared_later_type.df(12): error: 'none' declared at line 12 was already declared at line 9

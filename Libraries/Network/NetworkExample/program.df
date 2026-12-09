@@ -1,0 +1,185 @@
+// Example: an echo server and its client, over TCP and over UDP (import lib network).
+//   networkexample                            both sides in this program, on the loopback, on free ports
+//   networkexample server <port>              only the servers: TCP and UDP echo on <port>, until the program is stopped
+//   networkexample client <host> <port> <text>  only the client: sends <text> over TCP and UDP and shows what comes back
+//   networkexample ws <url> <text>            a WebSocket client: sends <text> to a ws:// echo server and shows the answer
+namespace networkexample
+import Root
+import Root.Tasks
+import lib network
+
+// the TCP echo server: accepts the clients one after the other and sends back what each one writes, until it closes the connection.
+// clients 0: without end
+class TcpEcho(->TCPListener listener, i32 clients) {
+  fun i32 taskRun() {
+    i32 served = 0
+    while clients == 0 || served < clients {
+      TCPStream conn = listener.accept()
+      if conn == null then continue                 // no client in the time out of accept (12 minutes): wait again
+      Console.log($"tcp server: a client from port {conn.endPoint.port}")
+      arr<u8> buf = arr<u8>[4096]
+      u64? got = conn.read(&buf, readAtLeast: 1)
+      while got != null {
+        u64 n = got ?? 0
+        conn.write(buf, 0, n, n)
+        got = conn.read(&buf, readAtLeast: 1)
+      }
+      conn.close()
+      served++
+    }
+    return served
+  }
+}
+
+// the UDP echo server: sends each datagram back to its sender. datagrams 0: without end
+class UdpEcho(->UDPSocket socket, i32 datagrams) {
+  fun i32 taskRun() {
+    i32 served = 0
+    while datagrams == 0 || served < datagrams {
+      if echoOne() then served++
+    }
+    return served
+  }
+
+  // one datagram: false when none came in the time out of the socket
+  fun bool echoOne() {
+    arr<u8> buf = arr<u8>[2048]
+    Datagram d = socket.read(&buf)
+    u64 n = d.length ?? 0
+    Console.log($"udp server: {n} bytes from port {d.sender.port}")
+    socket.write(d.sender, buf, 0, n)
+    return true
+    catch ReadWriteTimedOutException ex { return false }
+  }
+}
+
+// the client: sends the text over TCP, then over UDP, and shows the echoes
+fun client(string host, u32 port, string text) {
+  arr<u8> bytes = text.toCStr()
+  u64 len = bytes.len - 1                         // without the final 0 of the C string
+
+  TCPStream tcp = TCPStream(host, port, timeOut: 5000)
+  tcp.write(bytes, 0, len, len)
+  arr<u8> back = arr<u8>[4096]
+  u64? got = tcp.read(&back, 0, len, len)
+  Console.log($"tcp client: {got} bytes back, the same: {same(bytes, back, len)}")
+  tcp.close()
+
+  UDPSocket udp = UDPSocket()
+  udp.timeOut = 5000
+  udp.write(EndPoint.fromAddress(ipv4Of(host), port), bytes, 0, len)
+  Datagram d = udp.read(&back)
+  Console.log($"udp client: {d.length} bytes back from port {d.sender.port}, the same: {same(bytes, back, len)}")
+  udp.close()
+
+  catch NetworkException ex { Console.log($"client: {ex.message}") }
+}
+
+// UDP has no connection that could try each address of the host: the servers of this example listen on IPv4, so the datagram goes
+// to the first IPv4 address of the host (localhost gives ::1 first)
+fun IPAddress ipv4Of(string host) {
+  arr<IPAddress> all = DNS.resolveIPAddresses(host)
+  for a in all {
+    if a.version == IPVersion.IPv4 then return a
+  }
+  return all[0]
+}
+
+// a WebSocket client: sends the text and shows the first answer of the server
+fun webSocket(string url, string text) {
+  WebSocket ws = WebSocket(url, timeOut: 5000)
+  Console.log($"ws: connected to {url}")
+  ws.sendText(text)
+  WebSocketMessage answer = ws.receive()
+  if answer == null {
+    Console.log("ws: the server closed the connection")
+  } else if answer.kind == WebSocketMessageKind.Text {
+    Console.log($"ws: text answer '{answer.text}'")
+  } else {
+    Console.log($"ws: binary answer of {answer.data.len} bytes")
+  }
+  ws.close()
+  catch NetworkException ex { Console.log($"ws: {ex.message}") }
+}
+
+fun bool same(arr<u8> a, arr<u8> b, u64 len) {
+  u64 i = 0
+  while i < len {
+    if a[i] != b[i] then return false
+    i++
+  }
+  return true
+}
+
+fun main(arr<string> params) {
+  if params.len >= 2 && params[1] == "server" {
+    i64 port = 7007
+    if params.len >= 3 then port = i64.parse(params[2], -1)
+    if port < 1 || port > 65535 {
+      Console.log("the port is a number from 1 to 65535")
+      return
+    }
+    TCPListener listener = TCPListener(EndPoint.fromAddress("0.0.0.0", (u32)port))
+    UDPSocket socket = UDPSocket(EndPoint.fromAddress("0.0.0.0", (u32)port))
+    Console.log($"echo servers on port {port} (TCP and UDP): stop with Ctrl+C")
+    Task<TcpEcho> tcp = Task(TcpEcho, ->listener, 0).start()
+    Task<UdpEcho> udp = Task(UdpEcho, ->socket, 0).start()
+    i32 served = -1
+    while served < 0 {
+      served = wait tcp timeout 3600000 { -1 }      // the servers run without end: the wait only comes back each hour
+    }
+    return
+    catch NetworkException ex { Console.log($"server: {ex.message}") }
+  }
+  if params.len >= 2 && params[1] == "client" {
+    if params.len < 5 {
+      Console.log("usage: networkexample client <host> <port> <text>")
+      return
+    }
+    i64 port = i64.parse(params[3], -1)
+    if port < 1 || port > 65535 {
+      Console.log("the port is a number from 1 to 65535")
+      return
+    }
+    client(params[2], (u32)port, params[4])
+    return
+  }
+  if params.len >= 2 && params[1] == "ws" {
+    if params.len < 4 {
+      Console.log("usage: networkexample ws <ws://host:port/path> <text>")
+      return
+    }
+    webSocket(params[2], params[3])
+    return
+  }
+  if params.len >= 2 {
+    Console.log("usage: networkexample [server <port> | client <host> <port> <text> | ws <url> <text>]")
+    return
+  }
+
+  // both sides here: the servers on free ports of the loopback serve one client each
+  TCPListener listener = TCPListener(EndPoint.fromAddress("127.0.0.1", 0))
+  UDPSocket socket = UDPSocket(EndPoint.fromAddress("127.0.0.1", 0))
+  u32 tcpPort = listener.localEndpoint.port
+  u32 udpPort = socket.localEndpoint.port
+  Task<TcpEcho> tcp = Task(TcpEcho, ->listener, 1).start()
+  Task<UdpEcho> udp = Task(UdpEcho, ->socket, 1).start()
+
+  arr<u8> hello = "hello, network".toCStr()
+  u64 len = hello.len - 1
+  TCPStream stream = TCPStream("127.0.0.1", tcpPort, timeOut: 5000)
+  stream.write(hello, 0, len, len)
+  arr<u8> back = arr<u8>[64]
+  u64? got = stream.read(&back, 0, len, len)
+  Console.log($"tcp client: {got} bytes back, the same: {same(hello, back, len)}")
+  stream.close()
+  Console.log($"tcp server served {wait tcp timeout 10000 { 0 }} client")
+
+  UDPSocket sender = UDPSocket()
+  sender.timeOut = 5000
+  sender.write(EndPoint.fromAddress("127.0.0.1", udpPort), hello, 0, len)
+  Datagram d = sender.read(&back)
+  Console.log($"udp client: {d.length} bytes back, the same: {same(hello, back, len)}")
+  Console.log($"udp server served {wait udp timeout 10000 { 0 }} datagram")
+  catch NetworkException ex { Console.log($"error: {ex.message}") }
+}

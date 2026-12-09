@@ -548,7 +548,7 @@ public sealed partial class CodeGen {
     }
     for (var c = cls; c != null; c = c.Parent) {
       if (c.Fields.Any(field => field.Name == name)) {
-        throw Error($"the field '{name}' is already declared{(c == cls ? "" : " in " + c.Name)}", at);
+        throw Redeclared(name, at, c.Fields.First(field => field.Name == name).At.Line);
       }
     }
     if (FieldCandidates(cls, name).Any()) {
@@ -734,7 +734,7 @@ public sealed partial class CodeGen {
           throw Error("a static function cannot be overridden", member);
         }
         if (above != null) {
-          throw Error($"the static function '{member.Text}' is already declared in {above.Class!.Name}", member);
+          throw Redeclared(member.Text!, member, above.Node.Line);
         }
         continue;
       }
@@ -1202,7 +1202,7 @@ public sealed partial class CodeGen {
           // the same name again while the first one is still in scope: the error of any block, which the hidden field would hide
           int from = outer.Children.IndexOf(first);
           if (group.FirstOrDefault(other => other.Decl != first && outer.Children.Skip(from + 1).Any(child => child == other.Decl || Contains(child, other.Decl))) is { Decl: Node again }) {
-            throw Error($"'{again.Text}' is already declared in this block or an enclosing one", again);
+            throw Redeclared(again.Text!, again, first.Line);
           }
         }
         foreach (var (parent, decl) in group) {
@@ -1631,7 +1631,7 @@ public sealed partial class CodeGen {
     foreach (var decl in decls.Where(decl => used.Contains(decl.Text!))) {
       string name = decl.Text!;
       if (fileVars.ContainsKey(name) || globalConsts.ContainsKey(name) || globals.ContainsKey(name) || importedGlobals.ContainsKey(name)) {
-        throw Error($"'{name}' is already declared in this scope", decl);
+        throw Redeclared(name, decl, fileVars.TryGetValue(name, out int fileLine) ? fileLine : globals.TryGetValue(name, out var global) ? global.Decl.Line : 0);
       }
       string type;
       try {
@@ -1743,7 +1743,7 @@ public sealed partial class CodeGen {
     foreach (var decl in decls) {
       string name = decl.Text!;
       if (globalConsts.ContainsKey(name)) {
-        throw Error($"'{name}' is already declared in this scope", decl);
+        throw Redeclared(name, decl);
       }
       bool libraryVar = ModsOf(decl).Contains("const") == false;
       if (libraryVar && (IsCountedDecl(decl) || decl.Children.Any(child => child.Kind is "Weak" or "WeakInit"))) {

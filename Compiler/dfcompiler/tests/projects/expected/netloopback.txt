@@ -23,4 +23,6 @@ caught: connecting with a time out of 0
 listening after close: false
 caught: accept on a closed listener
 caught: connection refused
+backlog 2: listening true, accepted true
+backlog 1 by host and port: listening true
 ---- exit code 0 ----

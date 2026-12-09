@@ -265,6 +265,7 @@ public sealed partial class CodeGen {
 
   public string Generate(Node program) {
     programNode = program;
+    CheckRedeclarations(program);   // a name declared again: the error at the second declaration, before the passes that read names
     LowerIntegerLimits(program);   // uns.MAX, i8.MIN (spec 2.1)
     LowerMutexDecls(program);   // mutex T name = v timeout ms (spec 20.13, CodeGen.Mutex.cs)
     if (TasksMode) {
@@ -818,6 +819,7 @@ public sealed partial class CodeGen {
     currentGenericT = f.GenericT;
     initializing = f.IsInit || f.IsStaticInit || f.Class is { IsTrait: true } && f.Name.EndsWith(TraitInitSuffix);   // a trait constructor too (spec 11.2)
     var scope = new Scope(FileScopeFor(f));
+    callScope = scope;
     if (f.Class != null && !f.IsStatic) {
       scope.Vars["this"] = new VarInfo(f.Class.Name, "self", true);
     }
@@ -955,6 +957,7 @@ public sealed partial class CodeGen {
     currentGenericT = null;
     initializing = false;
     fn = null;
+    callScope = null;
     return sb.ToString();
   }
 
@@ -968,6 +971,7 @@ public sealed partial class CodeGen {
   readonly List<(VarInfo Variable, string To)> pendingMoves = new();
 
   void EmitStmt(Node s, StringBuilder sb, Scope scope, int indent) {
+    callScope = scope;
     EmitStmtCore(s, sb, scope, indent);
     if (DebugInfo && !ReleaseBuild && s.Line > 0 && s.Line < LibraryLine) {
       NoteDebugVars(scope, s.Line);   // after the statement: a declaration sees its own variable (CodeGen.DebugMap.cs)
@@ -1372,7 +1376,7 @@ public sealed partial class CodeGen {
       CheckStructItems(type, s);
     }
     if (scope.Vars.ContainsKey(s.Text!)) {
-      throw Error($"'{s.Text}' is already declared in this scope", s);
+      throw Redeclared(s.Text!, s);
     }
     if (!s.Children.Any(c => c.Kind == "EnforceUse")) {
       CheckNotShadowing(s.Text!, scope, s);   // the temporary usage of enforce w { } has the name of w (spec 12.7)
@@ -2115,6 +2119,7 @@ public sealed partial class CodeGen {
 
   // a string says whether it is new (CodeGen.Strings.cs)
   Expr ExprOf(Node n, Scope scope, string? expected = null) {
+    callScope = scope;
     GroupLoweredWrongly(n, scope);   // i.size of a struct, lowered for a field group of the same name (CodeGen.FieldGroups.cs)
     if (prebuilt.TryGetValue(n, out var built)) {
       return built;   // a value evaluated before the lock of a global, held in a C temporary (spec 18.5)

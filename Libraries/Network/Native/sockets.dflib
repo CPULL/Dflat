@@ -1,9 +1,9 @@
 DFLIB {
- compiler: 0.0.348alpha
+ compiler: 0.0.349alpha
  library: sockets
  namespace: network
  runtime: arriter,cpromise,ptrack,tasks
- stdlib: PromiseSource<RawSocket>,PromiseSource<u64>,PromiseSource<u64?>,promise<RawSocket>,promise<u64>,promise<u64?>
+ stdlib: PromiseSource<RawDatagram>,PromiseSource<RawSocket>,PromiseSource<u64>,PromiseSource<u64?>,promise<RawDatagram>,promise<RawSocket>,promise<u64>,promise<u64?>
  source: dfbind
  convention: cdecl
  binpath: .
@@ -18,9 +18,16 @@ DFLIB {
  hidden-native: nc_parse
  hidden-native: nc_recv
  hidden-native: nc_recv_async
+ hidden-native: nc_recv_async_raw
+ hidden-native: nc_recvfrom
+ hidden-native: nc_recvfrom_async
  hidden-native: nc_resolve
  hidden-native: nc_send
  hidden-native: nc_send_async
+ hidden-native: nc_send_async_raw
+ hidden-native: nc_sendto
+ hidden-native: nc_sendto_async
+ hidden-native: nc_udp
 }
 namespace network
 import Root.Tasks
@@ -78,6 +85,11 @@ class WebSocketHandshakeException : NetworkException -> df_cls_network__WebSocke
   layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
   public WebSocketHandshakeException(string message = "") -> f_sockets_WebSocketHandshakeException
 }
+class WebSocketUnexpectedMessageException : NetworkException -> df_cls_network__WebSocketUnexpectedMessageException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; df_arr_u8 m_received; }
+  public arr<u8> received
+  public WebSocketUnexpectedMessageException(string message = "") -> f_sockets_WebSocketUnexpectedMessageException
+}
 class NetworkInvalidAddressException : NetworkException -> df_cls_network__NetworkInvalidAddressException {
   layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
   public NetworkInvalidAddressException(string message = "") -> f_sockets_NetworkInvalidAddressException
@@ -106,6 +118,12 @@ class CannotResolveAddressException : NetworkException -> df_cls_network__Cannot
   layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
   public CannotResolveAddressException(string message = "") -> f_sockets_CannotResolveAddressException
 }
+public struct<fixed> RawDatagram {
+  u64 length,
+  i32 version,
+  u32 port,
+  arr<u8>[16] addr
+}
 public fun ->NetworkException networkException(i32 code, string what) -> f_sockets_networkException
 public fun i32 nc_close(Socket s) -> f_sockets_dfx_nc_close
 public fun i32 closeSocket([~Socket s]) -> f_sockets_closeSocket
@@ -117,12 +135,21 @@ public fun i64 transmit(Socket s, arr<u8> buf, u64 start, u64 len, i32 timeoutMs
 public fun i32, i32, u32 endpointOf(Socket s, i32 peer, &arr<u8> addr) -> f_sockets_endpointOf error
 public fun i32 resolveHost(string host, &arr<u8> out, &arr<i32> err) -> f_sockets_resolveHost error
 public fun i32, i32 parseAddress(string text, &arr<u8> addr) -> f_sockets_parseAddress error
+public fun Socket udpOn(arr<u8> addr, i32 version, u32 port, i32 bindIt, &arr<i32> err) -> f_sockets_udpOn error reads 0
+public fun i64, i32, u32 receiveFrom(Socket s, &arr<u8> buf, u64 start, u64 len, i32 timeoutMs, &arr<u8> addr, &arr<i32> err) -> f_sockets_receiveFrom error
+public fun i64 transmitTo(Socket s, arr<u8> buf, u64 start, u64 len, arr<u8> addr, i32 version, u32 port, i32 timeoutMs, &arr<i32> err) -> f_sockets_transmitTo error reads 1,4
 public fun Socket nc_adopt(RawSocket s) -> f_sockets_dfx_nc_adopt
 public fun Socket adopt(RawSocket raw) -> f_sockets_adopt
 public fun ->promise<RawSocket> connectStart(arr<u8> addr, i32 version, u32 port) -> f_sockets_connectStart error reads 0
 public fun ->promise<RawSocket> acceptStart(Socket listener) -> f_sockets_acceptStart error
 public fun ->promise<u64?> receiveStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> f_sockets_receiveStart error
 public fun ->promise<u64> transmitStart(Socket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> f_sockets_transmitStart error
+public fun ->promise<RawDatagram> receiveFromStart(Socket s, &arr<u8> buf, u64 start, u64 len) -> f_sockets_receiveFromStart error
+public fun ->promise<u64> transmitToStart(Socket s, &arr<u8> buf, u64 start, u64 len, arr<u8> addr, i32 version, u32 port) -> f_sockets_transmitToStart error reads 4
+public fun RawSocket nc_view(Socket s) -> f_sockets_dfx_nc_view
+public fun RawSocket viewOf(Socket s) -> f_sockets_viewOf
+public fun ->promise<u64?> receiveRawStart(RawSocket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> f_sockets_receiveRawStart error
+public fun ->promise<u64> transmitRawStart(RawSocket s, &arr<u8> buf, u64 start, u64 len, u64 atLeast) -> f_sockets_transmitRawStart error
 ids -> df_libids_sockets
 atLibStart -> df_libstart_sockets
 atEnd -> df_libend_sockets

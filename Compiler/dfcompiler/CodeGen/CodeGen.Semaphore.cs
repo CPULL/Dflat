@@ -52,7 +52,7 @@ public sealed partial class CodeGen {
     foreach (var s in program.Children.Where(c => c.Kind == "Semaphore" && c.Line < LibraryLine)) {
       string name = s.Text!;
       if (globalConsts.ContainsKey(name) || globals.ContainsKey(name) || topSemaphores.ContainsKey(name)) {
-        throw Error($"'{name}' is already declared in this scope", s);
+        throw Redeclared(name, s);
       }
       var (lockName, _) = DeclareSemaphore(s, null, true);
       topSemaphores[name] = lockName;
@@ -67,7 +67,7 @@ public sealed partial class CodeGen {
       return;   // a top-level one: made at program start
     }
     if (scope.Vars.ContainsKey(s.Text!)) {
-      throw Error($"'{s.Text}' is already declared in this scope", s);
+      throw Redeclared(s.Text!, s);
     }
     var (lockName, computed) = DeclareSemaphore(s, scope, false);
     if (computed != null) {

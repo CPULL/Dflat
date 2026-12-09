@@ -1,0 +1,89 @@
+// a call reaches the methods of its receiver's class: methods with the same name in other classes, and functions of the program with the
+// same name, do not change what the call takes and gives (their parameters and results are of other kinds)
+namespace app
+import Root
+
+struct Place {
+  i32 x, i32 y
+}
+
+class Message(string text) {
+  public string text
+}
+
+// write(buffer) reads the array; Courier.write(destination, buffer) takes a struct first
+class Sink {
+  public u32 total = 0
+  public fun write(arr<u8> buffer) {
+    total += (u32)buffer.len
+  }
+  // fill(&buffer) may replace the array; Courier.fill(count, &buffer) has the array second
+  public fun fill(&arr<u8> buffer) {
+    buffer = arr<u8>[6]
+  }
+}
+
+class Courier {
+  public fun write(Place destination, arr<u8> buffer) {
+    Console.log($"courier {destination.x} {buffer.len}")
+  }
+  public fun fill(i32 count, &arr<u8> buffer) {
+    buffer = arr<u8>[count]
+  }
+}
+
+// next() gives a new message here, and lends the held one in Keeper
+class Reader {
+  i32 count = 0
+  public fun ->Message next() {
+    count++
+    return Message($"message {count}")
+  }
+  public fun ->Message read() {
+    Message message = next()
+    return ->message
+  }
+}
+
+class Keeper {
+  Message held = Message("held")
+  public fun Message next() {
+    return held
+  }
+}
+
+class Conn(i32 id) {
+  public i32 id
+}
+
+// accept(&conn) of the program and Listener.accept(), which gives a new connection
+fun accept(&Conn conn) {
+  Console.log($"accepted {conn.id}")
+}
+
+class Listener {
+  public fun ->Conn accept() {
+    return Conn(7)
+  }
+}
+
+Sink sink = Sink()
+arr<u8> bytes = arr<u8>[4]
+sink.write(bytes)
+sink.fill(&bytes)
+Console.log($"sink {sink.total} {bytes.len}")
+Courier courier = Courier()
+courier.write(Place(1, 2), bytes)
+courier.fill(3, &bytes)
+Console.log($"bytes {bytes.len}")
+
+Reader reader = Reader()
+Message first = reader.read()
+Message second = reader.next()
+Console.log($"{first.text}, {second.text}")
+Keeper keeper = Keeper()
+Console.log(keeper.next().text)
+
+Listener listener = Listener()
+Conn conn = listener.accept()
+accept(&conn)

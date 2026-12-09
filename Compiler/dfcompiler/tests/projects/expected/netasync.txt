@@ -8,5 +8,9 @@ end of the stream: null
 caught: Writing: the socket is closed
 caught: Connecting: connection refused
 no client in 100 ms: true
+connectAsync through localhost: true
+connectAsync through localhost:port: true
+TCPStream through localhost: true
+no address answers: Connecting: connection refused
 end
 ---- exit code 0 ----

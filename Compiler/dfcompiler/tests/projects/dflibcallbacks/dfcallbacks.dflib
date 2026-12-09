@@ -1,5 +1,5 @@
 DFLIB {
- compiler: 0.0.348alpha
+ compiler: 0.0.349alpha
  library: dfcallbacks
  namespace: tests.dfcallbacks
  runtime: ptrack

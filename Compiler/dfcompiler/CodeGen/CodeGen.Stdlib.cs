@@ -54,6 +54,7 @@ public sealed partial class CodeGen {
       paths.Add("Root.Tasks." + name);   // spec 20
     }
     paths.UnionWith(new[] { "Root.Console.Color", "Root.Console.setColors", "Root.ExecProcess.RunResult" });
+    paths.UnionWith(new[] { "Root.Hash.sha1", "Root.Conversion.Base64.encode", "Root.Conversion.Base64.decode" });   // stdlib 8, 9 (CodeGen.Digests.cs)
     paths.UnionWith(new[] { "Root.Alignment.type", "Root.Alignment.arch", "Root.Alignment.cache", "Root.Alignment.isAligned", "Root.Alignment.isAlignedCache" });   // spec 12.2
     return paths;
   }
@@ -166,6 +167,12 @@ public sealed partial class CodeGen {
     }
     if (path == "Root.ExecProcess." + name && ExecFunctions.Contains(name)) {
       return "ExecProcess." + name;
+    }
+    if (path == "Root.Hash.sha1") {
+      return "Hash.sha1";
+    }
+    if (path is "Root.Conversion.Base64.encode" or "Root.Conversion.Base64.decode") {
+      return "Base64." + name;
     }
     return null;
   }

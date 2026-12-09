@@ -17,7 +17,7 @@ public sealed partial class CodeGen {
       string symbol = decl.Children.First(child => child.Kind == "Imported").Text!;
       string type = ResolveDeclType(decl, null);
       if (globals.ContainsKey(name) || globalConsts.ContainsKey(name) || importedGlobals.ContainsKey(name)) {
-        throw Error($"'{name}' is already declared in this scope", decl);
+        throw Redeclared(name, decl, globals.TryGetValue(name, out var first) ? first.Decl.Line : 0);
       }
       if (IsGlobalDecl(decl)) {
         importedGlobals[name] = (symbol, type);

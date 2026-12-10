@@ -366,6 +366,10 @@ public sealed partial class CodeGen {
     InferGivenResults();   // spec 13.1.1: a plain result that is built here is given
     ImplyCallMarkers(program);   // spec 13.1: f(x) takes the marker of its parameter (CodeGen.ImpliedMarkers.cs)
     FindWrittenStatics(program);   // with threads, the static fields the program writes have a lock (G7); after the markers of the calls
+    if (lockedObjectStatics.Count > 0) {
+      InferGivenResults();   // spec 20.12: a result that lends a static object written by threads gives a copy (StaticResultRoot)
+      cloneUsed = true;   // those results and the top-level declarations that read such a static are copies (CodeGen.StaticLocks.cs)
+    }
     CollectArgsOfReadCalls(program, null);   // spec 6.8.1: new arrays lent to calls whose result is only read
     ClassifyReturns();
     LowerGlobalAccesses(program);   // spec 18.3: copies of lent results, the locks of field reads and writes
@@ -2381,7 +2385,7 @@ public sealed partial class CodeGen {
         if (n.Children[1].Kind == "Empty") {
           throw Error("x[] is the first item of a pointer: write x[0] for other values (spec 12.1)", n);
         }
-        var indexed = UnboxRead(IndexExpr(n, scope));
+        var indexed = UnboxRead(IndexExpr(n, scope), n);
         return IsCPtr(indexed.Type) ? CPtrItemRead(indexed, n) : indexed;   // names[i] of an arr<*T> (spec 12.1)
       case "AddressOf":
         return PointerOf(n.Children[0], false, scope, n, expected != null && IsPointer(expected) ? PointedType(expected) : null);   // *x (spec 12.1)

@@ -1036,6 +1036,7 @@ public sealed partial class CodeGen {
     }
     // the loop variables: (the name, its type, the type of what it gets)
     var loopVars = new List<(Node Node, string Type, string Elem)>();
+    var countedVars = new HashSet<Node>();   // the variables that get counted objects: @T x or var x, never a plain T x (spec 12.7)
     if (customMapPair) {
       var (customKey, customValue) = CustomMapTypes(collection.Type)!.Value;
       var pairNames = varNode.Children;
@@ -1058,6 +1059,9 @@ public sealed partial class CodeGen {
       }
       loopVars.Add((names[0], "", MapKey(collection.Type)));
       loopVars.Add((names[1], "", BoxInner(MapValue(collection.Type)) ?? MapValue(collection.Type)));   // map<K, @T>: the object or the value of each box
+      if (BoxInner(MapValue(collection.Type)) != null) {
+        countedVars.Add(names[1]);
+      }
     } else {
       if (varNode.Kind == "WritableVar") {
         if (collection.Type == "string" || mapPart == "keys") {
@@ -1075,6 +1079,9 @@ public sealed partial class CodeGen {
         }
       }
       loopVars.Add((varNode, "", elem));
+      if (boxedElem != null) {
+        countedVars.Add(varNode);
+      }
     }
     var innerScope = new Scope(scope);
     for (int index = 0; index < loopVars.Count; index++) {
@@ -1082,6 +1089,10 @@ public sealed partial class CodeGen {
       string declared = itemType;
       if (node.Children.Count > 0 && !(node.Children[0] is { Kind: "Type", Text: "var" })) {
         declared = ResolveType(node.Children[0]);
+        if (countedVars.Contains(node) && IsClass(declared) && !node.Children.Any(child => child.Kind is "Counted" or "Weak")) {
+          throw Error(overMap ? $"the values of this map are counted and cannot be borrowed: the loop variable is var {node.Text} (spec 12.7)"
+            : $"the items of this collection are counted and cannot be borrowed: the loop variable is @{DisplayName(declared)} {node.Text} or var {node.Text} (spec 12.7)", s);
+        }
         if (declared != itemType && !ForAssignable(declared, itemType)) {   // the items convert to the type of the variable (spec 10)
           throw Error(overMap
             ? $"the 'for' variable '{node.Text}' is {declared}, but the {(index == 0 ? "keys" : "values")} are {itemType}"

@@ -1,0 +1,1 @@
+counted_loop_plain_map.df(6): error: the values of this map are counted and cannot be borrowed: the loop variable is var d (spec 12.7)

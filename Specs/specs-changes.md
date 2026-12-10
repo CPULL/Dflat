@@ -899,3 +899,6 @@
 - 1.1 Documentation comments (new): `///` on the lines right above a declaration (one block) or at the end of its line documents it; editors show the text in hover and completion; for the compiler it is a line comment
 - 4.5 `toCStr()` of `string1k` and `string1k?` works as for `string` (4.3): a byte array owned by the caller, not the address of the buffer; a null `string1k?` gives the C string of `""`
 - 15.3 `InvalidZeroTimeoutException` (77, new): a timeout of 0 given to an operation that waits; libraries raise it too
+- 12.7 a plain loop variable over a collection of counted objects (`for Dog d in pack`) is a compile error, as for the parameters of the lambdas: `@Dog d` or `var d`
+- 20.12 a read of a static field that threads write which would outlive its lock gets a copy: a declaration at the top level of the program, and a function that returns a lent result of such a field
+- 11.3.6.1 reading a set value as the type of its member: an object is lent (as in `k is T x`), `!` takes a clone; a string or a tuple is copied

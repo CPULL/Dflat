@@ -172,6 +172,10 @@ static void df_sunlock(void) {
         // the declaration may keep a borrow of the static: the lock is held to the end of the block (the catches stay with the block)
         var rest = statements.Skip(index).ToList();
         bool canHold = !(kind == FrameKind.Function && fn?.IsMain == true) && !rest.Any(r => r.Kind == "Label");
+        if (!canHold && CopiedStaticDecl(statement) is Node copiedDecl) {
+          result.Add(copiedDecl);   // the top level of the program: a borrow would outlive the lock, it gets a copy (spec 20.12)
+          continue;
+        }
         if (canHold) {
           var held = Synthetic("Block", statement).Add(StaticLockStmt(statement, true));
           held.Children.AddRange(rest.Where(r => r.Kind != "Catch"));
@@ -186,6 +190,9 @@ static void df_sunlock(void) {
         }
       }
       // the statement is the use: under the lock, released at its end in any way
+      if (kind == FrameKind.Function && (statement.Kind == "Return" || statement.Kind == "ExprStmt" && index == statements.Count - 1)) {
+        statement = CopiedStaticResult(statement, scope);   // a lent result of a static would outlive the lock: the caller gets a copy (spec 20.12)
+      }
       var locked = Synthetic("Block", statement).Add(StaticLockStmt(statement, true)).Add(statement);
       locked.Add(Synthetic("AtEnd", statement, "drop").Add(Synthetic("Block", statement).Add(StaticLockStmt(statement, false))));
       staticLockLists.Add(locked.Children);
@@ -195,6 +202,50 @@ static void df_sunlock(void) {
       result.Add(locked);
     }
     return result ?? statements;
+  }
+
+  // x! of a value that is not new: a borrow of the static becomes a copy the variable or the caller owns (spec 20.12)
+  Node CopiedValue(Node value) => GuessOwner(value, null) || value.Kind is "Copy" or "Gift" ? value : Synthetic("Copy", value).Add(value);
+
+  // Dog d = Registry.current where the lock cannot be held to the end of the block (the top level of the program, a block with labels):
+  // the value is copied under the lock (null: not a declaration it can copy)
+  Node? CopiedStaticDecl(Node statement) {
+    if (statement.Kind == "Decl") {
+      var init = statement.Children.FirstOrDefault(c => c.Kind is "Init" or "WeakInit");
+      if (init is not { Kind: "Init" } || statement.Children.Any(c => c.Kind is "Counted" or "Weak")
+          || statement.Children.FirstOrDefault(c => c.Kind == "Mods")?.Text?.Split(' ').Contains("const") == true) {
+        return null;
+      }
+      var copy = Synthetic("Decl", statement, statement.Text);
+      foreach (var child in statement.Children) {
+        copy.Add(child == init ? Synthetic("Init", init, init.Text).Add(Synthetic("StaticLocked", init).Add(CopiedValue(init.Children[0]))) : child);
+      }
+      return copy;
+    }
+    if (statement.Children.Count != 2 || statement.Children[0].Children.Any(t => t.Kind != "Decl" || t.Children.Any(c => c.Kind is "Counted" or "Weak"))
+        || statement.Children[1].Children.Count != statement.Children[0].Children.Count) {
+      return null;
+    }
+    var values = Synthetic(statement.Children[1].Kind, statement.Children[1], statement.Children[1].Text);
+    foreach (var value in statement.Children[1].Children) {
+      values.Add(Synthetic("StaticLocked", value).Add(CopiedValue(value)));
+    }
+    return Synthetic("MultiAssign", statement, statement.Text).Add(statement.Children[0]).Add(values);
+  }
+
+  // return Registry.current (or the last expression) in a function whose result is lent: the caller gets a copy; plain values, results
+  // written ->T and new values are left as they are
+  Node CopiedStaticResult(Node statement, Scope scope) {
+    if (currentFun is not FunSig f || f.DeclaresGift || f.Ret is "void" or "" || IsPlainValueType(f.Ret) || IsMulti(f.Ret)
+        || statement.Children.Count != 1 || NamedObjectStatic(statement.Children[0], scope) == null) {
+      return statement;
+    }
+    var value = statement.Children[0];
+    var copied = CopiedValue(value);
+    if (copied == value) {
+      return statement;
+    }
+    return Synthetic(statement.Kind, statement, statement.Text).Add(copied);
   }
 
   // a declaration that keeps plain values: the same declaration, with each value read under the lock (null: it may keep a borrow)

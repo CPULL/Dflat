@@ -236,11 +236,17 @@ public sealed partial class CodeGen {
     return (code.Append(')').ToString(), inner);
   }
 
-  // the types a set value can be read as (i32 v = k, (i32)k): the natives, their nullable forms, enums and string (spec 11.3.6.1)
+  // the types a set value can be read as (i32 v = k, (i32)k): the natives, their nullable forms, enums, string, classes (the object is
+  // lent) and tuples (a copy) (spec 11.3.6.1)
   bool SetReadable(string to) {
     string plain = to.EndsWith('?') ? to[..^1] : to;
-    return to == "string" || SetValueNatives.Contains(plain) || IsEnumType(plain) || SetValueNullableNatives.Contains(to);
+    return to == "string" || SetValueNatives.Contains(plain) || IsEnumType(plain) || SetValueNullableNatives.Contains(to)
+      || IsClass(plain) && !IsTraitType(plain) || IsTuple(to);
   }
+
+  // a tuple member read as a tuple type: the same item types in the same order, whatever the names
+  static bool SameTupleItems(string a, string b) =>
+    IsTuple(a) && IsTuple(b) && TupleElems(a).Select(elem => elem.Type).SequenceEqual(TupleElems(b).Select(elem => elem.Type));
 
   static bool NumberOrChar(string type) => IsNumeric(type) || type == "char";
 
@@ -248,9 +254,13 @@ public sealed partial class CodeGen {
   // warning when a member can saturate); with a cast, the cast between numbers and char. Any other member gives the default of the type
   // and the silent IncompatibleTypeInGenericException (72); a value never assigned raises UnassignedTypeException (spec 11.3.6.1)
   Expr SetValueRead(Expr e, string to, Node at, bool cast) {
-    e = SetTemp(e, at);
-    var members = SetValueMembers(e.Type, at);
     string toBase = to.EndsWith('?') ? to[..^1] : to;
+    // Dog d = p!: a new set value read as a class gives its object away (the caller owns it); any other member it holds ends here
+    bool takesObject = e.Fresh && IsClass(toBase) && SetOwns(e.Type);
+    if (!takesObject) {
+      e = SetTemp(e, at);
+    }
+    var members = SetValueMembers(e.Type, at);
     string held = NewTemp();
     string result = NewTemp();
     string incompatible = SilentCaught(StandardExceptions["IncompatibleTypeInGenericException"])
@@ -262,8 +272,11 @@ public sealed partial class CodeGen {
       string member = members[index];
       var value = new Expr(UnwrapSetValue(held, member), member);
       string? code = null;
-      if (member == to) {
-        code = to == "string" ? $"df_str_dup({value.Code})" : value.Code;   // the result is a string of its own: the set value keeps its text
+      if (member == to || IsTuple(to) && SameTupleItems(member, to)) {
+        // a string or a tuple is a copy of its own: the set value keeps what it holds; an object is lent (spec 11.3.6.1)
+        code = to == "string" ? $"df_str_dup({value.Code})" : IsTuple(to) ? CloneValue(value.Code, to, at) : value.Code;
+      } else if (IsClass(toBase) && IsClass(member) && !IsTraitType(member) && Assignable(toBase, member)) {
+        code = $"(({CType(toBase)}){value.Code})";   // a member that derives from the class: the same object, lent
       } else if (cast && NumberOrChar(member) && NumberOrChar(toBase) && !(RealTypes.Contains(member) && toBase == "char")) {
         code = CastExpr(value, to, at).Code;
       } else if (!cast && NumberOrChar(member) && AutoAssignable(to, member)) {
@@ -273,7 +286,8 @@ public sealed partial class CodeGen {
           saturating.Add(member);
         }
       }
-      cases.Append(code != null ? $"case {index + 1}u: {result} = {code}; break; " : $"case {index + 1}u: {{ {incompatible} break; }} ");
+      string ends = takesObject && code == null && IsOwnedSetMember(member) ? SetDropCode(e.Type, held, at) + " " : "";
+      cases.Append(code != null ? $"case {index + 1}u: {result} = {code}; break; " : $"case {index + 1}u: {{ {ends}{incompatible} break; }} ");
     }
     warnings.RemoveRange(warningsBefore, warnings.Count - warningsBefore);   // one warning for the line, below
     if (NoLostPrecisionWarning) {
@@ -284,7 +298,7 @@ public sealed partial class CodeGen {
       Warn($"a value of the set {DisplayName(e.Type)} read as {DisplayName(to)}: {string.Join(", ", saturating.Select(DisplayName))} can saturate (spec 11.3.6.1)", at, 3);
     }
     cases.Append($"default: {{ df_raise(&df_desc_UnassignedTypeException, {fn!.NameConst}); {RaiseJump} }} ");
-    return new Expr($"({{ {SetValueCType()} {held} = {e.Code}; {CType(to)} {result} = {ZeroValue(to)}; switch ({held}.tag) {{ {cases}}} {result}; }})", to, to == "string");
+    return new Expr($"({{ {SetValueCType()} {held} = {e.Code}; {CType(to)} {result} = {ZeroValue(to)}; switch ({held}.tag) {{ {cases}}} {result}; }})", to, to == "string" || IsTuple(to) || takesObject);
   }
 
   // k is ? { i32 x: ..., u64 x: ..., default: ... } on a set value: chosen at run time by the tag; every member needs a case or default

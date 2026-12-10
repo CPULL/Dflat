@@ -10,6 +10,8 @@ async text: echo: 7 bytes
 async sent: 3 bytes
 async binary: Binary 9 7
 caught: Receiving text: the next message is binary, 1 byte 5
+async whole binary: 4 bytes 4 7
+caught: Receiving binary: the next message is text, 6 bytes 104 111
 closed by the server: true, connected false
 after the end: true
 caught: The WebSocket is closed

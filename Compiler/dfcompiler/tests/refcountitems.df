@@ -51,7 +51,7 @@ fun vecs() {
   v.add(a)
   Console.log($"a {a.usersCount}")
   v.swap(0, 1)
-  for Dog d in v { d.bark() }
+  for var d in v { d.bark() }
   for @Dog counted in v { counted.bark() }  // the same as for var (spec 12.7)
   v.truncate(1)                             // the dropped items release their usages
   Console.log($"a {a.usersCount}, len {v.len}")

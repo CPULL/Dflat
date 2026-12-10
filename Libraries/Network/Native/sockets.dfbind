@@ -41,11 +41,16 @@ public class UsingClosedSocketException : NetworkException { }
 public class UsingPeerClosedConnectionException : NetworkException { }
 /// Problems during the handshake of a web socket connection.
 public class WebSocketHandshakeException : NetworkException { }
-/// receiveText found a binary message next, or receiveBinary a text one: the blocking forms keep the message for the next receive.
-public class WebSocketUnexpectedMessageException : NetworkException {
-  /// receiveTextAsync: the bytes of the binary message it found (an async form keeps nothing for the next receive); null otherwise.
+/// A typed receive of a WebSocket found a message of the other kind next: the blocking forms keep the message for the next receive.
+public class WrongWebSocketMessageTypeException : NetworkException {
+  /// The bytes of the message an async form found (an async form keeps nothing for the next receive): receiveTextAsync the bytes of
+  /// the binary message, receiveBinaryAsync the UTF-8 bytes of the text; null otherwise.
   public arr<u8> received = null
 }
+/// receiveBinary or receiveBinaryAsync found a text message next.
+public class UnexpectedWebSocketTextInsteadOfBinaryException : WrongWebSocketMessageTypeException { }
+/// receiveText or receiveTextAsync found a binary message next.
+public class UnexpectedWebSocketBinaryInsteadOfTextException : WrongWebSocketMessageTypeException { }
 /// The IP address, the host name or the end point text is invalid.
 public class NetworkInvalidAddressException : NetworkException { }
 /// No DNS server is defined by the OS.

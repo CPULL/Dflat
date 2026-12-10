@@ -12,6 +12,9 @@ public sealed partial class CodeGen {
   // size. Each lowered node keeps the original, and the code of the function puts it back when the receiver turns out to be a value
   // without that group (GroupLoweredWrongly)
   readonly Dictionary<Node, (Node Original, Node? Receiver, string Group, List<string> Fields)> groupOriginals = new();
+  // the group names that are also a plain member of a class (a field, a property, a method, a parameter of the primary constructor) or
+  // a field of a struct: x.name is put back when the type of x has no such group, whatever the receiver (GroupLoweredWrongly)
+  readonly HashSet<string> sharedGroupNames = new();
 
   void LowerFieldGroups(Node program) {
     var ownGroups = new Dictionary<Node, Dictionary<string, List<string>>>();
@@ -25,7 +28,7 @@ public sealed partial class CodeGen {
       for (int i = 0; i < body.Children.Count; i++) {
         var member = body.Children[i];
         if (member.Kind != "FieldGroup") {
-          if (member.Kind is "Decl" or "Fun" && member.Text != null) {
+          if (member.Text != null) {
             memberNames.TryAdd(member.Text, type.Text!);
           }
           continue;
@@ -62,11 +65,16 @@ public sealed partial class CodeGen {
     if (groupFields.Count == 0) {
       return;
     }
-    // until the members are found through the types, a group name cannot also be a plain member of a class
-    foreach (var (name, owner) in memberNames) {
-      if (groupFields.ContainsKey(name)) {
-        var at = ownGroups.Keys.First(type => ownGroups[type].ContainsKey(name));
-        throw Error($"'{name}' is a field group and also a member of {owner}: a group name cannot be the name of another member yet", at);
+    // a group name can also be a plain member of another class or a field of a struct: the lowering goes by the name, and the type of
+    // the receiver decides later (GroupLoweredWrongly)
+    foreach (var name in memberNames.Keys.Where(groupFields.ContainsKey)) {
+      sharedGroupNames.Add(name);
+    }
+    foreach (var structNode in program.Children.Where(statement => statement.Kind == "Struct")) {
+      foreach (var field in structNode.Children.FirstOrDefault(child => child.Kind == "Block")?.Children ?? new List<Node>()) {
+        if (field.Text != null && groupFields.ContainsKey(field.Text)) {
+          sharedGroupNames.Add(field.Text);
+        }
       }
     }
     // a trait's groups are seen by its own code, by its sub-traits and by the classes that implement it (spec 11.1.4.1)
@@ -90,6 +98,16 @@ public sealed partial class CodeGen {
   }
 
   void LowerGroups(Node node, Dictionary<string, List<string>>? own) {
+    if (node.Kind == "Call" && node.Children.Count > 0 && node.Children[0] is { Kind: "Member" or "SafeMember" } callee) {
+      // x.size(): a method, never a group (a group is not called); its receiver and the arguments are lowered
+      foreach (var child in callee.Children) {
+        LowerGroups(child, own);
+      }
+      foreach (var child in node.Children.Skip(1)) {
+        LowerGroups(child, own);
+      }
+      return;
+    }
     if (node.Kind == "Assign" && node.Text == "=" && node.Children.Count == 2 && GroupOf(node.Children[0], own) is { } target) {
       LowerGroups(node.Children[1], own);
       groupOriginals[node] = (CopyTree(node), target.Receiver, node.Children[0].Text!, target.Fields);
@@ -150,10 +168,17 @@ public sealed partial class CodeGen {
   // object of a class without it): it becomes its original again. Only a receiver made of names and members is looked at: its type is
   // found without compiling anything; any other receiver keeps the group
   void GroupLoweredWrongly(Node n, Scope scope) {
-    if (!groupOriginals.TryGetValue(n, out var lowered) || lowered.Receiver == null || !IsSimpleReceiver(lowered.Receiver)) {
+    if (!groupOriginals.TryGetValue(n, out var lowered) || lowered.Receiver == null) {
       return;
     }
-    string? type = ProbeType(lowered.Receiver, scope)?.TrimEnd('?');
+    bool shared = sharedGroupNames.Contains(lowered.Group);
+    string? type = IsSimpleReceiver(lowered.Receiver) ? ProbeType(lowered.Receiver, scope) : null;
+    if (type == null && shared) {
+      // fonts[0].size, make().size, a name ProbeType does not know: the receiver is compiled once more only for its type (as var x = ...
+      // infers it first); its code is not used here
+      type = ExprOf(CopyTree(lowered.Receiver), scope).Type;
+    }
+    type = type?.TrimStart('&', '@', '%').TrimEnd('?');
     if (type == null || IsClass(type) && FindField(ObjInfo(type), lowered.Group + "." + lowered.Fields[0]) != null) {
       return;
     }

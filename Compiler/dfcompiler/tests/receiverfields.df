@@ -1,0 +1,58 @@
+import Root
+
+// N7: the ownership of a declared variable comes from the method of the receiver's class, also when the receiver is a field
+// (h.s.m(), o.h.s.m(), this.h.s.m()), not from every method with that name: Search.match gives, Shelter.match lends
+class Dog(string n) {
+  public string name = n
+} atEnd {
+  Console.log("end " + name)
+}
+
+class Shelter {
+  vec<Dog> dogs = []
+  public fun add(->Dog d) {
+    dogs.add(->d)
+  }
+  public fun Dog match(string n) {
+    return dogs[0]
+  }
+}
+
+class Search {
+  public fun ->Dog match(string n) {
+    return Dog(n)
+  }
+}
+
+class Holder {
+  public Search s = Search()
+  public Shelter sh = Shelter()
+}
+
+class Outer {
+  public Holder h = Holder()
+  public fun run() {
+    Dog d = this.h.s.match("this chain")
+    Console.log("got " + d.name)
+  }
+}
+
+fun main() {
+  Holder h = Holder()
+  h.sh.add(Dog("kept"))
+  {
+    Dog d = h.s.match("field")
+    Console.log("got " + d.name)
+  }
+  {
+    Dog d = h.sh.match("any")
+    Console.log("borrowed " + d.name)
+  }
+  Outer o = Outer()
+  {
+    Dog d = o.h.s.match("chain")
+    Console.log("got " + d.name)
+  }
+  o.run()
+  Console.log("end of main")
+}

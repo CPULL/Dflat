@@ -1,0 +1,38 @@
+import Root
+
+// a view of a local array returned by a function: the array ends with the function, the view keeps its block until it ends
+// and raises UsageOfDestroyedObjectException when used (spec 6.5); the block is freed when the view ends (no leak)
+fun ->View<arr<i32>> part() {
+  arr<i32> a = arr<i32>[100000]
+  for i32 i = 0..100000 { a[i] = i }
+  return ->a[1..3]
+}
+
+fun ->View<arr<string>> words() {
+  arr<string> w = ["one", "two", "three"]
+  return w[0..2]
+}
+
+fun string readPart() {
+  var v = part()
+  return $"{v[0]}"
+  catch UsageOfDestroyedObjectException ex { return "part: view is dead" }
+}
+
+fun string readWords() {
+  var w = words()
+  return $"{w[0]}"
+  catch UsageOfDestroyedObjectException ex { return "words: view is dead" }
+}
+
+fun i32 main() {
+  for i32 k = 0..50 {
+    var v = part()
+  }
+  Console.log(readPart())
+  Console.log(readWords())
+  arr<i32> kept = [5, 6, 7]
+  var local = kept[1..3]
+  Console.log(local[0])
+  return 0
+}

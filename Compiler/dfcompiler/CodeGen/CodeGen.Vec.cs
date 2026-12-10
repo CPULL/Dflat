@@ -1214,6 +1214,10 @@ public class set<T> : SetCollection<T> {
 
   // ->v[i]: the item goes to the receiver and the slot is zeroed (spec 6.6); a basic value is copied
   Expr GiftIndex(Node gift, Node operand, Scope scope) {
+    if (operand.Children.Count > 1 && operand.Children[1].Kind == "Range") {
+      var view = IndexExpr(operand, scope);   // ->c[a..b]: the view is new, the receiver owns it (spec 6.5)
+      return new Expr(view.Code, view.Type, true);
+    }
     if (!countedItemGift && CountedItemRef(operand, scope) is CountedRefInfo counted) {
       throw PlainGiftOfCounted(counted, operand, gift);   // a counted receiver takes it through TakeItemUsage (spec 12.7)
     }

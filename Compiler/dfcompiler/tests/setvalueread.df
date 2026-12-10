@@ -1,0 +1,77 @@
+// set values that hold objects, strings and tuples (spec 11.3.6.1): read as the type of the member (an object is lent, p! gives a clone
+// the variable owns, a string or a tuple is copied; another member gives null or the default with IncompatibleTypeInGenericException);
+// inside tuples and collections; as keys of map, set, hmap and hset
+import Root
+
+class Animal(string n) : Keyable {
+  public string name = n
+} atEnd {
+  Console.log("end " + name)
+}
+class Dog(string dn) : Animal(dn) { }
+class Cat(string cn) {
+  public string name = cn
+} atEnd {
+  Console.log("end cat " + name)
+}
+
+Generic Pets { Dog, Cat }
+Generic Pair { (i32 id, string name), i32 }
+Generic Val { i32, string }
+Generic Keys { Animal, i32 }
+
+fun string nameOf(Dog d) { return d.name }
+
+fun main() {
+  Pets p = Dog("rex")
+  {
+    Dog d = p
+    Console.log(d.name)
+    Animal a = p
+    Console.log(a.name)
+    Console.log(nameOf(p))
+    Dog e = p!
+    e.name = "copy"
+    Console.log(e.name + " " + d.name)
+    Cat c = p
+    Console.log(c == null)
+  }
+  Console.log("after block")
+  Pair q = (1, "z")
+  (i32, string) t = q
+  Console.log(t)
+  (i32 id, string name) u = q
+  Console.log(u.name)
+  q = 5
+  (i32, string) w = q
+  Console.log(w)
+
+  (Val, i32) tv = ("abc", 1)
+  Console.log(tv.0)
+  vec<Val> v = []
+  v.add("x")
+  v.add(3)
+  Console.log(v)
+  vec<Pets> pets = []
+  pets.add(Cat("tom"))
+  Console.log(pets.len)
+
+  map<Val, i32> m = []
+  m["a"] = 1
+  m[2] = 2
+  Console.log(m)
+  set<Val> s = ["b", 3]
+  Console.log(s)
+  hmap<Val, i32> h = []
+  h["q"] = 5
+  Console.log(h["q"])
+  hset<Val> hs = ["w"]
+  Console.log(hs.has("w"))
+  map<Keys, i32> km = []
+  km[Animal("k")] = 1
+  km[3] = 2
+  Console.log(km.len)
+  map<Pair, i32> tm = []
+  tm[(1, "x")] = 1
+  Console.log(tm.len)
+}

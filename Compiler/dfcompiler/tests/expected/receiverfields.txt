@@ -1,0 +1,10 @@
+got field
+end field
+borrowed kept
+got chain
+end chain
+got this chain
+end this chain
+end of main
+end kept
+---- exit code 0 ----

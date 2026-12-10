@@ -34,13 +34,6 @@ public class WebSocketMessage {
   }
 }
 
-/// What receiveBinaryAsync gives: the length of the part written into the buffer (null when the server closed the connection) and
-/// whether it is the last part of its message.
-public struct Frame {
-  u64? length,
-  bool endOfMessage
-}
-
 // the parts of a ws:// url: the host, the port (80 by default) and the path with its query ("/" by default)
 class WsUrl {
   public string host = ""
@@ -280,37 +273,47 @@ public class WebSocket {
   }
 
   /// Waits for the next message, which must be text; null when the server closed the connection. A binary message raises
-  /// WebSocketUnexpectedMessageException and stays for the next receive.
+  /// UnexpectedWebSocketBinaryInsteadOfTextException and stays for the next receive.
   public fun ->string? receiveText() {
     WebSocketMessage message = nextMessage()
     if message == null then return null
     if message.kind != WebSocketMessageKind.Text {
       held = ->message
-      throw WebSocketUnexpectedMessageException("Receiving text: the next message is binary")
+      throw UnexpectedWebSocketBinaryInsteadOfTextException("Receiving text: the next message is binary")
     }
     string? text = message.text
     return ->text
   }
 
   /// Waits for the next message, which must be binary; null when the server closed the connection. A text message raises
-  /// WebSocketUnexpectedMessageException and stays for the next receive.
+  /// UnexpectedWebSocketTextInsteadOfBinaryException and stays for the next receive.
   public fun ->arr<u8> receiveBinary() {
     WebSocketMessage message = nextMessage()
     if message == null then return null
     if message.kind != WebSocketMessageKind.Binary {
       held = ->message
-      throw WebSocketUnexpectedMessageException("Receiving binary: the next message is text")
+      throw UnexpectedWebSocketTextInsteadOfBinaryException("Receiving binary: the next message is text")
     }
     return message.takeData()
   }
 
   /// The next message, which must be text, without blocking; null when the server closed the connection. A binary message fails the
-  /// promise with WebSocketUnexpectedMessageException, which holds its bytes in received.
+  /// promise with UnexpectedWebSocketBinaryInsteadOfTextException, which holds its bytes in received.
   public fun ->promise<string?> receiveTextAsync() {
     PromiseSource<string?> source = PromiseSource<string?>()
     promise<string?> p = source.promise
     promise<WebSocketMessage> next = receiveAsync()
     Task maker = Task(WsTextMaker, ->source, ->next, linked: false).start()
+    return ->p
+  }
+
+  /// The next message, which must be binary, without blocking, whole; null when the server closed the connection. A text message
+  /// fails the promise with UnexpectedWebSocketTextInsteadOfBinaryException, which holds the UTF-8 bytes of the text in received.
+  public fun ->promise<arr<u8>> receiveBinaryAsync() {
+    PromiseSource<arr<u8>> source = PromiseSource<arr<u8>>()
+    promise<arr<u8>> p = source.promise
+    promise<WebSocketMessage> next = receiveAsync()
+    Task maker = Task(WsBinaryMaker, ->source, ->next, linked: false).start()
     return ->p
   }
 
@@ -521,13 +524,53 @@ class WsTextMaker(->PromiseSource<string?> source, ->promise<WebSocketMessage> n
       return 0
     }
     if message.kind != WebSocketMessageKind.Text {
-      WebSocketUnexpectedMessageException failure = WebSocketUnexpectedMessageException("Receiving text: the next message is binary")
+      UnexpectedWebSocketBinaryInsteadOfTextException failure = UnexpectedWebSocketBinaryInsteadOfTextException("Receiving text: the next message is binary")
       failure.received = message.takeData()
       source.fail(->failure)
       return 0
     }
     string? text = $"{message.text}"
     source.fire(->text)
+    return 0
+    catch Exception ex {
+      source.fail(->ex)
+      return 0
+    }
+  }
+}
+
+// the task behind receiveBinaryAsync: the bytes of the next message, or the failure for a text one
+class WsBinaryMaker(->PromiseSource<arr<u8>> source, ->promise<WebSocketMessage> next) {
+  fun i32 taskRun() {
+    WebSocketMessage message = null
+    bool arrived = false
+    while !arrived {
+      wait
+        on next as got {
+          message = ->got
+          arrived = true
+        }
+        timeout 60000 { }
+    }
+    if message == null {
+      source.fire(null)
+      return 0
+    }
+    if message.kind != WebSocketMessageKind.Binary {
+      UnexpectedWebSocketTextInsteadOfBinaryException failure = UnexpectedWebSocketTextInsteadOfBinaryException("Receiving binary: the next message is text")
+      arr<u8> text = ($"{message.text}").toCStr()
+      arr<u8> bytes = arr<u8>[text.len - 1]
+      u64 i = 0
+      while i < bytes.len {
+        bytes[i] = text[i]
+        i++
+      }
+      failure.received = ->bytes
+      source.fail(->failure)
+      return 0
+    }
+    arr<u8> data = message.takeData()
+    source.fire(->data)
     return 0
     catch Exception ex {
       source.fail(->ex)

@@ -1,0 +1,41 @@
+// a read of a static that threads write which would outlive the lock of the statics gets a copy (spec 20.12): a declaration at the top
+// level of the program, and a function whose result lends such a static (the caller owns the copy)
+import Root
+import Root.Tasks
+
+class Dog(string n) {
+  public string name = n
+  public fun rename(string n) { name = n }
+} atEnd {
+  Console.log("end " + name)
+}
+
+class Registry {
+  public static Dog current = Dog("rex")
+  public static vec<i32> items = []
+  public static fun Dog get() { return current }
+  public static fun Dog last() { current }
+}
+
+fun i64 writer(i32 n) {
+  Registry.current.rename("max")
+  Registry.items.add(n)
+  return 0
+}
+
+fun string inBlock() {
+  Dog held = Registry.current   // inside a function: a borrow, the lock is held to the end of the block
+  return held.name
+}
+
+Dog d = Registry.current
+vec<i32> v = Registry.items
+Dog g = Registry.get()
+Dog l = Registry.last()
+var t = Thread(writer, 5).start()
+wait t timeout 5000
+Console.log(d.name)
+Console.log(g.name)
+Console.log(l.name)
+Console.log(inBlock())
+Console.log($"{v.len} {Registry.items.len}")

@@ -1,0 +1,7 @@
+import Root
+class Dog(string n) { public string name = n }
+fun main() {
+  list<@Dog> pack = []
+  pack.add(Dog("a"))
+  for Dog d in pack { Console.log(d.name) }
+}

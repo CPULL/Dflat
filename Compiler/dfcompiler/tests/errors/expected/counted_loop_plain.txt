@@ -1,0 +1,1 @@
+counted_loop_plain.df(6): error: the items of this collection are counted and cannot be borrowed: the loop variable is @Dog d or var d (spec 12.7)

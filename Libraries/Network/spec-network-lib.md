@@ -196,7 +196,9 @@ using the original connection parameters. |
 |  | UsingPeerClosedConnectionException | Trying to write to a socket that has already been closed by the remote peer. (On some operating systems, writing to a broken pipe also triggers a fatal signal unless handled). |
 |  | ReadWriteTimedOutException | (parent NetworkTimedOutException) A blocking read or write operation exceeded the socket's configured timeout limit because the connection stalled or the peer stopped responding. |
 |  | WebSocketHandshakeException | Problems, during the handshake, in the establishing a web socket connection |
-|  | WebSocketUnexpectedMessageException | `receiveText` found a binary message next, or `receiveBinary` a text one; the message stays for the next receive. From `receiveTextAsync` its field `arr<byte> received` holds the bytes of the binary message |
+|  | WrongWebSocketMessageTypeException | The parent of the two below: a typed receive found a message of the other kind next. The blocking forms leave the message for the next receive. From an async form its field `arr<byte> received` holds the message it found: the bytes of the binary message (`receiveTextAsync`), the UTF-8 bytes of the text (`receiveBinaryAsync`) |
+|  | UnexpectedWebSocketTextInsteadOfBinaryException | (parent WrongWebSocketMessageTypeException) `receiveBinary` or `receiveBinaryAsync` found a text message next. |
+|  | UnexpectedWebSocketBinaryInsteadOfTextException | (parent WrongWebSocketMessageTypeException) `receiveText` or `receiveTextAsync` found a binary message next. |
 |  | NetworkInvalidAddressException | The IP address, the host name or the endpoint text is invalid. |
 |  | DNSNotConfiguredException | No DNS server is defined by the OS, when a name is resolved without giving one. |
 |  | CannotCreateTCPStreamException | The construction of the TCPStream itself fails. |
@@ -271,7 +273,7 @@ UDPSocket UDPSocket(EndPoint endPoint) // Creates and binds a socket to a local 
 `struct Datagram { uns? length, EndPoint sender }`: what `read` and `receiveAsync` give; a struct of plain values, so a promise carries it.
 
 ## WebSocket
-WebSockets run on top of TCP (usually initiated via an HTTP handshake on ports 80 or 443, or ws:// / wss://). Since it's message-oriented rather than raw byte-stream-oriented, the API should reflect sending and receiving text or binary frames.
+WebSockets run on top of TCP (usually initiated via an HTTP handshake on ports 80 or 443, or ws:// / wss://). Since it's message-oriented rather than raw byte-stream-oriented, the API sends and receives whole messages, text or binary (a message travels as one or more frames: the library joins the frames it receives and sends each message as one frame).
 
 ### Properties & Methods
 
@@ -289,7 +291,7 @@ A blocking operation that runs past `timeOut` raises `ReadWriteTimedOutException
 
 Exceptions: Can throw ConnectionRefusedException, ConnectionTimedOutException, or WebSocketHandshakeException. A `wss://` url raises NetworkInvalidAddressException until TLS is there (parked, see the end).
 
-Text and binary messages arrive on the same connection, in the order they were sent. `receive` takes the next message of either kind; the typed calls expect one kind and raise `WebSocketUnexpectedMessageException` when the next message is of the other kind: that message is not taken, the next `receive` gives it. An async typed form keeps nothing for the next receive: `receiveTextAsync` fails its promise with the exception, which holds the bytes of the binary message in its field `received`.
+Text and binary messages arrive on the same connection, in the order they were sent. `receive` takes the next message of either kind; the typed calls expect one kind and raise `UnexpectedWebSocketBinaryInsteadOfTextException` (`receiveText`) or `UnexpectedWebSocketTextInsteadOfBinaryException` (`receiveBinary`), both `WrongWebSocketMessageTypeException`, when the next message is of the other kind: that message is not taken, the next `receive` gives it. An async typed form keeps nothing for the next receive: `receiveTextAsync` fails its promise with the exception, which holds the bytes of the binary message in its field `received`; `receiveBinaryAsync` does the same with the UTF-8 bytes of the text. Every receive gives a whole message.
 
 Pings of the server are answered inside the receive calls, with nothing in the API.
 
@@ -299,18 +301,16 @@ Pings of the server are answered inside the receive calls, with nothing in the A
 |---|---|
 | `WebSocketMessage? receive()` | Blocks until the next message, text or binary, is received. |
 | `promise<WebSocketMessage?> receiveAsync()` | The next message, text or binary, without blocking. |
-| `string? receiveText()` | Blocks until a text message frame is received from the server. |
-| `promise<string?> receiveTextAsync()` | The next text message frame, without blocking |
-| `arr<byte> receiveBinary()` | Blocks until a binary message frame is received. |
-| `promise<Frame> receiveBinaryAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Receives the next part of a binary message into the buffer, without blocking. A message bigger than the buffer comes in several parts: each promise gives the length of its part, and `endOfMessage` is true on the last one. Not built: see the end |
+| `string? receiveText()` | Blocks until a text message is received from the server. |
+| `promise<string?> receiveTextAsync()` | The next text message, without blocking. |
+| `arr<byte> receiveBinary()` | Blocks until a binary message is received. |
+| `promise<arr<byte>> receiveBinaryAsync()` | The next binary message, whole, without blocking; `null` when the server closed the connection. |
 
-| `sendText(string message)` | Sends a text frame; raises the network exception on failure. |
-| `promise<u64> sendTextAsync(string message)` | Sends a text frame without blocking; the promise fires with the bytes of the message once the whole frame is handed to the OS. |
-| `sendBinary(arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Sends a binary data frame; raises the network exception on failure. |
-| `promise<u64> sendBinaryAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Sends a binary frame without blocking; the bytes are copied into the masked frame at once, so `buffer` is free again when the call returns; the promise fires with the bytes sent, once the whole frame is handed to the OS. |
+| `sendText(string message)` | Sends a text message; raises the network exception on failure. |
+| `promise<u64> sendTextAsync(string message)` | Sends a text message without blocking; the promise fires with the bytes of the message once the whole frame is handed to the OS. |
+| `sendBinary(arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Sends a binary message; raises the network exception on failure. |
+| `promise<u64> sendBinaryAsync(&arr<byte> buffer, uns start = 0, uns length = <rest of buffer>)` | Sends a binary message without blocking; the bytes are copied into the masked frame at once, so `buffer` is free again when the call returns; the promise fires with the bytes sent, once the whole frame is handed to the OS. |
 | `close(u16 statusCode = 1000, string reason = "")` | Sends a WebSocket close frame and terminates the underlying TCP connection gracefully. |
-
-`struct Frame { uns? length, bool endOfMessage }`: what `receiveBinaryAsync` gives; `length` is null when the server closed the connection.
 
 ## TLSStream
 Inherits from `Root.IO.Stream`. Provides encrypted TLS communications on top of a `TCPStream`, using the OS certificate store by default to verify the peer.
@@ -367,8 +367,6 @@ Some methods are inherited from `Root.IO.Stream`.
 ## Things to decide and fix
 
 First version (user 2026-12-09): TCP and UDP, `TCPListener` with a backlog, the WebSocket client over `ws://`, and an example program (NetworkExample).
-
-Open: `receiveBinaryAsync(&buffer)` in parts is not built. The parts of one message need state kept between two calls (the rest of the message), and the promise of an async call is fired by a task, which cannot write into the WebSocket nor into a buffer lent to the call. Proposal: `promise<arr<byte>> receiveBinaryAsync()` with the whole message, as `receiveTextAsync`.
 
 Parked for a future release:
 - TLS: `TLSStream` and `wss://` (a `WebSocket` given a `wss://` url fails until then).

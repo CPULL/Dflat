@@ -17,7 +17,7 @@ arr<@Dog>[2] empty
 Console.log(empty[0] == null)
 empty[1] = @rex
 Console.log($"{empty[1].name} {rex.usersCount}")
-for Dog d in pack {
+for @Dog d in pack {
   Console.log("loop " + d.name)
 }
 @Dog first = pack[0]
@@ -49,7 +49,7 @@ Console.log($"{got.value.name} {got.isValid}")
 Console.log("5 view")
 var middle = team[0..2]
 Console.log(middle[1].name)
-for Dog v in middle {
+for var v in middle {
   Console.log("view " + v.name)
 }
 Console.log("end")

@@ -1,0 +1,10 @@
+child 3
+leaf 3
+deep 3
+2
+2
+end root
+end child
+end leaf
+end deep
+---- exit code 0 ----

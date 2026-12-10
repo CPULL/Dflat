@@ -10,7 +10,7 @@ namespace dfcompiler;
 public sealed partial class CodeGen {
   readonly Dictionary<string, string> boxInner = new();   // box class -> the counted type of its items
   readonly HashSet<string> writableBoxes = new();          // the boxes of list<&@T> and vec<&@T>: read/write items with a lock
-  bool rawBoxRead;                                         // CountedRef wants the box of c[i], not its object
+  Node? rawBoxIndex;   // CountedRef wants the box of this c[i], not its object; the items inside it (c[i].children[0]) are read as objects
 
   // list<@Dog> becomes list<Rc__Dog>, with the class Rc__Dog(@Dog value) added to the program. Keys of maps and sets cannot be counted
   // (spec 6.2); map values, arr items and other generics with a counted type argument are not built yet
@@ -81,8 +81,8 @@ public sealed partial class CodeGen {
     Synthetic("Call", value).Add(Synthetic("Name", value, box)).Add(Synthetic("Args", value).Add(Synthetic("Boxed", value).Add(value)));
 
   // c[i] of a collection of counted objects reads the object of the box
-  Expr UnboxRead(Expr item) {
-    if (rawBoxRead || BoxInner(item.Type) is not string inner) {
+  Expr UnboxRead(Expr item, Node? at = null) {
+    if (at != null && at == rawBoxIndex || BoxInner(item.Type) is not string inner) {
       return item;
     }
     string box = NewTemp();
@@ -192,19 +192,22 @@ public sealed partial class CodeGen {
     if (index.Kind != "Index" || LibraryCode || index.Children.Count < 2 || index.Children[1].Kind == "Range") {
       return null;
     }
-    bool saved = rawBoxRead;
-    rawBoxRead = true;
+    var saved = rawBoxIndex;
+    rawBoxIndex = index;
     Expr item;
     try {
       item = ExprOf(index, scope);
     } catch (CompileException) {
       return null;
     } finally {
-      rawBoxRead = saved;
+      rawBoxIndex = saved;
     }
     if (BoxInner(item.Type) is not string inner) {
       return null;
     }
+    // read through a counted object (root.children[0]): a copy of the box made under its lock, with a usage of its own. It ends with the
+    // statement, which gives that usage back; the receiver takes its own usage (spec 12.7)
+    item = TempObject(item);
     string box = NewTemp();
     return new CountedRefInfo($"({{ {CType(item.Type)} {box} = {item.Code}; {box} != NULL ? {box}->{BoxField(item.Type)} : NULL; }})", inner,
       $"{index.Children[0].Text ?? "c"}[...]", null, null, writableBoxes.Contains(item.Type));

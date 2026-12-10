@@ -122,6 +122,10 @@ class Server(->TCPListener listener) {
     frame(&conn, 130, bin.data)
     Got please = read(&conn)
     frame(&conn, 130, [5])
+    Got bin2 = read(&conn)
+    frame(&conn, 130, bin2.data)
+    Got please2 = read(&conn)
+    text(&conn, "héllo")
     Got bye = read(&conn)
     frame(&conn, 136, [3, 232])                               // close, 1000
     Got closed = read(&conn)
@@ -153,7 +157,7 @@ WebSocket ws = WebSocket($"ws://localhost:{port}/chat?room=1", timeOut: 5000)
 Console.log($"connected: {ws.isConnected}, port {ws.address.port == port}")
 Console.log($"text: {ws.receiveText()}")
 string? wrong = ws.receiveText()
-catch WebSocketUnexpectedMessageException ex { Console.log($"caught: {ex.message}") }
+catch UnexpectedWebSocketBinaryInsteadOfTextException ex { Console.log($"caught: {ex.message}") }
 arr<u8> bin = ws.receiveBinary()
 Console.log($"binary kept for the next receive: {bin.len} bytes {bin[0]} {bin[2]}")
 WebSocketMessage joined = ws.receive()
@@ -181,7 +185,18 @@ Console.log($"async binary: {b.kind} {b.data[0]} {b.data[2]}")
 ws.sendText("binary please")
 promise<string?> notText = ws.receiveTextAsync()
 string? n = wait notText timeout 5000 { "none" }
-catch WebSocketUnexpectedMessageException ex { Console.log($"caught: {ex.message}, {ex.received.len} byte {ex.received[0]}") }
+catch WrongWebSocketMessageTypeException ex { Console.log($"caught: {ex.message}, {ex.received.len} byte {ex.received[0]}") }
+
+arr<u8> four = [4, 5, 6, 7]
+ws.sendBinary(four)
+promise<arr<u8>> binBack = ws.receiveBinaryAsync()
+arr<u8> whole = wait binBack timeout 5000 { null }
+Console.log($"async whole binary: {whole.len} bytes {whole[0]} {whole[3]}")
+
+ws.sendText("text please")
+promise<arr<u8>> notBinary = ws.receiveBinaryAsync()
+arr<u8> nb = wait notBinary timeout 5000 { null }
+catch UnexpectedWebSocketTextInsteadOfBinaryException ex { Console.log($"caught: {ex.message}, {ex.received.len} bytes {ex.received[0]} {ex.received[5]}") }
 
 ws.sendText("bye")
 WebSocketMessage end = ws.receive()

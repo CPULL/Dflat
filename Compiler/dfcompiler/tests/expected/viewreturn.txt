@@ -1,0 +1,4 @@
+part: view is dead
+words: view is dead
+6
+---- exit code 0 ----

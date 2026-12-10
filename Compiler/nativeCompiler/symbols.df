@@ -467,10 +467,7 @@ public class Symbols {
     if empty then return
     bool known = false
     EnumValue declared = EnumValue(false, 0)
-    for size in node.children[sizeAt].children {
-      known, declared = intLiteral(size)
-      break
-    }
+    if node.children[sizeAt].children.len > 0 then known, declared = intLiteral(node.children[sizeAt].children[0])
     if node.children[initAt].children[0].kind == "List" {
       uns count = node.children[initAt].children[0].children.len
       if known && (declared.neg || declared.mag != (u64)count) {
@@ -481,9 +478,7 @@ public class Symbols {
     if node.children[initAt].children[0].kind == "Index" && node.children[initAt].children[0].children.len == 2 && node.children[initAt].children[0].children[0].kind == "GenericRef" {
       bool otherKnown = false
       EnumValue other = EnumValue(false, 0)
-      for part in node.children[initAt].children[0].children {
-        otherKnown, other = intLiteral(part)
-      }
+      otherKnown, other = intLiteral(node.children[initAt].children[0].children[1])
       if known && otherKnown && (declared.neg != other.neg || declared.mag != other.mag) {
         throw SourceException("the size on the declaration (" + showValue(declared) + ") and the size of arr<T>[" + showValue(other) + "] are different", node.line, 0)
       }

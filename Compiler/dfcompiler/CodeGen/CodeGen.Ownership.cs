@@ -44,7 +44,8 @@ public sealed partial class CodeGen {
             if (f.Gives.Contains(index) || f.Writes.Contains(index) || !(IsClass(type) || IsArr(type) || type == "string")) {
               continue;
             }
-            if (IsBuiltResult(returned.Children[index], type, locals, 0)) {
+            if (IsBuiltResult(returned.Children[index], type, locals, 0)
+                || types.Count == 1 && StaticResultRoot(returned.Children[index], f, locals) != null) {   // a lent static that threads write: a copy (spec 20.12)
               f.Gives.Add(index);
               changed = true;
             }
@@ -52,6 +53,23 @@ public sealed partial class CodeGen {
         }
       }
     }
+  }
+
+  // a result that lends a static object written by threads (return Registry.current): it would outlive the lock of the statics, so the
+  // caller gets a copy it owns (spec 20.12); a local with the same name hides the static
+  FieldInfo? StaticResultRoot(Node value, FunSig f, Dictionary<string, Node> locals) {
+    if (lockedObjectStatics.Count == 0 || LibraryCode) {
+      return null;
+    }
+    var root = value;
+    while (root.Kind is "Member" or "SafeMember" or "Index" or "Paren" or "NotNull" && root.Children.Count > 0) {
+      root = root.Children[0];
+    }
+    if (root.Kind == "Name" && (locals.ContainsKey(root.Text!) || f.Params.Any(p => p.Name == root.Text))) {
+      return null;
+    }
+    return value.Kind is "Member" or "SafeMember" or "Index" or "Paren" or "NotNull" or "Name" && StaticAtRoot(value, OwnerClass(f), null) is FieldInfo field
+      && lockedObjectStatics.Contains(field) ? field : null;
   }
 
   // the value is built here (no scope yet: a local counts when its declaration builds the value)
@@ -164,7 +182,8 @@ public sealed partial class CodeGen {
         if (returned.Children.Count == 0) {
           continue;
         }
-        var kind = ReturnKind(returned.Children[0], locals, state);
+        // a lent static written by threads gives a copy (spec 20.12)
+        var kind = StaticResultRoot(returned.Children[0], f, locals) != null && !f.DeclaresGift ? true : ReturnKind(returned.Children[0], locals, state);
         if (kind == true) {
           sawOwned = true;
         } else if (kind == false) {
@@ -308,7 +327,7 @@ public sealed partial class CodeGen {
       "ZeroLike" => EnforcedGivesObject(e),   // the variable of an enforce expression moved before its statement (CodeGen.EnforceExpr.cs)
       "List" or "MapLit" or "EmptyNew" => true,   // a literal or (): a new collection or object (it only matters when the variable is an object)
       "Index" => e.Children[0].Kind == "GenericRef" || (e.Children.Count > 1 && e.Children[1].Kind == "Range"),   // vec<T>[n]: a new collection; c[a..b]: a new view
-      "Paren" => GuessOwner(e.Children[0], state),
+      "Paren" or "StaticLocked" => GuessOwner(e.Children[0], state),   // StaticLocked: a value read under the lock of the statics (CodeGen.StaticLocks.cs)
       "Copy" => true,   // x! and m.keys!: a new copy
       "Call" => CallMoves(e, state),
       "Member" => IsMapViewMember(e) || GetterGives(e.Text!, state ?? new Dictionary<FunSig, int>()),   // p = source.promise: a getter that gives (spec 20.18.1)
@@ -761,6 +780,10 @@ public sealed partial class CodeGen {
         { Kind: "Index" } => position == 0,
         { Kind: "Args" } => grand is { Kind: "Call" } && IsRuntimeCall(grand),
         { Kind: "Init" } => grand is { Kind: "Decl" } viewDecl && BorrowerStaysLocal(viewDecl.Text!, plain) && NoteInitLent(),   // var v = a[x..y] kept in a local
+        // return a[x..y] (or ->a[x..y]): the array still ends with its scope; the view outlives it, keeps its block until it ends and
+        // raises UsageOfDestroyedObjectException when used (spec 6.5)
+        { Kind: "Return" } => true,
+        { Kind: "Gift" } => grand is { Kind: "Return" },
         _ => false
       };
       return used && ArrayUsesStayLocal(range, node, parent, 1, name, canReturn, plain);
@@ -904,9 +927,9 @@ public sealed partial class CodeGen {
       } else if (classes.ContainsKey(name) && !globals.ContainsKey(name) && !importedGlobals.ContainsKey(name)) {
         type = name;   // Type.m(): a static function
       }
-    } else if (receiver is { Kind: "Member", Children: [{ Kind: "Name", Text: "this" }] } member && currentClass != null && currentStruct == null
-        && FindField(currentClass, member.Text!) is FieldInfo thisField) {
-      type = thisField.Type;
+    } else if (receiver is { Kind: "Member", Children: [Node holder] } member && ReceiverClass(holder) is ClassInfo holderClass
+        && FindField(holderClass, member.Text!) is FieldInfo field) {
+      type = field.Type;   // this.f.m(), x.f.m(), x.f.g.m(): the field of the class the holder shows
     }
     if (type == null) {
       return null;

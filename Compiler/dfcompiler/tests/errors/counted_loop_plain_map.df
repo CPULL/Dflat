@@ -1,0 +1,7 @@
+import Root
+class Dog(string n) { public string name = n }
+fun main() {
+  map<string, @Dog> pack = []
+  pack["a"] = Dog("a")
+  for (string k, Dog d) in pack { Console.log(d.name) }
+}

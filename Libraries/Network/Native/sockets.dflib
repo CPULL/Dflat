@@ -85,10 +85,18 @@ class WebSocketHandshakeException : NetworkException -> df_cls_network__WebSocke
   layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }
   public WebSocketHandshakeException(string message = "") -> f_sockets_WebSocketHandshakeException
 }
-class WebSocketUnexpectedMessageException : NetworkException -> df_cls_network__WebSocketUnexpectedMessageException {
+class WrongWebSocketMessageTypeException : NetworkException -> df_cls_network__WrongWebSocketMessageTypeException {
   layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; df_arr_u8 m_received; }
   public arr<u8> received
-  public WebSocketUnexpectedMessageException(string message = "") -> f_sockets_WebSocketUnexpectedMessageException
+  public WrongWebSocketMessageTypeException(string message = "") -> f_sockets_WrongWebSocketMessageTypeException
+}
+class UnexpectedWebSocketTextInsteadOfBinaryException : WrongWebSocketMessageTypeException -> df_cls_network__UnexpectedWebSocketTextInsteadOfBinaryException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; df_arr_u8 m_received; }
+  public UnexpectedWebSocketTextInsteadOfBinaryException(string message = "") -> f_sockets_UnexpectedWebSocketTextInsteadOfBinaryException
+}
+class UnexpectedWebSocketBinaryInsteadOfTextException : WrongWebSocketMessageTypeException -> df_cls_network__UnexpectedWebSocketBinaryInsteadOfTextException {
+  layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; df_arr_u8 m_received; }
+  public UnexpectedWebSocketBinaryInsteadOfTextException(string message = "") -> f_sockets_UnexpectedWebSocketBinaryInsteadOfTextException
 }
 class NetworkInvalidAddressException : NetworkException -> df_cls_network__NetworkInvalidAddressException {
   layout-win-x64: { const df_class* cls; uint64_t id; const df_descriptor* descriptor; char* message; char* function; uint64_t line; df_trace_item* trace; uint64_t traceLen; }

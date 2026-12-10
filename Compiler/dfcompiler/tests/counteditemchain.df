@@ -1,0 +1,30 @@
+// an item of an item of a collection of counted objects (n.children[i].children[0]) given to a counted parameter: another usage of the
+// same object (spec 12.7), as one level (n.children[0]) is; the usage ends with the call
+import Root
+
+class Node(string k) {
+  public string kind = k
+  public vec<@Node> children = []
+  public fun add(->Node child) { children.add(->child) }
+} atEnd {
+  Console.log("end " + kind)
+}
+
+fun string kindOf(@Node n) { return $"{n.kind} {n.usersCount}" }
+
+fun main() {
+  Node r = Node("root")
+  Node c = Node("child")
+  Node l = Node("leaf")
+  l.add(Node("deep"))
+  c.add(->l)
+  r.add(->c)
+  @Node root = ->r
+  i32 i = 0
+  Console.log(kindOf(root.children[0]))
+  Console.log(kindOf(root.children[i].children[0]))
+  Console.log(kindOf(root.children[i].children[i].children[0]))
+  @Node kept = root.children[0].children[0]
+  Console.log(kept.usersCount)
+  Console.log(root.children[0].children[0].usersCount)
+}

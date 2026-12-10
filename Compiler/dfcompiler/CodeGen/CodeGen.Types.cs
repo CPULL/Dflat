@@ -838,7 +838,7 @@ public sealed partial class CodeGen {
       return SetValueRead(e, to, at, false).Code;   // i32 v = k (spec 11.3.6.1); a string is read in ExprOf, where it is known to be new
     }
     if (IsSetValue(e.Type) && !LibraryCode && !IsSetValue(to)) {
-      throw NotSupported($"a value of the set {DisplayName(e.Type)} read as {DisplayName(to)} (built: numbers, bool, char, enums, date, time, clock, lapse, addr, string); "
+      throw NotSupported($"a value of the set {DisplayName(e.Type)} read as {DisplayName(to)} (built: numbers, bool, char, enums, date, time, clock, lapse, addr, string, classes, tuples); "
         + "read it with if k is T x { } or k is ? { } (spec 11.3.6.1)", at);
     }
     if (IsSetValue(e.Type) && !LibraryCode) {

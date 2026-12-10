@@ -1,5 +1,0 @@
-class Dog {
-}
-Generic Pets { Dog, i32 }
-Pets p = Dog()
-Dog d = p

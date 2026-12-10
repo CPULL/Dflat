@@ -1,0 +1,10 @@
+rex
+rex
+rex
+max
+0 1
+end rex
+end rex
+end rex
+end max
+---- exit code 0 ----

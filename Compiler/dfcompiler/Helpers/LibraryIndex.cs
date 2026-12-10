@@ -231,13 +231,40 @@ sealed partial class SourceLoader {
   string EnsureProjectBuilt(LibraryCandidate project) {
     string folder = project.LibFolder!;
     string interfacePath = System.IO.Path.Combine(folder, project.Name + (project.Embed ? ".dfpack" : ".dflib"));
-    if (!ProjectCurrent(project, interfacePath)) {
+    BuildOnce(interfacePath, () => ProjectCurrent(project, interfacePath), () => {
       BuildWithCompiler(project.Path, $"the library {project.Name}", "15.8");
       if (!File.Exists(interfacePath)) {
         throw new SourceException($"{project.Path}: error: the library {project.Name} was built but {System.IO.Path.GetFileName(interfacePath)} is not in {folder} (spec 15.8)");
       }
-    }
+    });
     return interfacePath;
+  }
+
+  // a stale library is built by one compiler at a time: two compilers that need it at once (two builds that share a library, after the
+  // compiler was built again) would write the same files together, and one would read them half written. The first takes the lock file
+  // <interface>.lock and builds; the others wait for it, then find the library current and use it
+  static void BuildOnce(string interfacePath, Func<bool> current, Action build) {
+    if (current()) {
+      return;
+    }
+    using (TakeBuildLock(interfacePath + ".lock")) {
+      if (!current()) {
+        build();
+      }
+    }
+  }
+
+  static FileStream TakeBuildLock(string lockPath) {
+    var waited = Stopwatch.StartNew();
+    while (true) {
+      try {
+        return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+      } catch (IOException) when (waited.Elapsed < TimeSpan.FromMinutes(10)) {
+        Thread.Sleep(50);   // another compiler is building the library
+      } catch (UnauthorizedAccessException) when (waited.Elapsed < TimeSpan.FromMinutes(10)) {
+        Thread.Sleep(50);   // Windows: the lock file is being deleted by the compiler that held it
+      }
+    }
   }
 
   bool ProjectCurrent(LibraryCandidate project, string interfacePath) {
@@ -294,13 +321,16 @@ sealed partial class SourceLoader {
     string name = header["Name"];
     string interfacePath = System.IO.Path.Combine(folder, name + ".dflib");
     string binary = System.IO.Path.Combine(folder, Target, Target.StartsWith("win-") ? name + ".dfbind.lib" : "lib" + name + ".dfbind.a");
-    bool current = File.Exists(interfacePath) && File.Exists(binary)
+    bool Current() => File.Exists(interfacePath) && File.Exists(binary)
       && File.GetLastWriteTimeUtc(interfacePath) >= File.GetLastWriteTimeUtc(bindPath)
       && File.GetLastWriteTimeUtc(interfacePath) >= File.GetLastWriteTimeUtc(typeof(Program).Assembly.Location)   // not a compiler built again
       && File.ReadLines(interfacePath).Take(3).Any(text => text.Trim() == "compiler: " + Program.Version);
-    if (current) {
-      return interfacePath;
-    }
+    BuildOnce(interfacePath, Current, () => BuildBinding(bindPath, name, interfacePath));
+    return interfacePath;
+  }
+
+  // another run of the compiler builds the binding
+  void BuildBinding(string bindPath, string name, string interfacePath) {
     // another run of the compiler builds it: a build has its own state (the source map, the code generator)
     string compiler = Environment.ProcessPath ?? throw new SourceException($"error: the binding {bindPath} cannot be built here: build it with dfcompiler {System.IO.Path.GetFileName(bindPath)}");
     var start = new ProcessStartInfo(compiler) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
@@ -322,7 +352,6 @@ sealed partial class SourceLoader {
     if (process.ExitCode != 0 || !File.Exists(interfacePath)) {
       throw new SourceException($"{bindPath}: error: the binding {name} does not build (spec 22){(output.Contains("error") ? "\n" + output.Trim() : "")}");
     }
-    return interfacePath;
   }
 
   // the namespaces of the libraries found that no import lib brought in: a name written with one is told to import the library (spec 16)

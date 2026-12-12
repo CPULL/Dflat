@@ -1,0 +1,3 @@
+// embed needs an arr type where it goes (spec 16.3)
+import Root
+var data = embed "../embed_data.bin"

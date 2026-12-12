@@ -33,6 +33,8 @@ fun counted() {
   @Dog got = pack["max"]
   Console.log($"{got.name} users {got.usersCount}")
   for (string k, var d) in pack { Console.log($"{k}: {d.name}") }
+  for (string k, @Dog d) in pack { Console.log($"{k} @: {d.name}") }
+  for string k, @Dog d in pack { Console.log($"{k} no parentheses: {d.name}") }
   pack.removeAt("rex")
   Console.log($"users {rex.usersCount}")
   hmap<i32, @i32> counters = [1: 10]

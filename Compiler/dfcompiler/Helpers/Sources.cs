@@ -327,6 +327,13 @@ sealed partial class SourceLoader {
     LoadQualified(multiFile);
     order.Remove(rootFile);
     order.Add(rootFile);
+    // a trait that extends Registrable gets its registry in its own file, before the names are resolved (spec 11.2.1, Registries.cs)
+    Registries.Clear();
+    foreach (var file in order.Where(file => !compiledFiles.Values.Any(parts => parts.Contains(file)) && !libraryFiles.ContainsValue(file)).ToList()) {
+      foreach (var trait in file.Tree.Children.Where(child => child.Kind == "Trait" && Registries.ExtendsRegistrable(child)).ToList()) {
+        Registries.Declare(file.Tree, trait);
+      }
+    }
     ResolveNames();
 
     // import Root.Tasks in any file turns on the multitasking runtime (spec 20.0): DF_TASKS in the generated C
@@ -368,11 +375,51 @@ sealed partial class SourceLoader {
     if (full.EndsWith(".df", StringComparison.OrdinalIgnoreCase)) {
       ApplyFileHeader(tree, full);
     }
+    ResolveEmbeds(tree, full);
     Warnings.AddRange(preprocessor.Warnings.Select(warning => SourceMap.Fix(Shift(warning, lineBase))));
     Warnings.AddRange(lexer.Warnings.Concat(parser.Warnings).Select(SourceMap.Fix));
     var file = new SourceFile(full, tree, index);
     parsed[full] = file;
     return file;
+  }
+
+  // embed "<file>" (spec 16.3): the file relative to the source file, otherwise the only file with that name in the project folder and
+  // its subfolders (the project of the source: the nearest folder above it with a .dsprj); the node gets the full path
+  void ResolveEmbeds(Node node, string sourcePath) {
+    if (node.Kind == "Embed" && node.Text!.StartsWith('"')) {
+      string name = node.Text[1..^1].Replace("\\\\", "\\").Replace('\\', '/');
+      string sourceFolder = System.IO.Path.GetDirectoryName(sourcePath)!;
+      string near = System.IO.Path.GetFullPath(System.IO.Path.Combine(sourceFolder, name));
+      if (File.Exists(near)) {
+        node.Text = near;
+      } else {
+        string project = EmbedProjectFolder(sourceFolder);
+        string suffix = "/" + name.TrimStart('/');
+        var found = Directory.EnumerateFiles(project, System.IO.Path.GetFileName(name), SearchOption.AllDirectories)
+          .Where(file => file.Replace('\\', '/').EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+            && !file.Replace('\\', '/').Contains("/.compilation/"))
+          .ToList();
+        if (found.Count == 0) {
+          throw new CompileException($"embed: the file '{name}' is not found next to the source file or in its project folder and subfolders (spec 16.3)", node.Line);
+        }
+        if (found.Count > 1) {
+          throw new CompileException($"embed: the project folder has {found.Count} files '{name}' ({string.Join(", ", found)}); write the path from the source file (spec 16.3)", node.Line);
+        }
+        node.Text = System.IO.Path.GetFullPath(found[0]);
+      }
+    }
+    foreach (var child in node.Children) {
+      ResolveEmbeds(child, sourcePath);
+    }
+  }
+
+  string EmbedProjectFolder(string sourceFolder) {
+    for (var dir = new DirectoryInfo(sourceFolder); dir != null; dir = dir.Parent) {
+      if (dir.EnumerateFiles("*.dsprj").Any()) {
+        return dir.FullName;
+      }
+    }
+    return projectFolder != "" ? projectFolder : sourceFolder;
   }
 
   // the files whose header says unsafe (spec 16.2, 12.1)

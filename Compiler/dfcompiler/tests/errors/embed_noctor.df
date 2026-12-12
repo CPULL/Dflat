@@ -1,0 +1,6 @@
+import Root
+class Page {
+  public uns size
+  public Page(string text) { size = text.len }
+}
+Page page = embed "../embed_data.bin"

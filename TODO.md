@@ -21,6 +21,7 @@ Things we should do
 
 
 ### Next build
+- Enums: a value type that is not an integer is a normal compile error, "enums need integer values" (CodeGen.Switch.cs RegisterEnum; today "not supported yet (struct values need classes)"; spec 3.1 changed 2026-12-11)
 - Network library (Libraries/Network, spec-network-lib.md; layout like Json and Regex: Code/ with lib.df and build.ps1, Native/ with netcore.c and sockets.dfbind, NetworkExample/). Next step:
   - A Linux check of the library and of NetworkExample (UDPSocket, WebSocket and NetworkExample are built, 0.0.349)
 - IDE support and debugging with vs code, probably vs code plugin to also provide intellisense
@@ -39,11 +40,58 @@ Things we should do
   - Open question (user, 2026-12-06): is the hint worth it for short strings at all? It costs a check on every df_str_set_lens and free; it pays only in loops by index over a 256-4091 byte non-ASCII text (3.6 KB read 200 times: 490 ms without, 4 ms with). Without it a read scans at most 4 KB; walking a text is the StringIterator's job. My recommendation was: per-string counter only for block strings (no cost), short strings either keep the shared counter or lose the hint. Before deciding: time appends and frees (ASCII / non-ASCII, short / block) with and without the checks, from the same generated C (A/B, back to back)
 
 ### Later (gfx)
+- [idea, not decided] console on demand for windowed programs (Windows): built as /subsystem:windows, the runtime attaches to the parent terminal or opens a console at the first Console use or panic (waits for a key after a panic); marked by a .dsprj key; plain console programs unchanged
+- Compiler: a method on the result of a struct method call is not found, `f.twice().get()` gives "F has no function 'get'" (any struct; gfx writes a local in between); in the static functions of a struct `(a - b).normalize()` on another <simd> struct failed the same way; a method on a static const fails too (`Colors.Red.toHtml()`)
+- Compiler: a trait with primary constructor parameters (`trait NodeUI(string id) { }`) is refused ("expected '{'"), while spec 11 (11.1.1, the redeclaration rule) speaks of the primary parameters of a class or trait; a constructor in the body works
 - gfx on linux (2026-12-05, WSL Ubuntu 24.04, llvmpipe): gfx, Sprite2D, Labels and MazeCrawler build and run (0.0.315alpha). Left: [decision] the compiler finds libglfw.so.3 and libvulkan.so.1 only in the library folders (spec 22), not in the system ones (/usr/lib/x86_64-linux-gnu): for the test they were linked into Libs/linux-x64 of the WSL copy; the Labels example defaults to a Windows font (on Linux give one as the argument); the Vulkan validation layer is not installed in WSL (sudo apt install vulkan-validationlayers); clang warns "-lm: linker input unused" on every library object built on Linux
 - Test suite on Linux (2026-12-05): 1407/1428, the 21 failures are Windows expectations ([decision] per-OS expected files or masking in run-tests.ps1): exit code -1000 is 24 on Linux (9 tests), args3 (.exe), files (InvalidPathException), process (working-directory message), dflibout ("windows"), layout-win-x64 in libraries/counters, forms, packed, the win-x32 cross build (no stdio.h), target names in lib_dfc_no_target, lib_missing_binary, lib_no_binary, lib_old_version (the missing binary is reported first)
-- Left from step 4 (done 2026-12-05): Label.size is a read-only tuple property, measured from the layout of its text (GfxNative.labelSize, Dflat code in core.df); the compiler limit that stopped a field group named size is gone (0.0.349), but a field group holds stored fields, so it fits only if the size is kept in Label; labels: no vertical alignment, no height limit, no kerning; sheets: no pivot per frame, no frame names; the Labels example does not show align/width yet
 - Canvas: not a priority now
 - Check performance of dfcompiler (low priority): building nativeCompiler (5,800 lines) takes ~37 s to C plus ~13 s of clang, ~50 times slower per line than dotnet build of dfcompiler; sample with dotnet-stack (installed) to find the slow spots; dfcompiler runs as a Debug build
+
+### Gfx open points (X items, collected 2026-12-12 from the gfx specs in Libraries/Gfx)
+gfx.core (specs-gfx-core.md)
+- X2 Transform cache (3.5): one pass per frame for now, to revisit (performance)
+- X3 Threading: which tasks may call gfx and where the OS messages are pumped; what happens when two runnables use objects of the same window
+- X4 Lifetime: shutdown; what a closed object gives on read (1.5)
+- X7 Init parameters of the context (probably none)
+- X9 Nodes: reading the children of a node (the program owns the node objects)
+- X10 [later, spec 2.9] texture array (descriptor indexing) for one draw; retained vertex buffers with X2
+- X12 Shaders (5.10 open items): clashing built-in names (`vertex`, `texture`); where parameter values live (holder vs shader object); common base for `Material<S>` / `ShaderHolder<S>`; exception names for a shader that does not match; GPU buffers (storage vs textures as data); std140 vs std430 for `<fixed>`; alignment and padding on CPU and GPU; synchronization of computes with draws; exact shader subset; integer interface field without `<flat>`
+- X13 The WebGPU backend: how it is selected and packaged inside the single library
+- X14 Text console (7): an idea, not sure it is needed
+- X15 Linux: the compiler finds libglfw.so.3 and libvulkan.so.1 only in the library folders, not in the system ones (see "gfx on linux" in Later (gfx))
+
+gfx.input (specs-gfx-input.md; built: keyboard, mouse buttons, mouse position and movement)
+- X16 Not built: the joypads (wait X22); the action events (8.7, wait X26, X27; only in the multitasking version of gfx, X40)
+- X40 [decided 2026-12-12, Specs15.8, 19.1] libraries in two versions in one .dfpack: `multitasking=both` in the .dsprj, the preprocessor variable `multitasking`, the program links the version that matches it; gfx built that way, `addActionEvent` only in the multitasking version
+- X47 UI layout timing: the nodes are laid out when setDOM runs (the only change so far); spec 6.3 lays them out at ctx.update(): move it there when nodes and styles can change from code; with the layout pass: av shares the unused space between the children (today it is taken as %, specs-gfx-ui 6.7), and os is resolved in the pass up
+- X50 gfx.ui: a node class of the program draws nothing (UINodes.place knows only Div and Label): give NodeUI a public way to draw (spec 6.9) when the layout comes (X47)
+- X57 UIBasic main.df: catch UIWarningException around setDOM and print it (now a mistake in page.ui, as `padding: 1 O` with a space, goes unreported)
+- X54 later (2026-12-12: not now, the UI syntax still changes fast): highlighting for .ui files in the VS Code extension (a dflat-ui language: tags, attributes, the style properties, lengths with their units, the <styles> block)
+- X17 Analog input (axis, trigger): strength 0..1 with a dead zone, axes and vectors from pairs of actions (`getAxis`, `getVector`)
+- X18 What an `Immediate` action answers to the three queries (probably only "just pressed", for one frame)
+- X19 `Analog` and `Vector2`: a position or a movement since the previous frame; whether a stick is a `Vector2` and a trigger an `Analog`
+- X20 An `InputAction` still held after `removeAction`: always inactive, or an exception
+- X21 The values of the enums `Key`, `MouseButton`, `JoypadButton`, `JoypadAxis`
+- X22 Several joypads and several fingers: how the event says which one (an index in the code, or a field)
+- X23 Changing the actions while the program runs: counts from the next frame, or at once
+- X24 Who owns an `InputAction` (the `Input` class or the program); with static methods, which window the events come from when there are several
+- X25 A second `defineAction` with the same name: an error, or the existing action
+- X26 `addActionEvent`: the trigger of an `Immediate` action (proposal `JustPressed`); triggers that do not fit the action type (`Change` on `Press`); when it fires (at `ctx.update()`); how an event is removed
+- X27 `source` in `InputActionData`: the device only, or the whole `InputEvent`
+
+gfx.ui (specs-gfx-ui.md, draft; too early to build, priority 2 of 2026-12-08)
+- X28 Naming (`label` and `d` decided 2026-12-12): shorthands like `Grid`; `NodeUI` vs `UINode`
+- X29 Markup: final syntax (`* ... []`, braces, XAML), lexer compatibility, inline style overrides, event binding in markup or only in code, escaping rules
+- X30 Styles: `vector` vs `list` for several styles on a node; which properties accept `None`; units of Min/Max
+- X31 Layout: in `ContentMode.None` with several children, center each child or the group
+- X32 Text rendering: inside the node's canvas or as a `gfx.2d` label; font atlas strategy (per size, scaled, SDF in `gfx.2d`)
+- X33 Widgets and DOM: how a property change marks the node dirty (UIWidget trait method); `createDOM` / `replaceDOM` replace or append; whether `getDOM` outputs styles
+- X34 Events (callbacks decided 2026-12-12, Event<T> in the multitasking version, 6.8): the return path from tasks / async handlers; hit-testing and interaction detection
+- X35 Scrolling and overflow: not designed (`Overflow: WhenNeeded`, `Placement: AbsolutePage / Sticky`, offsets, scrollbars, `gfx.2d` clipping)
+- X36 Placement values `AbsolutePage` and `Sticky` still open in the property table
+- X37 6.10 assumptions: 1 (rounding down) and 3 (italic as skew) are marked False but still listed to confirm; 2 (`Bold` keeps advances) and 4 (`OwnSizePercent` on an auto-sized dimension) to confirm
+- X38 `ViewportUI`: how a .ui file is attached to a viewport and names its class (6.9); `uicall` open points (Specs11.1.2: modifier order, signatures, static, how gfx reaches the table)
 
 
 ## Details
@@ -62,9 +110,7 @@ Found while building gfx (2026-11-29):
 [ ] = to do; [n] = the build order set by the user, the lowest open number first; ! = needs a decision; !! = needs a specification. Built items leave this list and go to Compiler/CompilerStatus.txt (Changes)
 
 Multitasking (details in Specs/specs-progress.md, Multitasking)
-   [ ]!! M1 Properties through the handle of a task (design open)
    [ ]!! M2 Parent, children of a Runnable: design open (user 2026-11-28: Runnable = trait of Process, Task, Thread; the main program is a Process; a thread lives in its task, hard parenting; a linked task only dies with its parent, soft parenting)
-   [ ]!! M3 A mutex as a class field (not in spec 20.13; refused with "feature not supported")
    [ ]!! M5 (parked 2026-11-26, the user designs it later) The lends that outlive the lender: the latent ownership transfer of 20.12 (tested: a thread that has a plain vec of a function that ended stops at the first use, with no message), in place of the temporary rule of the lends of a waited call (a wait past the timeout, it can make deadlocks); & parameters of the constructor of a task, Task(Filler, &buff), the example of 20.12
    [ ] M6 hardKill() and the release of the locks of a hard-killed runnable (20.10): it needs the per-task heaps (20.12)
    [ ] M7 asparent for tasks (20.11), per-task heaps (20.12)
@@ -75,10 +121,7 @@ What the compiler refuses ("feature not supported", "not built yet"), sorted by 
 Nice to have (when there is time)
  Counted and weak
    [ ]!! N4 @x as a bare expression ((@a).n, @a == a: the spec gives it no meaning)
-   [ ] N9 `for (string k, @Dog d) in m` is a parse error ("expected identifier, found '@'"): a counted loop variable in the pair form of a map loop; today only `var d` works (found 2026-12-10)
    [ ] N8 an array given to a writable pointer parameter of a native: spec 22.3.3 passes it as it is (`uncompress(dest, len, src, src.len)` to `&*u8 dest`), the compiler refuses it ("cannot convert arr<u8> to pointer<&u8> (spec 12.1)"); the mappings write `pointer.to(&buffer)` (found 2026-12-08)
- Values
-   [ ]!! H14 Enums with struct values
  Generics
    [ ] H8 Value parameters of r16, r128 and dec (the types do not exist yet)
    [ ]!! H8 where on "another type expression" (spec 11.3.1 names it, with no example)
@@ -116,7 +159,7 @@ Not now
 
 ### From old memory notes (checked 2026-12-10, 0.0.349)
 
-- string?: `set<string?>` and `map<string?, T>` keys compile and run, but spec 7.1 ("Built: ...") does not list them; [decision] a deallocator given by the caller is not in the spec (`string(->addr)` frees with C `free()` only, 4.4.6): write it or drop it
+- string?: `set<string?>` and `map<string?, T>` keys compile and run, but spec 7.1 ("Built: ...") does not list them
 - Root.ExecProcess: env parameter for the child, tryGetVar (stdlib spec 7.1 Later, not built)
 - Panic exit codes: deferred to 0.1.0
 

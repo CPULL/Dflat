@@ -302,6 +302,7 @@ public sealed partial class CodeGen {
     program.Children.Add(libraryParts);
     AddPrelude(program);
     program.Children.Remove(libraryParts);
+    LowerRegistries(program);   // Registrable (spec 11.2.1): the classes of each registry, the checks, the fill of a program (CodeGen.Registries.cs)
     if (TasksMode) {
       LowerAsyncMethods(program);   // fun promise<T> m() of a task: the body returns T (spec 20.18, CodeGen.Promises.cs)
     }
@@ -787,8 +788,8 @@ public sealed partial class CodeGen {
       list.Insert(0, $"{(f.IsUnrestricted ? "const " : "")}{f.Struct.CName}* self");   // the struct itself, changed in place (spec 11.1.5.2)
     }
     string ps = list.Count == 0 ? "void" : string.Join(", ", list);
-    if (IsSharedStdlib(f)) {
-      stdlibSymbols.Add(f.CName);   // defined once, in the program, when libraries are linked (spec 15.8)
+    if (IsSharedStdlib(f) || IsRegistryLink(f)) {
+      stdlibSymbols.Add(f.CName);   // defined once, in the program, when libraries are linked (spec 15.8, 11.2.1)
     }
     return $"static {RetCType(f)} {f.CName}({ps})";
   }
@@ -983,6 +984,9 @@ public sealed partial class CodeGen {
   }
 
   void EmitStmtCore(Node s, StringBuilder sb, Scope scope, int indent) {
+    if (s.Kind is "PreInc" or "PreDec" or "PostInc" or "PostDec") {
+      TaskPropertyWrite(s, scope);   // t.count++: a compile error (spec 20.1)
+    }
     GroupsLoweredWrongly(s, scope);   // i.size = 3, i.size += 2 of a struct, lowered for a field group of the same name (CodeGen.FieldGroups.cs)
     foreach (var (variable, to) in pendingMoves) {
       movedVars.TryAdd(variable, to);
@@ -1125,6 +1129,10 @@ public sealed partial class CodeGen {
       }
 
       case "Assign":
+        if (TaskPropertyWrite(s, scope) is Node posted) {
+          EmitStmt(Synthetic("ExprStmt", s).Add(posted), sb, scope, indent);   // t.delay = 10: the setter, posted through the handle (spec 20.1)
+          return;
+        }
         if (EmitLockedStaticAssign(s, sb, scope, indent)) {
           return;   // a static written by threads: the value first, then the write under its lock (G7)
         }
@@ -1519,6 +1527,9 @@ public sealed partial class CodeGen {
     CheckBorrowLock(s, type, init?.Children[0], variable, scope);   // spec 12
     CheckCaptureLock(s, init?.Children[0]);   // fun() f = (; &a) { ... }: a is the lambda's until the last use of f (spec 13.3.4)
     SetBorrowAccess(s, type, init?.Children[0], variable, scope);   // read-only or read/write borrow (spec 13.1.1)
+    if (IsArr(type) && init?.Children[0].Kind == "Embed") {
+      variable.ReadOnlyRef = true;   // arr<byte> b = embed "f": the array lives in the binary and is read-only (spec 16.3)
+    }
     if (init == null) {
       assign.Unassigned.Add(variable);
     } else {
@@ -2185,6 +2196,8 @@ public sealed partial class CodeGen {
         return RawFieldExpr(n);
       case "Wait":
         return TaskWait(n, scope);   // spec 20.2
+      case "Embed":
+        return EmbedExpr(n, expected, scope);   // spec 16.3 (CodeGen.Embed.cs)
       case "CValue":
         return new Expr(n.Text!, n.Children[0].Text!);
       case "ZeroOf":
@@ -2317,6 +2330,7 @@ public sealed partial class CodeGen {
       case "PostDec":
       case "PreInc":
       case "PreDec":
+        TaskPropertyWrite(n, scope);   // t.count++: a compile error (spec 20.1)
         return LockedStaticIncDec(n, scope) ?? IncDec(n, scope);   // a static written by threads: under its lock (G7)
       case "Cast":
         return CastExpr(ExprOf(n.Children[1], scope), ResolveType(n.Children[0]), n);
@@ -2388,6 +2402,9 @@ public sealed partial class CodeGen {
         var indexed = UnboxRead(IndexExpr(n, scope), n);
         return IsCPtr(indexed.Type) ? CPtrItemRead(indexed, n) : indexed;   // names[i] of an arr<*T> (spec 12.1)
       case "AddressOf":
+        if (MethodValueExpr(n.Children[0], scope, expected, n) is Expr methodValue) {
+          return methodValue;   // *Gauge.setLevel: the method as a function (spec 13.3.2.1)
+        }
         return PointerOf(n.Children[0], false, scope, n, expected != null && IsPointer(expected) ? PointedType(expected) : null);   // *x (spec 12.1)
       case "WritablePointerOf":
         return PointerOf(n.Children[0], true, scope, n);   // &*x (spec 12.1)

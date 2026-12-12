@@ -1,0 +1,6 @@
+import Root
+class Dog(string n) { public string name = n }
+fun main() {
+  vec<(i32, Dog)> pairs = []
+  for (i32 n, @Dog d) in pairs { Console.log(d.name) }
+}

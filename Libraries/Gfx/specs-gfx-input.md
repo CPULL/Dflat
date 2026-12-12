@@ -84,9 +84,16 @@ public struct<fixed> InputEvent {
   public static fun InputEvent mouseMove()
   public static fun InputEvent mousePosition()
   public static fun InputEvent mousePositionNormalized()
+  public static fun InputEvent mouseWheel(WheelDirection d)
+  public static fun InputEvent mouseWheel()
+  public static fun InputEvent text()
   ...
 }
+
+public enum WheelDirection { Up, Down, Left, Right }
 ```
+- The mouse wheel: `mouseWheel(d)` is one direction, pressed in the frames that got a step that way (a `Press` action: just pressed in that frame, released in the next one without steps); its analog value is the number of steps of the frame (a smooth wheel or a touchpad gives fractions). `mouseWheel()` is the wheel as a `Vector2`: the steps of the frame, x to the right, y up. A horizontal or tilting wheel gives Left and Right
+- The typed text: `text()` is pressed in the frames where characters were typed; the characters are read with `Input.typedText()` (8.6). Enter, Tab, Backspace and the other control keys are keys (`Key`), not text
 - The list of devices is a proposal: Keyboard, mouse, joypad and touch are the base; Pen, Gesture, MotionSensor and Text follow what Godot has (InputEventMagnifyGesture, InputEventPanGesture, the accelerometer and the gyroscope, the unicode of a key event). MIDI (Godot has InputEventMIDI) is left out for now
 - A joypad and a joystick are the same device here (as in Godot): buttons and axes
 
@@ -107,9 +114,11 @@ public static fun r64 getAnalogActionValue(InputAction a)    // the value of an 
 public static fun r64 getAnalogActionValue(string a)
 public static fun Vec2 getVectorActionValue(InputAction a)   // the value of a 2d analog action
 public static fun Vec2 getVectorActionValue(string a)
+public static fun string typedText()                          // the characters typed since the previous ctx.update(), in order
 ```
 
 ### 8.7 Actions as events
+- Only in the multitasking version of gfx (Dflat spec 15.8: gfx is built with `multitasking=both`): a program without `Root.Tasks` links the other version, which has no `addActionEvent`, `ActionTrigger` or `InputActionData`
 - The program can tell the input system to fire a multitasking event (Event, Dflat spec 20.4) when an action is triggered, so a task can wait on it instead of checking the action every frame
 - The event is attached to an action: `Input.addActionEvent` takes the name of the event, the action (as the queries, by the `InputAction` or by its name) and what triggers it
 - What triggers the event: just pressed, just released (a `Press` action), the signal (an `Immediate` action), a change of the value (an `Analog`, `Vector2` or `Bits` action). The type of the action alone is not enough to choose (a `Press` action can fire on just pressed, on just released, or on both), so it is a parameter
@@ -204,14 +213,18 @@ public struct<fixed> InputEvent {
 
   public static fun InputEvent key(Key k)
   public static fun InputEvent mouse(MouseButton b)
-  public static fun InputEvent mouseWheel(...)
+  public static fun InputEvent mouseWheel(WheelDirection d)
+  public static fun InputEvent mouseWheel()        // Vector2: x to the right, y up
+  public static fun InputEvent text()
   public static fun InputEvent mouseMove()
   public static fun InputEvent mousePosition()
   public static fun InputEvent mousePositionNormalized()
   public static fun InputEvent joypadButton(JoypadButton b)
   public static fun InputEvent joypadAxis(JoypadAxis a)
-  ...                                             // touch, pen, gesture, motion sensor, text
+  ...                                             // touch, pen, gesture, motion sensor
 }
+
+public enum WheelDirection { Up, Down, Left, Right }
 
 public class InputAction {
   public readonly string name
@@ -238,6 +251,7 @@ public class Input {
   public static fun r64 getAnalogActionValue(string a)
   public static fun Vec2 getVectorActionValue(InputAction a)
   public static fun Vec2 getVectorActionValue(string a)
+  public static fun string typedText()
 
   // the actions as events (8.7)
   public static fun Event<InputActionData> addActionEvent(string eventName, InputAction action, ActionTrigger trigger)

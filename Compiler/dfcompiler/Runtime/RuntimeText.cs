@@ -650,11 +650,11 @@ static df_arr_u8 df_str_tocstr(df_string text, int32_t encoding) {
 
 /* string(addr, encoding), string(->addr, encoding), string(addr!, encoding) (spec 4.4.6); mode 0 borrows, 1 takes, 2 copies.
    UTF8 borrowed or taken keeps the C text (class 12). Every other case reads the text up to its terminator (a 0 of 1, 2 or 4 bytes,
-   the size of the encoding's unit) and copies it into a new string; a taken text is freed at once. A bad code unit is U+FFFD.
-   A null address is null */
-static df_opt_string df_str_from_c_enc(void* p, int32_t encoding, int32_t mode) {
+   the size of the encoding's unit) and copies it into a new string; a taken text is freed at once (with freer, the freeing function
+   of its handle, when not NULL). A bad code unit is U+FFFD. A null address is null */
+static df_opt_string df_str_from_c_enc(void* p, int32_t encoding, int32_t mode, df_cfree_fn freer) {
   if (encoding == 0 && mode != 2) {
-    return df_str_from_c_opt(p, mode == 1);
+    return df_str_from_c_opt(p, mode == 1, freer);
   }
   df_opt_string o = { p != NULL, NULL };
   if (!p) {
@@ -711,7 +711,7 @@ static df_opt_string df_str_from_c_enc(void* p, int32_t encoding, int32_t mode) 
       break;
   }
   if (mode == 1) {
-    free(p);
+    df_cfree(p, freer);
   }
   o.val = df_sb_done(&b);
   return o;

@@ -1,0 +1,24 @@
+// embed "<file>" into a class (spec 16.3): the compiler calls the public constructor T(arr<byte>) with the bytes of the file
+import Root
+
+class Page {
+  public uns size
+  public u32 total
+  public Page(arr<byte> bytes) {
+    size = bytes.len
+    for b in bytes { total += b }
+  }
+}
+
+fun ->Page give() {
+  return embed "embed_data.bin"            // a new Page, given to the caller
+}
+
+fun show(Page p) {
+  Console.log($"page of {p.size} bytes, total {p.total}")
+}
+
+Page page = embed "embed_data.bin"
+show(page)
+show(embed "embed_data.bin")               // straight to a parameter
+show(give())

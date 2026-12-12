@@ -1,0 +1,1 @@
+embed_missing.df(3): error: embed: the file 'no_such_file.bin' is not found next to the source file or in its project folder and subfolders (spec 16.3)

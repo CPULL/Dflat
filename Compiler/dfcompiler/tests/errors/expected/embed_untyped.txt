@@ -1,0 +1,1 @@
+embed_untyped.df(3): error: embed "<file>" gives an arr of a native integer or real type, taken from where it goes: arr<byte> data = embed "file" (spec 16.3)

@@ -139,6 +139,8 @@ public sealed partial class CodeGen {
     }
   }
 
+  internal static Node CopyNode(Node node) => CloneNode(node);
+
   static Node CloneNode(Node node, Func<Node, Node?>? replace = null) {
     var replacement = replace?.Invoke(node);
     if (replacement != null) {

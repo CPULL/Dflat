@@ -1186,13 +1186,16 @@ public sealed class Parser {
       var type = ParseType();
       var n = ExpectIdent();
       var loopVar = new Node(writable ? "WritableVar" : "Var", n, n.Text).Add(type);
-      if (!counted && IsOp(",")) {
+      if (counted) {
+        loopVar.Add(new Node("Counted", n));
+      }
+      if (IsOp(",")) {
         // for i32 a, string b in c: several variables without the parentheses, as with several results (spec 6.4)
         var list = new Node("Destructure", n).Add(loopVar);
         Next();
         node.Add(ParseForDestructure(null, false, list));
       } else {
-        node.Add(counted ? loopVar.Add(new Node("Counted", n)) : loopVar);
+        node.Add(loopVar);
       }
     }
     if (IsKw("in")) {
@@ -1211,15 +1214,22 @@ public sealed class Parser {
     return node;
   }
 
-  // (type name, &type name, name, ...) of a for header: a Destructure node with one Var per name (WritableVar for &); a Var without a type
-  // takes the type given (var) or none
+  // (type name, &type name, @type name, name, ...) of a for header: a Destructure node with one Var per name (WritableVar for &, a Counted
+  // child for @: for (string k, @Dog d) in m, spec 12.7); a Var without a type takes the type given (var) or none
   Node ParseForDestructure(Node? sharedType, bool parens, Node? started = null) {
     var list = started ?? new Node("Destructure", parens ? ExpectOp("(") : Peek);
     do {
       CheckOldMarker();
       bool writable = AcceptOp("&");
+      bool counted = !writable && IsCountedMarker();
+      if (counted) {
+        if (sharedType != null) {
+          throw Error("for var (a, b): the names take their types from the items, so no type is written inside");
+        }
+        Next();
+      }
       Node? type = sharedType;
-      if (!(Peek.Kind == TokenKind.Ident && (PeekAt(1).Is(",") || PeekAt(1).Is(")") || !parens && PeekAt(1).Is("in")))) {
+      if (counted || !(Peek.Kind == TokenKind.Ident && (PeekAt(1).Is(",") || PeekAt(1).Is(")") || !parens && PeekAt(1).Is("in")))) {
         if (sharedType != null) {
           throw Error("for var (a, b): the names take their types from the items, so no type is written inside");
         }
@@ -1229,6 +1239,9 @@ public sealed class Parser {
       var item = new Node(writable ? "WritableVar" : "Var", name, name.Text);
       if (type != null) {
         item.Add(type);
+      }
+      if (counted) {
+        item.Add(new Node("Counted", name));
       }
       list.Add(item);
     } while (AcceptOp(","));
@@ -3172,6 +3185,11 @@ public sealed class Parser {
             }
           }
           return waited;
+        }
+        if (t.Text == "embed" && PeekAt(1).Kind == TokenKind.String && PeekAt(1).Line == t.Line) {
+          // embed "<file>" (spec 16.3): the content of a file as an arr; embed is a word here, not a keyword
+          Next();
+          return new Node("Embed", t, Next().Text);
         }
         Next();
         return new Node("Name", t, t.Text);

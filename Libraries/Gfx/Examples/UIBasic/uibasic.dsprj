@@ -1,0 +1,4 @@
+name=UIBasic
+source=main.df
+libdirs=../../Source
+libdirs=../../Libs

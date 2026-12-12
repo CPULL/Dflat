@@ -1,0 +1,4 @@
+// an embedded array is read-only (spec 16.3)
+import Root
+arr<byte> data = embed "../embed_data.bin"
+data[0] = 1

@@ -1,0 +1,6 @@
+delay 5
+[RUNNING]
+delay 1
+true
+true
+---- exit code 0 ----

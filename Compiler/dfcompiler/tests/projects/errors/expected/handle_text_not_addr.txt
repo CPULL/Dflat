@@ -1,0 +1,1 @@
+main.df(6): error: string(->h) takes a handle made of addr, the address of a C text: Num is made of u64 (spec 4.4.6)

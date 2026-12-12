@@ -1,0 +1,6 @@
+// string(->h) needs the freeing function of the handle (spec 4.4.6, 22.5)
+namespace app
+import lib dfhtext
+import Root
+Plain p = dht_plain(2)
+string s = string(->p)

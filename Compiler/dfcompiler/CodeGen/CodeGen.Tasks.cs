@@ -631,6 +631,7 @@ public class Task(u64 handle) {
         || waitNode.Children.Any(c => c.Kind == "WaitDefault")) {
       return;
     }
+    LowerTaskPropertyWait(waitNode, scope);   // wait t.count: its getter (spec 20.1)
     var target = waitNode.Children[0];
     if (target.Kind == "Call" && target.Children[0] is { Kind: "Member" } called && !TaskOwnMembers.Contains(called.Text!)) {
       return;   // wait t.getCount(): checked by TaskMethodCall
@@ -650,6 +651,7 @@ public class Task(u64 handle) {
       // a bare wait (spec 20.8): a checkpoint of taskRun(), it does not stop
       return new Expr(InTaskRunBody ? CheckRaise("df_task_checkpoint((void*)self)", "void") : "((void)0)", "void");
     }
+    LowerTaskPropertyWait(n, scope);   // wait t.count: its getter (spec 20.1)
     var target = n.Children[0];
     var timeoutNode = n.Children.FirstOrDefault(c => c.Kind == "Timeout")?.Children[0];
     if (TaskMethodTarget(target, scope) is { } waitedCall) {
@@ -765,9 +767,66 @@ public class Task(u64 handle) {
       return;
     }
     var receiver = ExprOf(member.Children[0], scope);
-    if (receiver.Type == "Task" && TaskHandleOf(member.Children[0], scope)?.Cls is ClassInfo cls && FindField(cls, member.Text!) != null) {
-      throw Error($"'{member.Text}' is a field of {DisplayName(cls.Name)}: fields are never reached through the handle, only methods (spec 20.1)", member);
+    if (receiver.Type == "Task" && TaskHandleOf(member.Children[0], scope)?.Cls is ClassInfo cls && FindField(cls, member.Text!) is FieldInfo field) {
+      if (field.HasAccessors) {
+        throw Error($"'{member.Text}' is a property of the task: it is read with wait, wait {DisplayName(held.Text!)}.{member.Text} timeout n (spec 20.1)", member);
+      }
+      throw Error($"'{member.Text}' is a field of {DisplayName(cls.Name)}: fields are never reached through the handle, only methods and properties (spec 20.1)", member);
     }
+  }
+
+  // t.count where t is a Task that knows its class and count is a property of that class (spec 20.1): the receiver, the class, the name
+  (Node Receiver, ClassInfo Cls, string Name)? TaskProperty(Node member, Scope scope) {
+    if (!TasksMode || member.Kind != "Member" || TaskOwnMembers.Contains(member.Text!) || member.Children[0] is not { Kind: "Name" } held
+        || scope.Find(held.Text!) == null && !globalConsts.ContainsKey(held.Text!)) {
+      return null;
+    }
+    if (ExprOf(member.Children[0], scope).Type != "Task" || TaskHandleOf(member.Children[0], scope)?.Cls is not ClassInfo cls
+        || FindField(cls, member.Text!) is not { HasAccessors: true }) {
+      return null;
+    }
+    return (member.Children[0], cls, member.Text!);
+  }
+
+  // the accessor of a property reached through the handle, as a call node: get_count() or set_count(value) (spec 20.1)
+  Node TaskAccessorCall(Node member, (Node Receiver, ClassInfo Cls, string Name) property, bool write, Node? value) {
+    string accessor = write ? SetterName(property.Name) : GetterName(property.Name);
+    var f = LookupMethods(property.Cls, accessor).FirstOrDefault(m => !m.IsStatic);
+    if (f == null) {
+      throw Error($"the property '{property.Name}' of {DisplayName(property.Cls.Name)} cannot be {(write ? "written" : "read")}", member);
+    }
+    if (f.Visibility == Vis.Private && !f.IsUnrestricted) {
+      throw Error($"the property '{property.Name}' is {(write ? "written" : "read")} privately in {DisplayName(property.Cls.Name)}: "
+        + "through the handle the public, unrestricted and internal accessors are used (spec 20.1)", member);
+    }
+    var args = Synthetic("Args", member);
+    if (value != null) {
+      args.Add(value);
+    }
+    return Synthetic("Call", member).Add(Synthetic("Member", member, accessor).Add(property.Receiver)).Add(args);
+  }
+
+  // wait t.count timeout n: the getter of the property, waited for as a method that gives a value (spec 20.1); the node is changed in place
+  void LowerTaskPropertyWait(Node waitNode, Scope scope) {
+    if (waitNode.Children.Count > 0 && TaskProperty(waitNode.Children[0], scope) is { } property) {
+      waitNode.Children[0] = TaskAccessorCall(waitNode.Children[0], property, false, null);
+    }
+  }
+
+  // t.delay = 10: the setter of the property, posted as a method that returns nothing (spec 20.1); +=, ++ and the other forms that read
+  // and write are a compile error. Null when the statement does not write a property of a task
+  Node? TaskPropertyWrite(Node s, Scope scope) {
+    if (s.Kind is not ("Assign" or "PreInc" or "PreDec" or "PostInc" or "PostDec") || s.Children.Count == 0) {
+      return null;
+    }
+    if (TaskProperty(s.Children[0], scope) is not { } property) {
+      CheckTaskFieldAccess(s.Children[0], scope);   // t.count = 1 on a field: never through the handle
+      return null;
+    }
+    if (s.Kind != "Assign" || s.Text != "=") {
+      throw Error("a property of a task is read or written alone: for more, write a method of the task (spec 20.1)", s);
+    }
+    return TaskAccessorCall(s.Children[0], property, true, s.Children[1]);
   }
 
   // the members of the class Task itself (TasksPrelude): not calls through the handle

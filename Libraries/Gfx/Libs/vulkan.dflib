@@ -1,8 +1,8 @@
 DFLIB {
- compiler: 0.0.329alpha
+ compiler: 0.0.350alpha
  library: vulkan
  namespace: gfx.vulkan
- runtime: ptrack
+ runtime: arriter,ptrack
  stdlib: 
  source: dfbind
  convention: cdecl
@@ -40,6 +40,7 @@ DFLIB {
  hidden-native: vkCreateSemaphore
  hidden-native: vkCreateShaderModule
  hidden-native: vkCreateSwapchainKHR
+ hidden-native: vkEnumerateDeviceExtensionProperties
  hidden-native: vkEnumeratePhysicalDevices
  hidden-native: vkFreeCommandBuffers
  hidden-native: vkFreeDescriptorSets
@@ -162,6 +163,16 @@ public struct<fixed> VkQueueFamilyProperties {
   u32 queueCount,
   u32 timestampValidBits,
   VkExtent3D minImageTransferGranularity
+}
+public struct<fixed> VkExtensionProperties {
+  arr<u8>[256] extensionName,
+  u32 specVersion
+}
+public struct<fixed> VkImageFormatListCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
+  addr pNext,
+  u32 viewFormatCount,
+  pointer<u32> pViewFormats
 }
 public struct<fixed> VkSurfaceCapabilitiesKHR {
   u32 minImageCount,
@@ -682,9 +693,15 @@ public const i32 VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO = 43
 public const i32 VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR = 1000001000
 public const i32 VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 1000001001
 public const i32 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER = 45
+public const i32 VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO = 1000147000
 public const u32 VK_FORMAT_UNDEFINED = 0
 public const u32 VK_FORMAT_R8G8B8A8_UNORM = 37
 public const u32 VK_FORMAT_B8G8R8A8_UNORM = 44
+public const u32 VK_FORMAT_R8G8B8A8_SRGB = 43
+public const u32 VK_FORMAT_B8G8R8A8_SRGB = 50
+public const u32 VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT = 8
+public const u32 VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR = 4
+public const u32 VK_FORMAT_R32_SFLOAT = 100
 public const u32 VK_FORMAT_R32G32_SFLOAT = 103
 public const u32 VK_FORMAT_R32G32B32A32_SFLOAT = 109
 public const u32 VK_COLOR_SPACE_SRGB_NONLINEAR_KHR = 0
@@ -731,10 +748,13 @@ public const u32 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT = 1024
 public const u32 VK_PIPELINE_STAGE_TRANSFER_BIT = 4096
 public const u32 VK_ACCESS_SHADER_READ_BIT = 32
 public const u32 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT = 256
+public const u32 VK_ACCESS_COLOR_ATTACHMENT_READ_BIT = 128
 public const u32 VK_ACCESS_TRANSFER_WRITE_BIT = 4096
 public const u32 VK_QUEUE_FAMILY_IGNORED = 4294967295
 public const u32 VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 1
 public const u32 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT = 128
+public const u32 VK_BUFFER_USAGE_INDEX_BUFFER_BIT = 64
+public const u32 VK_INDEX_TYPE_UINT16 = 0
 public const u32 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT = 1
 public const u32 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = 2
 public const u32 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = 4
@@ -764,6 +784,7 @@ public const u32 VK_DYNAMIC_STATE_SCISSOR = 1
 public fun VkInstance, i32 createInstance(VkInstanceCreateInfo info) -> f_vulkan_createInstance
 public fun vkDestroyInstance(VkInstance instance, addr allocator) -> f_vulkan_dfx_vkDestroyInstance
 public fun destroyInstance(VkInstance instance) -> f_vulkan_destroyInstance
+public fun ->arr<VkExtensionProperties> deviceExtensions(VkPhysicalDevice gpu) -> f_vulkan_deviceExtensions
 public fun ->arr<VkPhysicalDevice> physicalDevices(VkInstance instance) -> f_vulkan_physicalDevices
 public fun VkPhysicalDeviceProperties physicalDeviceProperties(VkPhysicalDevice gpu) -> f_vulkan_physicalDeviceProperties error
 public fun ->arr<VkQueueFamilyProperties> queueFamilies(VkPhysicalDevice gpu) -> f_vulkan_queueFamilies
@@ -796,7 +817,7 @@ public fun VkCommandPool, i32 createCommandPool(VkDevice device, VkCommandPoolCr
 public fun vkDestroyCommandPool(VkDevice device, VkCommandPool pool, addr allocator) -> f_vulkan_dfx_vkDestroyCommandPool
 public fun destroyCommandPool(VkDevice device, VkCommandPool pool) -> f_vulkan_destroyCommandPool
 public fun ->arr<VkCommandBuffer>, i32 allocateCommandBuffers(VkDevice device, VkCommandBufferAllocateInfo info) -> f_vulkan_allocateCommandBuffers
-public fun freeCommandBuffers(VkDevice device, VkCommandPool pool, arr<VkCommandBuffer> buffers) -> f_vulkan_freeCommandBuffers
+public fun freeCommandBuffers(VkDevice device, VkCommandPool pool, arr<VkCommandBuffer> buffers) -> f_vulkan_freeCommandBuffers reads 2
 public fun i32 beginCommandBuffer(VkCommandBuffer cmd, VkCommandBufferBeginInfo info) -> f_vulkan_beginCommandBuffer
 public fun i32 vkEndCommandBuffer(VkCommandBuffer cmd) -> f_vulkan_dfx_vkEndCommandBuffer
 public fun i32 endCommandBuffer(VkCommandBuffer cmd) -> f_vulkan_endCommandBuffer
@@ -850,7 +871,7 @@ public fun destroyDescriptorPool(VkDevice device, VkDescriptorPool pool) -> f_vu
 public unsafe fun VkDescriptorSet, i32 allocateDescriptorSet(VkDevice device, VkDescriptorPool pool, VkDescriptorSetLayout layout) -> f_vulkan_allocateDescriptorSet error
 public fun i32 freeDescriptorSet(VkDevice device, VkDescriptorPool pool, VkDescriptorSet set) -> f_vulkan_freeDescriptorSet
 public fun updateDescriptorSet(VkDevice device, VkWriteDescriptorSet write) -> f_vulkan_updateDescriptorSet
-public unsafe fun VkShaderModule, i32 createShaderModule(VkDevice device, arr<u32> code) -> f_vulkan_createShaderModule error
+public unsafe fun VkShaderModule, i32 createShaderModule(VkDevice device, arr<u32> code) -> f_vulkan_createShaderModule error reads 1
 public fun vkDestroyShaderModule(VkDevice device, VkShaderModule shader, addr allocator) -> f_vulkan_dfx_vkDestroyShaderModule
 public fun destroyShaderModule(VkDevice device, VkShaderModule shader) -> f_vulkan_destroyShaderModule
 public fun VkPipelineLayout, i32 createPipelineLayout(VkDevice device, VkPipelineLayoutCreateInfo info) -> f_vulkan_createPipelineLayout
@@ -862,6 +883,10 @@ public fun destroyPipeline(VkDevice device, VkPipeline pipeline) -> f_vulkan_des
 public fun vkCmdBindPipeline(VkCommandBuffer cmd, u32 bindPoint, VkPipeline pipeline) -> f_vulkan_dfx_vkCmdBindPipeline
 public fun cmdBindPipeline(VkCommandBuffer cmd, VkPipeline pipeline) -> f_vulkan_cmdBindPipeline
 public fun cmdBindVertexBuffer(VkCommandBuffer cmd, VkBuffer buffer, u64 offset) -> f_vulkan_cmdBindVertexBuffer
+public fun vkCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, u64 offset, u32 indexType) -> f_vulkan_dfx_vkCmdBindIndexBuffer
+public fun cmdBindIndexBuffer16(VkCommandBuffer cmd, VkBuffer buffer) -> f_vulkan_cmdBindIndexBuffer16
+public fun vkCmdDrawIndexed(VkCommandBuffer cmd, u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset, u32 firstInstance) -> f_vulkan_dfx_vkCmdDrawIndexed
+public fun cmdDrawIndexed(VkCommandBuffer cmd, u32 indexCount, i32 vertexOffset) -> f_vulkan_cmdDrawIndexed
 public fun cmdSetViewport(VkCommandBuffer cmd, VkViewport viewport) -> f_vulkan_cmdSetViewport
 public fun cmdSetScissor(VkCommandBuffer cmd, VkRect2D scissor) -> f_vulkan_cmdSetScissor
 public fun cmdBindDescriptorSet(VkCommandBuffer cmd, VkPipelineLayout layout, VkDescriptorSet set) -> f_vulkan_cmdBindDescriptorSet

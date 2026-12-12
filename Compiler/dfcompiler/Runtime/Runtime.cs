@@ -534,8 +534,9 @@ static void df_panic_unhandled(const df_exception* error) {
    0-7  single block of 32 << class bytes: byte length in the high 4 bits of byte 0 and in byte 1, char length in bytes 2-3, text at byte 4
    11   literal: char length and byte length, each as two 32-bit words (low first), at bytes 4 and 12; text at byte 20
    12   C string (string(addr), string(->addr)): char length and byte length as for 11, the pointer to the C text at byte 20; the high bit
-        of its first byte (DF_STR_COWNED) says that the string owns the C text and frees it. Read-only: the first change makes it a
-        regular string (the first allocation becomes class 13), and an owned C text is freed then
+        of its first byte (DF_STR_COWNED) says that the string owns the C text and frees it; with DF_STR_CFREER also set, it frees it with
+        the function stored after the pointer (string(->h) on a handle, spec 4.4.6), else with free(). Read-only: the first change makes
+        it a regular string (the first allocation becomes class 13), and an owned C text is freed then
    13   moved: pointer to the new location at byte 4
    15   block string: a root (df_sroot) and a chain of 4 KB blocks (df_sblock), for the strings above 4091 bytes
    The text of classes 0-12 ends with a 0. A class 11 with the high bit of its first byte (DF_STR_HEAP) is on the heap; a literal of the
@@ -544,6 +545,8 @@ static void df_panic_unhandled(const df_exception* error) {
 #define DF_STR_LITERAL 11
 #define DF_STR_CSTR 12
 #define DF_STR_COWNED 0x80
+#define DF_STR_CFREER 0x40
+typedef void (*df_cfree_fn)(void*);
 #define DF_STR_MOVED 13
 #define DF_STR_BLOCK 15
 #define DF_STR_SINGLE_MAX 4091
@@ -763,32 +766,50 @@ static df_string df_str_alloc(uint64_t bytes, uint64_t chars, char** text) {
   return (df_string)h;
 }
 
+/* frees a C text the string took: with the freeing function of its handle (string(->h), spec 4.4.6), or with free() */
+static void df_cfree(void* p, df_cfree_fn freer) {
+  if (freer) {
+    freer(p);
+  } else {
+    free(p);
+  }
+}
+
 /* string(addr) and string(->addr) (spec 4.4.6): a class 12 string on the C text p, a UTF-8 text ended by a 0. owned: the string frees p
-   with free() when it ends or changes. A null p, or an empty text, is "" (an owned empty text is freed at once) */
-static df_string df_str_from_c(void* p, bool owned) {
+   when it ends or changes, with freer (string(->h): the freeing function of the handle, kept after the pointer) or with free() when it
+   is NULL. A null p, or an empty text, is "" (an owned empty text is freed at once) */
+static df_string df_str_from_c(void* p, bool owned, df_cfree_fn freer) {
   const char* text = (const char*)p;
   if (!text || !text[0]) {
     if (text && owned) {
-      free(p);
+      df_cfree(p, freer);
     }
     return NULL;
   }
+  bool keepFreer = owned && freer != NULL;
   uint64_t bytes = strlen(text);
   uint64_t chars = df_utf8_count(text, bytes);
   DF_STR_TRACE_ALLOC();
-  uint8_t* h = (uint8_t*)df_alloc(32);
+  uint8_t* h = (uint8_t*)df_alloc(keepFreer && 20 + 2 * sizeof(void*) > 32 ? 20 + 2 * sizeof(void*) : 32);
   uint32_t w[4] = { (uint32_t)chars, (uint32_t)(chars >> 32), (uint32_t)bytes, (uint32_t)(bytes >> 32) };
-  h[0] = (uint8_t)(DF_STR_CSTR | (owned ? DF_STR_COWNED : 0));
+  h[0] = (uint8_t)(DF_STR_CSTR | (owned ? DF_STR_COWNED : 0) | (keepFreer ? DF_STR_CFREER : 0));
   h[1] = h[2] = h[3] = 0;
   memcpy(h + 4, w, sizeof w);
   memcpy(h + 20, &p, sizeof p);
+  if (keepFreer) {
+    memcpy(h + 20 + sizeof p, &freer, sizeof freer);
+  }
   return (df_string)h;
 }
 
 /* a class 12 string gives up its C text (freed when it owns it); the first allocation is then reused as a moved string (class 13) */
 static void df_cstr_release(uint8_t* h) {
   if (h[0] & DF_STR_COWNED) {
-    free(df_cstr_text(h));
+    df_cfree_fn freer = NULL;
+    if (h[0] & DF_STR_CFREER) {
+      memcpy(&freer, h + 20 + sizeof(void*), sizeof freer);
+    }
+    df_cfree(df_cstr_text(h), freer);
   }
   h[0] = DF_STR_CSTR;
 }
@@ -1855,9 +1876,9 @@ static void df_opt_str_drop(df_opt_string* slot) {
   slot->val = NULL;
 }
 
-/* string(addr) (spec 4.4.6): a null addr is null */
-static df_opt_string df_str_from_c_opt(void* p, bool owned) {
-  df_opt_string o = { p != NULL, df_str_from_c(p, owned) };
+/* string(addr) (spec 4.4.6): a null addr is null; freer: see df_str_from_c */
+static df_opt_string df_str_from_c_opt(void* p, bool owned, df_cfree_fn freer) {
+  df_opt_string o = { p != NULL, df_str_from_c(p, owned, freer) };
   return o;
 }
 
@@ -3746,6 +3767,67 @@ static int64_t df_clock_diff(uint64_t a, uint64_t b) {
   }
   int64_t v = negative ? -(int64_t)d : (int64_t)d;
   return v * 8 + 3;
+}
+
+/* a clock value (0.1 ns) in ms, rounding away from zero (spec 3.4, mixed units) */
+static int64_t df_clock_to_ms(int64_t v) {
+  return (v + (v > 0 ? 9999999 : v < 0 ? -9999999 : 0)) / 10000000;
+}
+
+/* lapse + lapse and lapse - lapse (spec 3.4): null propagates, a clock overflow stays an overflow; the same unit adds as it is, a
+   clock lapse with a date lapse gives a date lapse, a year lapse on either side gives a year lapse; past its range a date lapse
+   becomes a year lapse and a clock lapse a date lapse */
+static int64_t df_lapse_add(int64_t a, int64_t b, int sign) {
+  if (a == 0 || b == 0) {
+    return 0;
+  }
+  if (a == 7 || b == 7) {
+    return 7;
+  }
+  const int64_t limit = (int64_t)1 << 60;
+  int ca = (int)(a & 7), cb = (int)(b & 7);
+  int64_t va = a >> 3, vb = sign < 0 ? -(b >> 3) : b >> 3;   /* both within +-2^60: the sums below do not overflow */
+  if (ca == 4 || cb == 4) {
+    int64_t ya = ca == 4 ? va : ca == 2 ? va / 31556952000LL : va / 315569520000000000LL;
+    int64_t yb = cb == 4 ? vb : cb == 2 ? vb / 31556952000LL : vb / 315569520000000000LL;
+    int64_t y = ya + yb;
+    return (y >= limit ? limit - 1 : y <= -limit ? -(limit - 1) : y) * 8 + 4;
+  }
+  if (ca == 3 && cb == 3) {
+    int64_t s = va + vb;
+    if (s > -limit && s < limit) {
+      return s * 8 + 3;
+    }
+    return df_clock_to_ms(s) * 8 + 2;
+  }
+  int64_t s = (ca == 3 ? df_clock_to_ms(va) : va) + (cb == 3 ? df_clock_to_ms(vb) : vb);
+  if (s > -limit && s < limit) {
+    return s * 8 + 2;
+  }
+  return (s / 31556952000LL) * 8 + 4;
+}
+
+/* lapses of any unit compared (spec 3.4): null sorts first, a clock overflow last; -1, 0 or 1 */
+static int df_lapse_cmp(int64_t a, int64_t b) {
+  if (a == b) {
+    return 0;
+  }
+  if (a == 0 || b == 7) {
+    return -1;
+  }
+  if (b == 0 || a == 7) {
+    return 1;
+  }
+  df_i128 x = (df_i128)(a >> 3), y = (df_i128)(b >> 3);
+  switch (a & 7) {
+    case 2: x *= 10000000; break;
+    case 4: x *= (df_i128)315569520000000000LL; break;
+  }
+  switch (b & 7) {
+    case 2: y *= 10000000; break;
+    case 4: y *= (df_i128)315569520000000000LL; break;
+  }
+  return x < y ? -1 : x > y ? 1 : 0;
 }
 
 static bool df_lapse_bool(int64_t l) {

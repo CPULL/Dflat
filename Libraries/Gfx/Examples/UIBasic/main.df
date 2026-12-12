@@ -1,0 +1,46 @@
+// The first UI program (specs-gfx-ui.md 6): a window with a UI viewport whose nodes come from page.ui, embedded in the program
+// (embed, Dflat spec 16.3) and read by setDOM: labels and divs with the styles and units built so far (fontSize, fontFace, bold, width, height, the alignments, immediate style values, inheritance, color, padding, margin, gap; page.ui lists them), one below
+// the other. The nodes are found with getChild, by index and by id. At the end it prints the average work of a frame (the lapse of ctx.update(), 2.9). Escape or the close button ends it.
+namespace app
+import Root
+import lib gfx
+import gfx.core
+import gfx.input
+import gfx.ui
+
+i64 limit = -1                              // --frames N: quit after N frames (for the checks)
+arr<string> args = Root.getArgs()
+for i in 1..args.len {                     // args[0] is the program
+  if args[i] == "--frames" && i + 1 < args.len {
+    limit = i64.parse(args[i + 1], -1)
+  }
+}
+
+GfxCtx ctx = GfxCtx()
+Window win = ctx.createWindow("gfx: UI basics (Esc to quit)", 1920, 1080, ResizeMode.Fit)
+ViewportUI ui = win.createViewportUI()
+UIPage source = embed "page.ui"              // the page is in the program (Dflat spec 16.3): read at setDOM
+ui.setDOM(source)
+
+// the DOM (6.9): the top level holds the div with id page; its children are labels (three of them with an id) and a div, the box
+&NodeUI page = ui.getChild("page")
+Console.log($"top level {ui.childCount}, page: {page.type} with {page.childCount} children")
+for i in 0..page.childCount {
+  &NodeUI child = page.getChild(i)
+  if child is Label label {
+    Console.log($"  {i}: {child.type} id '{child.id}' text '{label.text}', parent {child.getParent().id}")
+  }
+}
+&NodeUI big = page.getChild("big")
+Console.log($"by id: big is child {big.type} '{big.id}'")
+Console.log($"missing id: {page.getChild("none") == null}, index out of range: {page.getChild(99) == null}, parent of page: {page.getParent() == null}")
+
+Input.defineAction("quit", ActionType.Press).add(InputEvent.key(Key.Escape))
+i64 frames = 0
+r64 workMs = 0
+while true {
+  workMs += ctx.update().totalNanoseconds / 1000000.0
+  frames++
+  if ctx.closeRequested(win) || Input.isActionJustPressed("quit") || frames == limit { break }
+}
+Console.log($"frames {frames}, work per frame {workMs / (r64)frames:D03} ms")

@@ -318,7 +318,7 @@ public sealed partial class CodeGen {
   // return x with a &T result: the caller writes x in place, so x is something this function can write: this and its fields, a & parameter,
   // or the &T result of another call; never a global (spec 13.1.1, 18.3)
   void CheckWritableLend(Node value, string type, Scope scope) {
-    if (LibraryCode) {
+    if (LibraryCode || value.Kind == "Null") {   // null lends nothing (every object type can be null, spec 12.7)
       return;
     }
     if (InUnrestrictedMethod) {

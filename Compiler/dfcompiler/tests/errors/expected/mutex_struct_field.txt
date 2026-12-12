@@ -1,0 +1,1 @@
+mutex_struct_field.df(5,3): error: 'mutex' does not apply to the field of a struct (spec 11.1.5.1)

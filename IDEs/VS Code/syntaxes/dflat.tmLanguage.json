@@ -327,7 +327,7 @@
       }
     },
     "keywords_control": {
-      "match": "\\b(if|then|else|while|for|in|step|switch|default|jump|break|continue|return|throw|catch|atEnd|atLibStart|atLibEnd|enforce|is|on|all|lockfail|timeout|wait|where)\\b",
+      "match": "\\b(if|then|else|while|for|in|step|switch|default|jump|break|continue|return|throw|catch|atEnd|atLibStart|atLibEnd|enforce|is|on|all|lockfail|timeout|wait|where|embed)\\b",
       "name": "keyword.control.df"
     },
     "keywords_declaration": {

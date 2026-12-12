@@ -130,7 +130,7 @@ public sealed partial class CodeGen {
       // readonly: the program reads it, only the class writes it (spec 11.1.4); property R / W / RW: a property with accessor blocks,
       // read and written through its exported get_ and set_ (its storage is the class's)
       string access = !field.HasAccessors ? "" : " property " + (field.CanRead ? "R" : "") + (field.CanWrite ? "W" : "");
-      sb.Append($"{pad}public {mods}{FieldType(field)} {field.Name}{(field.HasAccessors ? "" : FieldDefault(field))}{access}{(field.IsStatic ? " -> " + field.CName : "")}\n");
+      sb.Append($"{pad}{(field.Visibility == Vis.Public ? "public" : "internal")} {mods}{FieldType(field)} {field.Name}{(field.HasAccessors ? "" : FieldDefault(field))}{access}{(field.IsStatic ? " -> " + field.CName : "")}\n");
     }
     return sb.ToString();
   }
@@ -257,7 +257,7 @@ public sealed partial class CodeGen {
     foreach (var cls in classes) {
       var cb = new StringBuilder();
       string parents = string.Join(", ", new[] { cls.Parent?.Name ?? (cls.IsException ? "Exception" : null) }.Concat(cls.Traits.Select(trait => trait.Name)).Where(name => name != null).Select(name => DisplayName(name!)));
-      cb.Append($"class {DisplayName(cls.Name)}{(parents == "" ? "" : " : " + parents)} -> {cls.Descriptor} {{\n");
+      cb.Append($"class {DeclaredName(cls.Name)}{(parents == "" ? "" : " : " + parents)} -> {cls.Descriptor} {{\n");
       cb.Append($"  layout-{TargetName}: {{ {Layout(cls, cCode)} }}\n");
       // the fields the class declares (the ones of its traits are written with the traits)
       cb.Append(FieldLines(cls.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden && field.Owner == cls), "  "));
@@ -271,14 +271,15 @@ public sealed partial class CodeGen {
     foreach (var trait in InterfaceTraits(library)) {
       var tb = new StringBuilder();
       string super = trait.Super != null ? " : " + DisplayName(trait.Super.Name) : "";
-      tb.Append($"trait {DisplayName(trait.Name)}{super} -> {trait.TraitSymbol} {{\n");
-      tb.Append(FieldLines(trait.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden && !field.IsStatic), "  "));
+      tb.Append($"trait {DeclaredName(trait.Name)}{super} -> {trait.TraitSymbol} {{\n");
+      // all its fields, the internal ones too: a class of the program that implements the trait holds them (spec 1.6.1, 11.2)
+      tb.Append(FieldLines(trait.Fields.Where(field => !field.Hidden && !field.IsStatic), "  "));
       foreach (var method in InterfaceTraitMethods(trait)) {
         tb.Append("  ").Append(TraitMethodLine(method)).Append('\n');
       }
       // the constructors and the atEnd of the trait: a class of the program that implements it runs them, as a class of the library does
       foreach (var init in TraitInitFuns(trait)) {
-        tb.Append($"  public {DisplayName(trait.Name)}({string.Join(", ", init.Params.Select(ParamText))}) -> {ExportName(init)}{(PairReturn(init) ? " error" : "")}\n");
+        tb.Append($"  public {DeclaredName(trait.Name)}({string.Join(", ", init.Params.Select(ParamText))}) -> {ExportName(init)}{(PairReturn(init) ? " error" : "")}\n");
       }
       if (trait.Dtor != null && !trait.Dtor.IsImported) {
         tb.Append($"  atEnd -> {ExportName(trait.Dtor)}\n");
@@ -350,11 +351,14 @@ public sealed partial class CodeGen {
         sb.Append($"import {other}\n");   // the declarations of a namespace can name the ones of the others (gfx.core names gfx.g2d.Sprite)
       }
       foreach (var entry in entries.Where(entry => entry.Ns == group)) {
-        sb.Append(entry.Text);
+        sb.Append(SourceMap.ShowNames(entry.Text));   // a name declared in two namespaces of the library is written qualified (gfx.g2d.Label)
       }
     }
     return sb.ToString();
   }
+
+  // the name a declaration has in its own namespace: Label, not the hidden Label_ns_gfx_ui of a name declared in two namespaces (spec 16)
+  string DeclaredName(string name) => SourceMap.QualifiedName(name) != null ? SourceMap.PrintName(name) : DisplayName(name);
 
   string? VariadicSource(string library) {
     var variadic = funs.Values.SelectMany(list => list).Where(f => SourceMap.LibraryOf(f.Node.Line) == library && IsCVariadic(f)).ToList();
@@ -439,7 +443,7 @@ public sealed partial class CodeGen {
     }
     string name = SourceMap.PrintName(f.Name[(f.Name.LastIndexOf('.') + 1)..]);
     if (f.IsCtor) {
-      sb.Append(DisplayName(f.Class!.Name));
+      sb.Append(DeclaredName(f.Class!.Name));
     } else {
       sb.Append("fun ");
       if (IsMulti(f.Ret)) {
@@ -469,9 +473,11 @@ public sealed partial class CodeGen {
 
   // the public methods of a trait that its interface writes, with the get_ and set_ of its properties (the classes of the program and of
   // the library that implement the trait call them, as the methods of a class); not its init functions
+  // every method of the trait, in the order of its slots: a class of the program that implements the trait has them all in its record
+  // (the internal ones are written internal: the program does not see them, spec 1.6.1)
   IEnumerable<FunSig> InterfaceTraitMethods(ClassInfo trait) =>
-    funs.Values.SelectMany(list => list).Where(f => f.Class == trait && f.Visibility == Vis.Public && !f.IsInit && !f.IsStaticInit
-      && f.LambdaCtx == null && !f.Name.Split('.')[^1].StartsWith("__"));
+    funs.Values.SelectMany(list => list).Where(f => f.Class == trait && !f.IsInit && !f.IsStaticInit
+      && f.LambdaCtx == null && !f.Name.Split('.')[^1].StartsWith("__")).OrderBy(f => f.TSlot);
 
   // the __tinit functions of a trait of the library: its property initializers and constructors (RegisterTraitInit)
   List<FunSig> TraitInitFuns(ClassInfo trait) =>
@@ -481,6 +487,9 @@ public sealed partial class CodeGen {
   // a body, with its symbol (the default implementation the classes of the trait use)
   string TraitMethodLine(FunSig f) {
     string line = FunLine(f);
+    if (f.Visibility != Vis.Public && line.StartsWith("public ")) {
+      line = "internal " + line["public ".Length..];
+    }
     return f.IsAbstract ? line[..line.LastIndexOf(" -> ")] : line;
   }
 

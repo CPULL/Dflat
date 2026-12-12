@@ -1,0 +1,1 @@
+registry_static_call.df(8): error: 'registerProps' of a class of Widget is called only by its registry (spec 11.2.1)

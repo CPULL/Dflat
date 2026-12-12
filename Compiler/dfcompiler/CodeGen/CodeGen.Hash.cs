@@ -115,6 +115,9 @@ public sealed partial class CodeGen {
     if (enums.TryGetValue(type, out var info)) {
       return HashCode(new Expr(e.Code, info.ValueType), at);
     }
+    if (handles.TryGetValue(type, out var handle) && handle.Base != "addr") {
+      return HashCode(new Expr(e.Code, handle.Base), at);   // a handle made of an integer: the hash of its number
+    }
     if (type is "bool" or "char") {
       return $"((df_uns)({e.Code}))";
     }
@@ -178,6 +181,11 @@ public sealed partial class CodeGen {
     }
     if (IsArr(type) || IsMulti(type) || type == "Exception") {
       return false;   // (an exception is never owned by a field; multi-type values have no hash yet)
+    }
+    // an address has no hash, since no hash depends on a memory address (spec 6.2.1): addr, a handle made of addr, a pointer, a C
+    // pointer, a function value. A handle made of an integer is a number and hashes as one
+    if (type == "addr" || IsPointer(type) || IsCPtr(type) || IsFunType(type) || handles.TryGetValue(type, out var handle) && handle.Base == "addr") {
+      return false;
     }
     if (IsTraitType(type)) {
       return true;   // the class is known only at run time: its own hash function decides

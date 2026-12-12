@@ -1,0 +1,6 @@
+// string(->h) takes a handle made of addr (spec 4.4.6)
+namespace app
+import lib dfhtext
+import Root
+Num n = dht_number()
+string s = string(->n)

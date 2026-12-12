@@ -1,0 +1,1 @@
+counted_loop_tuple_parts.df(5): error: @T x in a for header takes the counted objects of a collection (list<@T>, vec<@T>) or the counted values of a map (map<K, @T>) (spec 12.7)

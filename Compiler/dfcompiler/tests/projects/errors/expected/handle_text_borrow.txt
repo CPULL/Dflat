@@ -1,0 +1,1 @@
+main.df(6): error: a C text in a handle is taken with string(->h), which frees it with the freeing function of Text (spec 4.4.6)

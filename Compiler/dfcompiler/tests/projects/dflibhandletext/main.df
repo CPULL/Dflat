@@ -1,0 +1,45 @@
+// string(->h) (spec 4.4.6, 22.5): a C text in a handle, taken by the string and freed with the freeing function of the handle
+namespace app
+import lib dfhtext
+import Root
+
+fun scopeEnd() {
+  Text t = dht_text(3)
+  string s = string(->t)
+  Console.log($"{s} {s.len} {t == null} {dht_freed()}")
+}
+
+class Holder {
+  public Text t = dht_text(2)
+}
+
+scopeEnd()
+Console.log($"after the scope: {dht_freed()}")
+
+// a result taken, then changed: the first change copies the text and frees it
+string changed = string(->dht_text(4))
+changed += "!"
+Console.log($"{changed} {dht_freed()}")
+
+// an empty text is freed at once
+string? empty = string(->dht_text(0))
+Console.log($"empty {empty == ""} {dht_freed()}")
+
+// another encoding reads and copies the text: freed at once
+string wide = string(->dht_wide(2), StringEncoding.UTF16)
+Console.log($"{wide} {wide.len} {dht_freed()}")
+
+// from a field: the field is null after
+Holder h = Holder()
+string fromField = string(->h.t)
+Console.log($"{fromField} {h.t == null} {dht_freed()}")
+
+// kept in a collection: copied into a regular string, the C text freed then
+vec<string> v = []
+v.add(string(->dht_text(1)))
+Console.log($"{v} {dht_freed()}")
+
+// a null handle is null
+Text none = null
+string? nothing = string(->none)
+Console.log(nothing == null)

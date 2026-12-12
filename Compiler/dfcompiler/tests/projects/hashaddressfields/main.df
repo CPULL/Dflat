@@ -1,0 +1,29 @@
+// the default hash of a class whose fields hold addresses (spec 6.2.1): no hash depends on a memory address, so an addr, a handle made of
+// addr and a function value are unstable fields (the hash of their type name and field name); a handle made of an integer hashes as its
+// number. Any hash in the program (here a tuple key) writes the hash of every class, these ones included
+namespace app
+import lib dfhandles
+import Root
+
+class Holder {
+  public Res r = dfh_open(3)
+  public addr raw = null
+  public fun(i32) onTick
+  public i32 n = 7
+}
+
+class Files {
+  public Fd f = dfh_file(1)
+}
+
+map<(char, char), i32> pairs = [('a', 'b'): 1]
+pairs[('c', 'd')] = 2
+Console.log($"{pairs.len} {pairs[('a', 'b')]}")
+Holder h = Holder()
+Holder other = Holder()
+Console.log(h.hash == other.hash)
+other.n = 8
+Console.log(h.hash == other.hash)
+Files f = Files()
+Files g = Files()
+Console.log(f.hash == g.hash)

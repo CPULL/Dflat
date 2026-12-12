@@ -1,0 +1,20 @@
+// two ->T results of a function: return a, b moves both objects to the caller (spec 13.1.1); before: a double free
+import Root
+class S(string name) {
+  public string name
+  public i32 v
+}
+fun ->S, ->S two(S from) {
+  S a = S("a")
+  S b = S("b")
+  a.v = from.v + 1
+  b.v = from.v + 2
+  return a, b
+}
+fun show(S from) {
+  S x, S y = two(from)
+  Console.log($"{x.name} {x.v} {y.name} {y.v}")
+}
+S base = S("base")
+show(base)
+show(base)

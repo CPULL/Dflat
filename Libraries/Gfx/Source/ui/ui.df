@@ -1,0 +1,1378 @@
+// gfx.ui (specs-gfx-ui.md 6): a UI viewport and its nodes, described by a .ui text. FIRST STEPS (2026-12-12, 6.9): the XAML syntax,
+// the styles of a <styles> block with the property fontSize (px). The text comes from embed "<file>.ui" (Dflat spec 16.3) and is read
+// when setDOM runs. Every node is a NodeUI, a Registrable trait (Dflat spec 11.2.1): each class that implements it, here (Div, Label),
+// in the program or in a library, is a node type of the .ui files with its name, found in NodeUIRegistry; its properties come from its
+// registerProperties (the attributes of the text go to their setters). The nodes are kept in one table by key and navigated with
+// getChild and getParent (6.9). Not yet: the * syntax, the other style properties, the layout, events, uicall handlers, getDOM.
+namespace gfx.ui
+import Root
+import gfx.core
+import gfx.g2d
+
+// the nodes of every UI viewport, by key (6.9): a node keeps the keys of its parent and of its children, and the tree is navigated
+// through this table, as the 2D nodes of gfx.core; a ViewportUI removes its nodes when its page is replaced and when it ends
+internal class UINodes {
+  internal static map<u64, NodeUI> all = map<u64, NodeUI>()
+  internal static u64 next = 1
+
+  internal static fun u64 newKey() {
+    u64 key = next
+    next++
+    return key
+  }
+
+  // the node and its children leave the table and end (a label ends its gfx.2d Label)
+  internal static fun removeTree(u64 key) {
+    if !all.hasKey(key) { return }
+    vec<u64> kids = all[key].kids!
+    for k in kids { removeTree(k) }
+    all.removeAt(key)
+  }
+
+  // the node of a key among the given keys, by index or by id; null when there is none
+  internal static fun &NodeUI childAt(vec<u64> keys, uns index) {
+    if index >= keys.len || !all.hasKey(keys[index]) { return null }
+    return all[keys[index]]
+  }
+  internal static fun &NodeUI childWithId(vec<u64> keys, string id) {
+    for k in keys {
+      if all.hasKey(k) && all[k].id == id { return all[k] }
+    }
+    return null
+  }
+
+  // makes what draws the node and its children in the viewport, at x, y, in a parent whose content is parentW x parentH; gives the
+  // width and the height of the node. The nodes of gfx.ui are placed here; a node class of the program draws nothing yet
+  // inherited: the inheritable values of the parent node (6.4)
+  internal static fun r32, r32 place(&NodeUI node, u64 viewport, map<string, UIStyle> styles, UIStyle inherited, r32 x, r32 y, r32 parentW,
+    r32 parentH) {
+    if node is Div div { return div.place(viewport, styles, inherited, x, y, parentW, parentH) }
+    if node is Label label { return label.place(viewport, styles, inherited, x, y, parentW, parentH) }
+    return 0, 0
+  }
+
+  // the node classes of the registry, checked once, when it starts (the first setDOM, 6.9): a property with the name of a style
+  // property raises GfxException
+  internal static bool checked = false
+  internal static fun checkClasses() {
+    if checked { return }
+    checked = true
+    for i in 0..NodeUIRegistry.count() {
+      map<string, UIProperty> properties = NodeUIRegistry.registerProperties(i)
+      for (name, property) in properties {
+        if UIReader.isStyleProperty(name) {
+          string space = NodeUIRegistry.namespaceAt(i)
+          string cls = NodeUIRegistry.nameAt(i)
+          if space.len > 0 { cls = space + "." + cls }
+          throw GfxException($"the node class {cls} registers the property '{name}', the name of a style property (specs-gfx-ui.md 6.9)")
+        }
+      }
+    }
+  }
+
+  // the color of a style value (6.9): a name of gfx.core.Colors (case ignored) or #RGB, #RRGGBB, #RRGGBBAA (sRGB, Color.fromHtml);
+  // ok false when it is neither
+  internal static map<string, Color> colorNames = map<string, Color>()
+  internal static fun Color, bool colorOf(string raw) {
+    string text = raw.trim()
+    if text.startsWith("#") {
+      uns digits = text.len - 1
+      if digits != 3 && digits != 6 && digits != 8 { return Color(), false }
+      for c in text.substr(1, digits) {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return Color(), false }
+      }
+      return Color.fromHtml(text), true
+    }
+    if colorNames.len == 0 {
+      colorNames["aliceblue"] = Colors.AliceBlue
+      colorNames["antiquewhite"] = Colors.AntiqueWhite
+      colorNames["aqua"] = Colors.Aqua
+      colorNames["aquamarine"] = Colors.Aquamarine
+      colorNames["azure"] = Colors.Azure
+      colorNames["beige"] = Colors.Beige
+      colorNames["bisque"] = Colors.Bisque
+      colorNames["black"] = Colors.Black
+      colorNames["blanchedalmond"] = Colors.BlanchedAlmond
+      colorNames["blue"] = Colors.Blue
+      colorNames["blueviolet"] = Colors.BlueViolet
+      colorNames["brown"] = Colors.Brown
+      colorNames["burlywood"] = Colors.BurlyWood
+      colorNames["cadetblue"] = Colors.CadetBlue
+      colorNames["chartreuse"] = Colors.Chartreuse
+      colorNames["chocolate"] = Colors.Chocolate
+      colorNames["coral"] = Colors.Coral
+      colorNames["cornflowerblue"] = Colors.CornflowerBlue
+      colorNames["cornsilk"] = Colors.Cornsilk
+      colorNames["crimson"] = Colors.Crimson
+      colorNames["cyan"] = Colors.Cyan
+      colorNames["darkblue"] = Colors.DarkBlue
+      colorNames["darkcyan"] = Colors.DarkCyan
+      colorNames["darkgoldenrod"] = Colors.DarkGoldenrod
+      colorNames["darkgray"] = Colors.DarkGray
+      colorNames["darkgreen"] = Colors.DarkGreen
+      colorNames["darkgrey"] = Colors.DarkGrey
+      colorNames["darkkhaki"] = Colors.DarkKhaki
+      colorNames["darkmagenta"] = Colors.DarkMagenta
+      colorNames["darkolivegreen"] = Colors.DarkOliveGreen
+      colorNames["darkorange"] = Colors.DarkOrange
+      colorNames["darkorchid"] = Colors.DarkOrchid
+      colorNames["darkred"] = Colors.DarkRed
+      colorNames["darksalmon"] = Colors.DarkSalmon
+      colorNames["darkseagreen"] = Colors.DarkSeaGreen
+      colorNames["darkslateblue"] = Colors.DarkSlateBlue
+      colorNames["darkslategray"] = Colors.DarkSlateGray
+      colorNames["darkslategrey"] = Colors.DarkSlateGrey
+      colorNames["darkturquoise"] = Colors.DarkTurquoise
+      colorNames["darkviolet"] = Colors.DarkViolet
+      colorNames["deeppink"] = Colors.DeepPink
+      colorNames["deepskyblue"] = Colors.DeepSkyBlue
+      colorNames["dimgray"] = Colors.DimGray
+      colorNames["dimgrey"] = Colors.DimGrey
+      colorNames["dodgerblue"] = Colors.DodgerBlue
+      colorNames["firebrick"] = Colors.Firebrick
+      colorNames["floralwhite"] = Colors.FloralWhite
+      colorNames["forestgreen"] = Colors.ForestGreen
+      colorNames["fuchsia"] = Colors.Fuchsia
+      colorNames["gainsboro"] = Colors.Gainsboro
+      colorNames["ghostwhite"] = Colors.GhostWhite
+      colorNames["gold"] = Colors.Gold
+      colorNames["goldenrod"] = Colors.Goldenrod
+      colorNames["gray"] = Colors.Gray
+      colorNames["green"] = Colors.Green
+      colorNames["greenyellow"] = Colors.GreenYellow
+      colorNames["grey"] = Colors.Grey
+      colorNames["honeydew"] = Colors.Honeydew
+      colorNames["hotpink"] = Colors.HotPink
+      colorNames["indianred"] = Colors.IndianRed
+      colorNames["indigo"] = Colors.Indigo
+      colorNames["ivory"] = Colors.Ivory
+      colorNames["khaki"] = Colors.Khaki
+      colorNames["lavender"] = Colors.Lavender
+      colorNames["lavenderblush"] = Colors.LavenderBlush
+      colorNames["lawngreen"] = Colors.LawnGreen
+      colorNames["lemonchiffon"] = Colors.LemonChiffon
+      colorNames["lightblue"] = Colors.LightBlue
+      colorNames["lightcoral"] = Colors.LightCoral
+      colorNames["lightcyan"] = Colors.LightCyan
+      colorNames["lightgoldenrodyellow"] = Colors.LightGoldenrodYellow
+      colorNames["lightgray"] = Colors.LightGray
+      colorNames["lightgreen"] = Colors.LightGreen
+      colorNames["lightgrey"] = Colors.LightGrey
+      colorNames["lightpink"] = Colors.LightPink
+      colorNames["lightsalmon"] = Colors.LightSalmon
+      colorNames["lightseagreen"] = Colors.LightSeaGreen
+      colorNames["lightskyblue"] = Colors.LightSkyBlue
+      colorNames["lightslategray"] = Colors.LightSlateGray
+      colorNames["lightslategrey"] = Colors.LightSlateGrey
+      colorNames["lightsteelblue"] = Colors.LightSteelBlue
+      colorNames["lightyellow"] = Colors.LightYellow
+      colorNames["lime"] = Colors.Lime
+      colorNames["limegreen"] = Colors.LimeGreen
+      colorNames["linen"] = Colors.Linen
+      colorNames["magenta"] = Colors.Magenta
+      colorNames["maroon"] = Colors.Maroon
+      colorNames["mediumaquamarine"] = Colors.MediumAquamarine
+      colorNames["mediumblue"] = Colors.MediumBlue
+      colorNames["mediumorchid"] = Colors.MediumOrchid
+      colorNames["mediumpurple"] = Colors.MediumPurple
+      colorNames["mediumseagreen"] = Colors.MediumSeaGreen
+      colorNames["mediumslateblue"] = Colors.MediumSlateBlue
+      colorNames["mediumspringgreen"] = Colors.MediumSpringGreen
+      colorNames["mediumturquoise"] = Colors.MediumTurquoise
+      colorNames["mediumvioletred"] = Colors.MediumVioletRed
+      colorNames["midnightblue"] = Colors.MidnightBlue
+      colorNames["mintcream"] = Colors.MintCream
+      colorNames["mistyrose"] = Colors.MistyRose
+      colorNames["moccasin"] = Colors.Moccasin
+      colorNames["navajowhite"] = Colors.NavajoWhite
+      colorNames["navy"] = Colors.Navy
+      colorNames["oldlace"] = Colors.OldLace
+      colorNames["olive"] = Colors.Olive
+      colorNames["olivedrab"] = Colors.OliveDrab
+      colorNames["orange"] = Colors.Orange
+      colorNames["orangered"] = Colors.OrangeRed
+      colorNames["orchid"] = Colors.Orchid
+      colorNames["palegoldenrod"] = Colors.PaleGoldenrod
+      colorNames["palegreen"] = Colors.PaleGreen
+      colorNames["paleturquoise"] = Colors.PaleTurquoise
+      colorNames["palevioletred"] = Colors.PaleVioletRed
+      colorNames["papayawhip"] = Colors.PapayaWhip
+      colorNames["peachpuff"] = Colors.PeachPuff
+      colorNames["peru"] = Colors.Peru
+      colorNames["pink"] = Colors.Pink
+      colorNames["plum"] = Colors.Plum
+      colorNames["powderblue"] = Colors.PowderBlue
+      colorNames["purple"] = Colors.Purple
+      colorNames["rebeccapurple"] = Colors.RebeccaPurple
+      colorNames["red"] = Colors.Red
+      colorNames["rosybrown"] = Colors.RosyBrown
+      colorNames["royalblue"] = Colors.RoyalBlue
+      colorNames["saddlebrown"] = Colors.SaddleBrown
+      colorNames["salmon"] = Colors.Salmon
+      colorNames["sandybrown"] = Colors.SandyBrown
+      colorNames["seagreen"] = Colors.SeaGreen
+      colorNames["seashell"] = Colors.SeaShell
+      colorNames["sienna"] = Colors.Sienna
+      colorNames["silver"] = Colors.Silver
+      colorNames["skyblue"] = Colors.SkyBlue
+      colorNames["slateblue"] = Colors.SlateBlue
+      colorNames["slategray"] = Colors.SlateGray
+      colorNames["slategrey"] = Colors.SlateGrey
+      colorNames["snow"] = Colors.Snow
+      colorNames["springgreen"] = Colors.SpringGreen
+      colorNames["steelblue"] = Colors.SteelBlue
+      colorNames["tan"] = Colors.Tan
+      colorNames["teal"] = Colors.Teal
+      colorNames["thistle"] = Colors.Thistle
+      colorNames["tomato"] = Colors.Tomato
+      colorNames["turquoise"] = Colors.Turquoise
+      colorNames["violet"] = Colors.Violet
+      colorNames["wheat"] = Colors.Wheat
+      colorNames["white"] = Colors.White
+      colorNames["whitesmoke"] = Colors.WhiteSmoke
+      colorNames["yellow"] = Colors.Yellow
+      colorNames["yellowgreen"] = Colors.YellowGreen
+      colorNames["transparent"] = Colors.Transparent
+    }
+    string key = text.toLower()
+    if !colorNames.hasKey(key) { return Color(), false }
+    return colorNames[key], true
+  }
+
+  // moves a placed node and what it draws by dx, dy (the alignment of the children of a div, 6.2)
+  internal static fun shift(&NodeUI node, r32 dx, r32 dy) {
+    if dx == 0 && dy == 0 { return }
+    if node is Label label {
+      if label.drawn != null {
+        label.drawn.pos.x += dx
+        label.drawn.pos.y += dy
+      }
+    } else if node is Div div {
+      for k in div.kids {
+        if all.hasKey(k) { shift(all[k], dx, dy) }
+      }
+    }
+  }
+
+  // the alignments of a computed style (6.9): textAlign, textAlignV, contentAlignH, contentAlignV (Left, Top when not set)
+  internal static fun TextAlign, TextAlignV, ContentAlignH, ContentAlignV alignOf(UIStyle style) {
+    TextAlign text = TextAlign.Left
+    TextAlignV textV = TextAlignV.Top
+    ContentAlignH content = ContentAlignH.Left
+    ContentAlignV contentV = ContentAlignV.Top
+    if style.hasTextAlign { text = style.textAlign }
+    if style.hasTextAlignV { textV = style.textAlignV }
+    if style.hasContentAlignH { content = style.contentAlignH }
+    if style.hasContentAlignV { contentV = style.contentAlignV }
+    return text, textV, content, contentV
+  }
+
+  // a style with every property of from that is set written over the ones of into (6.4: the last that sets a property wins);
+  // inheritable only: only the properties that pass down the node tree (fontFace, fontSize, bold, textAlign, textAlignV, color)
+  internal static fun merge(&UIStyle into, UIStyle from, bool inheritable) {
+    if from.font >= 0 { into.font = from.font }
+    if from.fontSize > 0 { into.fontSize = from.fontSize }
+    if from.bold > 0 { into.bold = from.bold }
+    if from.hasTextAlign {
+      into.hasTextAlign = true
+      into.textAlign = from.textAlign
+    }
+    if from.hasTextAlignV {
+      into.hasTextAlignV = true
+      into.textAlignV = from.textAlignV
+    }
+    if from.hasColor {
+      into.hasColor = true
+      into.color = from.color
+    }
+    if inheritable { return }
+    if from.padTop.unit != UIUnit.None { into.padTop = from.padTop }
+    if from.padRight.unit != UIUnit.None { into.padRight = from.padRight }
+    if from.padBottom.unit != UIUnit.None { into.padBottom = from.padBottom }
+    if from.padLeft.unit != UIUnit.None { into.padLeft = from.padLeft }
+    if from.marTop.unit != UIUnit.None { into.marTop = from.marTop }
+    if from.marRight.unit != UIUnit.None { into.marRight = from.marRight }
+    if from.marBottom.unit != UIUnit.None { into.marBottom = from.marBottom }
+    if from.marLeft.unit != UIUnit.None { into.marLeft = from.marLeft }
+    if from.gap.unit != UIUnit.None { into.gap = from.gap }
+    if from.width.unit != UIUnit.None { into.width = from.width }
+    if from.height.unit != UIUnit.None { into.height = from.height }
+    if from.hasContentAlignH {
+      into.hasContentAlignH = true
+      into.contentAlignH = from.contentAlignH
+    }
+    if from.hasContentAlignV {
+      into.hasContentAlignV = true
+      into.contentAlignV = from.contentAlignV
+    }
+  }
+
+  // a style with its parent chain (6.4): the properties of the parents, then its own over them. A parent that is not there, or a loop,
+  // stops the chain (the reader warned about it)
+  internal static fun ->UIStyle collapse(string name, map<string, UIStyle> styles) {
+    UIStyle result = UIStyle(name)
+    vec<string> chain = vec<string>()
+    set<string> seen = []
+    string at = name
+    while at.len > 0 && styles.hasKey(at) && !seen.has(at) {
+      seen.add(at)
+      chain.add(at)
+      at = styles[at].base
+    }
+    for i in 0..chain.len {
+      merge(&result, styles[chain[chain.len - 1 - i]], false)
+    }
+    return result
+  }
+
+  // the style of a node (6.4): what it inherits from its parent node, then its styles in order (each with its parent chain), then its
+  // immediate values (named #<key>, last); passed is what its children inherit: without the immediate values (6.9)
+  internal static fun ->UIStyle, ->UIStyle computed(NodeUI node, map<string, UIStyle> styles, UIStyle inherited) {
+    UIStyle passed = UIStyle("")
+    merge(&passed, inherited, true)
+    UIStyle own = UIStyle("")
+    merge(&own, inherited, true)
+    for name in node.styles {
+      if !styles.hasKey(name) { continue }
+      UIStyle one = collapse(name, styles)
+      merge(&own, one, false)
+      if !name.startsWith("#") { merge(&passed, one, true) }
+    }
+    return own, passed
+  }
+
+  // the font of a computed style: the texture of the font (the default font when none is set), the font size (0: the size of the
+  // font) and the weight (1 when none is set)
+  internal static fun i32, r32, r32 fontOf(UIStyle style) {
+    i32 core = GfxNative.defaultFont
+    r32 bold = 1
+    if style.font >= 0 { core = style.font }
+    if style.bold > 0 { bold = style.bold }
+    return core, style.fontSize, bold
+  }
+
+  // the width (horizontal) or the height of a node from its computed style (6.5, 6.7), in virtual pixels; -1 when it is not set or is
+  // os (the size its content needs). av is taken as % until the layout shares the space between the children (X47)
+  internal static fun r32 lengthOf(UIStyle style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
+    UILength l = style.height
+    if horizontal { l = style.width }
+    return resolve(l, style, horizontal, viewport, parentW, parentH)
+  }
+
+  // a side of the padding or of the margin (6.5): 0 when not set (or os); % on the axis of the side
+  internal static fun r32 sideOf(UILength l, UIStyle style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
+    return Math32.max(0, resolve(l, style, horizontal, viewport, parentW, parentH))
+  }
+
+  // a length of 6.7 in virtual pixels on an axis; -1 when it is not set or is os. A % of a parent size not known yet is of the space
+  // the parent has available (parentW, parentH are that space then)
+  internal static fun r32 resolve(UILength l, UIStyle style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
+    r32 vw, r32 vh = GfxNative.viewportSize(viewport)
+    r32 own = parentH
+    if horizontal { own = parentW }
+    if l.unit == UIUnit.Pixels { return l.number }
+    if l.unit == UIUnit.ViewportWidthPercent { return l.number * vw / 100 }
+    if l.unit == UIUnit.ViewportHeightPercent { return l.number * vh / 100 }
+    if l.unit == UIUnit.AvailableSpacePercent { return l.number * own / 100 }
+    if l.unit == UIUnit.ParentSizePercent {
+      if l.axis == 'w' { return l.number * parentW / 100 }
+      if l.axis == 'h' { return l.number * parentH / 100 }
+      return l.number * own / 100
+    }
+    if l.unit == UIUnit.CharSize {
+      i32 core, r32 size, r32 bold = fontOf(style)
+      r32 w, r32 h = GfxNative.measureCore(core, "O")
+      r32 pixels = GfxNative.fontPixels(core)
+      if size > 0 && pixels > 0 { w = w * size / pixels }
+      return l.number * w
+    }
+    return -1
+  }
+}
+
+/// The kind of the value of a property of a node in a .ui file (specs-gfx-ui.md 6.9).
+public enum UIValue { String, Number, Length, Color, Bool, Font }
+
+/// The unit of a length (specs-gfx-ui.md 6.7), with its short name in a .ui file: Pixels (px, virtual pixels: the size the window is defined with), ViewportWidthPercent (vw), ViewportHeightPercent (vh), AvailableSpacePercent (av: the space the other children of the parent leave), ParentSizePercent (%, w%, h%), CharSize (O: the width of O in the font of the node), OwnSize (os: the size the content needs); None for a value without unit.
+/// How a div places its children across the stack, in the width of its contentbox (specs-gfx-ui.md 6.2, 6.7): each child on its own; Distributed acts as Left while the children are one below the other.
+public enum ContentAlignH { Left, Center, Right, Distributed }
+/// How a div places its children along the stack, in the height of its contentbox (specs-gfx-ui.md 6.2, 6.7): the children as a group; Distributed shares the free height equally between them.
+public enum ContentAlignV { Top, Center, Bottom, Distributed }
+
+public enum UIUnit { None, Pixels, ViewportWidthPercent, ViewportHeightPercent, AvailableSpacePercent, ParentSizePercent, CharSize, OwnSize }
+
+// a length of a style (6.7): its number and its unit; axis 'w' or 'h' for w% and h%, else ' '. unit None: not set
+internal struct UILength { r32 number, UIUnit unit, char axis = ' ' }
+
+/// A value of a property of a node, of any kind: its kind, its unit, and the field of its kind (number for Number and Length, text for String and Font, color, flag for Bool).
+public struct UIData { UIValue kind, UIUnit unit, r64 number, string text, Color color, bool flag }
+
+/// A property of a node class usable in a .ui file, given by its registerProperties: the kind of its value, its unit, its setter and its getter (methods of the class given as *setX and *getX, Dflat spec 13.3.2.1).
+public class UIProperty {
+  /// The kind of the value.
+  public UIValue type = UIValue.String
+  /// The unit the value takes (None: no unit).
+  public UIUnit unit = UIUnit.None
+  /// Sets the property of a node of the class from a value.
+  public fun(&NodeUI, UIData) setter
+  /// Gives the property of a node of the class as a value.
+  public UIData(NodeUI) getter
+}
+
+/// A node of a UI viewport (specs-gfx-ui.md 6.9), made from a .ui text. NodeUI is Registrable: every class that implements it is a node type of the .ui files, with its name. The tree is navigated with getChild and getParent.
+public trait NodeUI : Registrable {
+  /// The id given with the id attribute in the .ui text; empty when it has none. Unique in its viewport.
+  public readonly string id
+  /// The type of the node: its registered name (the name of its class, with its namespace when the .ui text gives it).
+  public readonly string type
+  internal u64 key
+  internal u64 up                       // the key of the parent; 0 for a node of the top level
+  internal vec<u64> kids
+  internal map<string, string> attributes
+  internal vec<string> styles
+
+  NodeUI() {
+    key = UINodes.newKey()
+    kids = vec<u64>()
+    attributes = map<string, string>()
+    styles = vec<string>()
+  }
+
+  /// The properties of the class usable in a .ui file, by name; called once by the registry.
+  static fun map<string, UIProperty> registerProperties()
+  /// The events the class can process; called once by the registry (not used yet).
+  static fun vec<string> registerEvents()
+
+  /// The number of the direct children of this node.
+  public uns childCount { R: { return kids.len } }
+  /// The direct child at index (0 is the first, in the order of the .ui text), lent read/write; null when index is out of range.
+  public fun &NodeUI getChild(uns index) {
+    return UINodes.childAt(kids, index)
+  }
+  /// The direct child with this id, lent read/write; null when no direct child has it.
+  public fun &NodeUI getChild(string id) {
+    return UINodes.childWithId(kids, id)
+  }
+  /// The parent of this node, lent read/write; null for a node of the top level of its viewport.
+  public fun &NodeUI getParent() {
+    if up == 0 || !UINodes.all.hasKey(up) { return null }
+    return UINodes.all[up]
+  }
+
+  // the reader gives the id and the type
+  internal fun named(string id, string type) {
+    this.id = id
+    this.type = type
+  }
+}
+
+/// The div node of a .ui text: it holds its children; for now it places them one below the other (specs-gfx-ui.md 6.9).
+public class Div : NodeUI {
+  /// No properties yet.
+  public static fun map<string, UIProperty> registerProperties() {
+    return map<string, UIProperty>()
+  }
+  /// No events yet.
+  public static fun vec<string> registerEvents() {
+    return vec<string>()
+  }
+
+  // its width and height are its borderbox (6.5): the padding is inside it, the margin outside; the children go in its contentbox,
+  // one below the other with the gap between them, then moved by contentAlignH (each child on its own) and contentAlignV (the group,
+  // 6.2). Without a width (or os) the children are given the space the parent has available and the div is as wide as its widest
+  // child; without a height it is as tall as its children. Gives its marginbox
+  internal fun r32, r32 place(u64 viewport, map<string, UIStyle> styles, UIStyle inherited, r32 x, r32 y, r32 parentW, r32 parentH) {
+    UIStyle own, UIStyle passed = UINodes.computed(this, styles, inherited)
+    r32 w = UINodes.lengthOf(own, true, viewport, parentW, parentH)
+    r32 h = UINodes.lengthOf(own, false, viewport, parentW, parentH)
+    r32 pt = UINodes.sideOf(own.padTop, own, false, viewport, parentW, parentH)
+    r32 pr = UINodes.sideOf(own.padRight, own, true, viewport, parentW, parentH)
+    r32 pb = UINodes.sideOf(own.padBottom, own, false, viewport, parentW, parentH)
+    r32 pl = UINodes.sideOf(own.padLeft, own, true, viewport, parentW, parentH)
+    r32 mt = UINodes.sideOf(own.marTop, own, false, viewport, parentW, parentH)
+    r32 mr = UINodes.sideOf(own.marRight, own, true, viewport, parentW, parentH)
+    r32 mb = UINodes.sideOf(own.marBottom, own, false, viewport, parentW, parentH)
+    r32 ml = UINodes.sideOf(own.marLeft, own, true, viewport, parentW, parentH)
+    TextAlign ta, TextAlignV tv, ContentAlignH alignH, ContentAlignV alignV = UINodes.alignOf(own)
+    r32 innerW = Math32.max(0, parentW - ml - mr - pl - pr)
+    r32 innerH = Math32.max(0, parentH - mt - mb - pt - pb)
+    if w >= 0 { innerW = Math32.max(0, w - pl - pr) }
+    if h >= 0 { innerH = Math32.max(0, h - pt - pb) }
+    r32 gap = UINodes.sideOf(own.gap, own, false, viewport, innerW, innerH)
+    r32 cx = x + ml + pl
+    r32 cy = y + mt + pt
+    vec<u64> placed = vec<u64>()
+    vec<r32> widths = vec<r32>()
+    r32 used = 0
+    r32 widest = 0
+    for k in kids {
+      if !UINodes.all.hasKey(k) { continue }
+      if placed.len > 0 { used += gap }
+      r32 cw, r32 ch = UINodes.place(UINodes.all[k], viewport, styles, passed, cx, cy + used, innerW, innerH)
+      placed.add(k)
+      widths.add(cw)
+      used += ch
+      if cw > widest { widest = cw }
+    }
+    r32 contentW = widest
+    r32 contentH = used
+    if w >= 0 { contentW = innerW }
+    if h >= 0 { contentH = innerH }
+    r32 free = contentH - used          // below 0: the group goes over the height
+    r32 start = 0
+    r32 between = 0
+    if alignV == ContentAlignV.Center { start = free / 2 }
+    else if alignV == ContentAlignV.Bottom { start = free }
+    else if alignV == ContentAlignV.Distributed && free > 0 {
+      if placed.len == 1 { start = free / 2 } else { between = free / (r32)(placed.len - 1) }
+    }
+    for i in 0..placed.len {
+      r32 dx = 0
+      if alignH == ContentAlignH.Center { dx = (contentW - widths[i]) / 2 }
+      else if alignH == ContentAlignH.Right { dx = contentW - widths[i] }
+      UINodes.shift(UINodes.all[placed[i]], dx, start + between * (r32)i)
+    }
+    r32 borderW = contentW + pl + pr
+    r32 borderH = contentH + pt + pb
+    if w >= 0 { borderW = w }
+    if h >= 0 { borderH = h }
+    return borderW + ml + mr, borderH + mt + mb
+  }
+}
+
+/// The label node of a .ui text: a text drawn with a gfx.2d Label, in the font size of its styles (specs-gfx-ui.md 6.9).
+public class Label : NodeUI {
+  internal gfx.g2d.Label drawn = null   // ends with the node
+  /// The text of the label (the text attribute).
+  public string text = ""
+
+  /// Sets the text from a value of kind String.
+  public fun setText(UIData value) {
+    text = value.text
+  }
+  /// The text as a value of kind String.
+  unrestricted fun UIData getText() {
+    return UIData(kind: UIValue.String, text: text)
+  }
+
+  /// The property text (a String).
+  public static fun map<string, UIProperty> registerProperties() {
+    map<string, UIProperty> all = map<string, UIProperty>()
+    UIProperty p = UIProperty()
+    p.type = UIValue.String
+    p.setter = *setText
+    p.getter = *getText
+    all["text"] = ->p
+    return all
+  }
+  /// No events yet.
+  public static fun vec<string> registerEvents() {
+    return vec<string>()
+  }
+
+  // each property is the one of the last style that sets it (6.9); the font is drawn at the size asked from its SDF atlas (2.7), in its
+  // color (the tint of the gfx.2d Label, white when none is set). Its width and height are its borderbox (6.5): the text wraps, is
+  // aligned and placed in the contentbox, inside the padding; without them (or with os) the size the text needs, with the padding.
+  // Gives its marginbox
+  internal fun r32, r32 place(u64 viewport, map<string, UIStyle> styles, UIStyle inherited, r32 x, r32 y, r32 parentW, r32 parentH) {
+    UIStyle own, UIStyle passed = UINodes.computed(this, styles, inherited)
+    i32 core, r32 size, r32 bold = UINodes.fontOf(own)
+    r32 w = UINodes.lengthOf(own, true, viewport, parentW, parentH)
+    r32 h = UINodes.lengthOf(own, false, viewport, parentW, parentH)
+    r32 pt = UINodes.sideOf(own.padTop, own, false, viewport, parentW, parentH)
+    r32 pr = UINodes.sideOf(own.padRight, own, true, viewport, parentW, parentH)
+    r32 pb = UINodes.sideOf(own.padBottom, own, false, viewport, parentW, parentH)
+    r32 pl = UINodes.sideOf(own.padLeft, own, true, viewport, parentW, parentH)
+    r32 mt = UINodes.sideOf(own.marTop, own, false, viewport, parentW, parentH)
+    r32 mr = UINodes.sideOf(own.marRight, own, true, viewport, parentW, parentH)
+    r32 mb = UINodes.sideOf(own.marBottom, own, false, viewport, parentW, parentH)
+    r32 ml = UINodes.sideOf(own.marLeft, own, true, viewport, parentW, parentH)
+    drawn = gfx.g2d.Label(GfxNative.newLabelOn(viewport, 0, core, text))
+    drawn.pos = (x + ml + pl, y + mt + pt)
+    drawn.fontSize = size
+    drawn.bold = bold
+    if own.hasColor { drawn.tint = own.color }
+    TextAlign alignH, TextAlignV alignV, ContentAlignH ch, ContentAlignV cv = UINodes.alignOf(own)
+    drawn.align = alignH
+    drawn.alignV = alignV
+    if w > 0 { drawn.width = Math32.max(1, w - pl - pr) }
+    if h > 0 { drawn.height = Math32.max(1, h - pt - pb) }
+    r32 borderW = drawn.size.width + pl + pr
+    r32 borderH = drawn.size.height + pt + pb
+    if w >= 0 { borderW = w }
+    if h >= 0 { borderH = h }
+    return borderW + ml + mr, borderH + mt + mb
+  }
+}
+
+/// A .ui page in the program: UIPage page = embed "page.ui" (Dflat spec 16.3 calls this constructor with the bytes of the file). Only a container of the text: it is read at each ViewportUI.setDOM (specs-gfx-ui.md 6.9).
+public class UIPage {
+  internal arr<byte> text
+  /// The page made of the bytes of a .ui text (UTF-8); usually written UIPage page = embed "page.ui".
+  public UIPage(arr<byte> bytes) {
+    text = bytes!
+  }
+}
+
+/// Silent exception raised by ViewportUI.setDOM when the .ui text has a warning (a value ignored...): the page is loaded; the message is the first warning, with its line.
+public class UIWarningException : Exception, SilentException { }
+
+// a style of a <styles> block (6.4): its name and the properties built so far (0: not set)
+internal class UIStyle(string name) {
+  internal string name
+  internal r32 fontSize = 0
+  internal r32 bold = 0                  // 0: not set
+  internal i32 font = -1                 // fontFace: the texture of the font; -1: not set
+  internal UILength width = UILength(number: 0, unit: UIUnit.None)    // the borderbox (6.5); unit None: not set
+  internal UILength height = UILength(number: 0, unit: UIUnit.None)
+  internal bool hasColor                 // color (6.9), inherited
+  internal Color color
+  internal UILength padTop = UILength(number: 0, unit: UIUnit.None)      // padding and margin (6.5), each side; unit None: not set
+  internal UILength padRight = UILength(number: 0, unit: UIUnit.None)
+  internal UILength padBottom = UILength(number: 0, unit: UIUnit.None)
+  internal UILength padLeft = UILength(number: 0, unit: UIUnit.None)
+  internal UILength marTop = UILength(number: 0, unit: UIUnit.None)
+  internal UILength marRight = UILength(number: 0, unit: UIUnit.None)
+  internal UILength marBottom = UILength(number: 0, unit: UIUnit.None)
+  internal UILength marLeft = UILength(number: 0, unit: UIUnit.None)
+  internal UILength gap = UILength(number: 0, unit: UIUnit.None)         // gap (6.9), on a div
+  internal string base = ""              // the parent style (6.4), lower case; "" for none
+  internal u32 line                      // where it is written, for the warnings of its parent
+  internal bool hasTextAlign             // the alignments (6.9): set when the has flag is
+  internal TextAlign textAlign
+  internal bool hasTextAlignV
+  internal TextAlignV textAlignV
+  internal bool hasContentAlignH
+  internal ContentAlignH contentAlignH
+  internal bool hasContentAlignV
+  internal ContentAlignV contentAlignV
+}
+
+// the reader of a .ui text in the XAML syntax (6.9): nodes <type attribute=value ...> children </type> or <type .../>, values quoted
+// as Dflat strings or unquoted when they have no spaces or reserved characters, // and /* */ comments, a <styles> block. The labels
+// are made in the viewport while it reads; an error raises GfxException with the line
+internal class UIReader {
+  vec<char> text
+  uns at = 0
+  u32 line = 1
+  internal string firstWarning = ""      // the first warning of the text, with its line (UIWarningException)
+  internal map<u64, NodeUI> made = map<u64, NodeUI>()   // the nodes read, by key: they join UINodes when the whole text is read
+  internal set<string> ids = []          // the ids given so far: one node per id (6.9)
+  internal map<string, UIStyle> locals = map<string, UIStyle>()   // the immediate styles of the nodes, named #<key> (6.9)
+
+  // the parents of the styles (6.4): a parent that no style has, or a loop of parents, is a warning with the line of the style
+  internal fun checkParents(map<string, UIStyle> styles) {
+    for (name, style) in styles {
+      if style.base.len == 0 { continue }
+      if !styles.hasKey(style.base) {
+        warnAt(style.line, $"the style {name} has the parent {style.base}, which is not defined: it keeps its own values")
+        continue
+      }
+      set<string> seen = [name]
+      string at = style.base
+      while at.len > 0 && styles.hasKey(at) {
+        if seen.has(at) {
+          warnAt(style.line, $"the parents of the style {name} make a loop: the chain stops where it repeats")
+          break
+        }
+        seen.add(at)
+        at = styles[at].base
+      }
+    }
+  }
+
+  // the style properties built so far (6.9), lower case: an attribute with one of these names is an immediate style value
+  internal static fun bool isStyleProperty(string name) {
+    string key = name.toLower()
+    return key == "fontsize" || key == "fontface" || key == "bold" || key == "width" || key == "height" || key == "textalign" ||
+      key == "textalignv" || key == "contentalignh" || key == "contentalignv" || key == "color" || key == "padding" || key == "margin" ||
+      key == "paddingtop" || key == "paddingright" || key == "paddingbottom" || key == "paddingleft" || key == "margintop" ||
+      key == "marginright" || key == "marginbottom" || key == "marginleft" || key == "gap"
+  }
+
+  internal UIReader(->vec<char> chars) {
+    text = ->chars
+  }
+
+  fun warn(string message) {
+    warnAt(line, message)
+  }
+  fun warnAt(u32 at, string message) {
+    if firstWarning.len == 0 { firstWarning = $"ui line {at}: {message}" }
+  }
+
+  internal fun bool done() { return at >= text.len }
+  fun char peekAt(uns n) {
+    if at + n < text.len { return text[at + n] }
+    return '\0'
+  }
+  fun char peek() { return peekAt(0) }
+  fun advance() {
+    if at < text.len {
+      if text[at] == '\n' { line++ }
+      at++
+    }
+  }
+  fun fail(string message) {
+    throw GfxException($"ui line {line}: {message}")
+  }
+
+  static fun bool isBlank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' }
+  static fun bool isNameChar(char c) {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.'
+  }
+
+  // spaces, line ends and comments
+  internal fun skipBlank() {
+    while !done() {
+      char c = peek()
+      if isBlank(c) {
+        advance()
+      } else if c == '/' && peekAt(1) == '/' {
+        while !done() && peek() != '\n' { advance() }
+      } else if c == '/' && peekAt(1) == '*' {
+        u32 start = line
+        advance()
+        advance()
+        while !done() && !(peek() == '*' && peekAt(1) == '/') { advance() }
+        if done() { throw GfxException($"ui line {start}: a /* comment is not closed") }
+        advance()
+        advance()
+      } else {
+        return
+      }
+    }
+  }
+
+  fun expect(char c, string what) {
+    if peek() != c { fail($"expected {what}") }
+    advance()
+  }
+
+  fun ->string name() {
+    string s = ""
+    while !done() && isNameChar(peek()) {
+      s += peek()
+      advance()
+    }
+    return s
+  }
+
+  static fun u32 digitOf(char c) {
+    if c >= '0' && c <= '9' { return (u32)c - 48 }
+    if c >= 'a' && c <= 'f' { return (u32)c - 87 }
+    if c >= 'A' && c <= 'F' { return (u32)c - 55 }
+    return 99
+  }
+
+  // \u{1F600} (hex) or \#{123} (decimal), after the u or the #
+  fun char codePoint(u32 radix) {
+    expect('{', "{ after \\u or \\#")
+    u32 value = 0
+    u32 digits = 0
+    while !done() && peek() != '}' {
+      u32 d = digitOf(peek())
+      if d >= radix { fail("a wrong digit in a code point escape") }
+      value = value * radix + d
+      digits++
+      advance()
+    }
+    expect('}', "} at the end of a code point escape")
+    if digits == 0 || value > 0x10FFFFu { fail("a wrong code point escape") }
+    return (char)value
+  }
+
+  // a value: a quoted Dflat string (the escapes \n \r \t \\ \' \" \0 \u{hex} \#{decimal}, Dflat spec 1), or the characters up to a
+  // space, a line end, >, /> or a reserved character
+  fun ->string value() {
+    string s = ""
+    if peek() == '"' {
+      u32 start = line
+      advance()
+      while true {
+        if done() { throw GfxException($"ui line {start}: a quoted value is not closed") }
+        char c = peek()
+        if c == '"' {
+          advance()
+          return s
+        }
+        if c == '\\' {
+          advance()
+          char e = peek()
+          advance()
+          if e == 'n' { s += '\n' }
+          else if e == 'r' { s += '\r' }
+          else if e == 't' { s += '\t' }
+          else if e == '0' { s += '\0' }
+          else if e == '\\' || e == '"' || e == '\'' { s += e }
+          else if e == 'u' { s += codePoint(16) }
+          else if e == '#' { s += codePoint(10) }
+          else { fail($"unknown escape \\{e}") }
+        } else {
+          s += c
+          advance()
+        }
+      }
+    }
+    while !done() {
+      char c = peek()
+      if isBlank(c) || c == '>' || c == '<' || c == '=' || c == '"' || c == '/' && peekAt(1) == '>' { break }
+      s += c
+      advance()
+    }
+    if s.len == 0 { fail("expected a value after =") }
+    return s
+  }
+
+  // <styles> is next (the reader stays where it is)
+  internal fun bool atStyles() {
+    if peek() != '<' { return false }
+    uns saved = at
+    u32 savedLine = line
+    advance()
+    string word = name()
+    at = saved
+    line = savedLine
+    return word.toLower() == "styles"
+  }
+
+  // <styles> name { ... } ... </styles>: the names of the styles; what is inside the braces is not read yet (no style properties)
+  internal fun styleBlock(&map<string, UIStyle> styles) {
+    advance()
+    name()
+    skipBlank()
+    expect('>', "> after <styles")
+    while true {
+      skipBlank()
+      if done() { fail("<styles> is not closed") }
+      if peek() == '<' && peekAt(1) == '/' {
+        advance()
+        advance()
+        if name().toLower() != "styles" { fail("expected </styles>") }
+        skipBlank()
+        expect('>', "> after </styles")
+        return
+      }
+      string styleName = name()
+      if styleName.len == 0 { fail($"expected the name of a style, not '{peek()}'") }
+      u32 styleLine = line
+      skipBlank()
+      string parentName = ""
+      if peek() == ':' {                  // title : base { }: the parent style (6.4), one only
+        advance()
+        skipBlank()
+        parentName = name()
+        if parentName.len == 0 { fail($"expected the name of the parent style of {styleName}") }
+        skipBlank()
+      }
+      expect('{', "{ after the style " + styleName)
+      UIStyle style = UIStyle(styleName)
+      style.base = parentName.toLower()
+      style.line = styleLine
+      while true {
+        skipBlank()
+        if done() { fail($"the style {styleName} is not closed") }
+        if peek() == '}' {
+          advance()
+          break
+        }
+        if peek() == ';' {
+          advance()
+          continue
+        }
+        string property = name()
+        if property.len == 0 { fail("expected a property or } in the style " + styleName + $", found '{peek()}'") }
+        skipBlank()
+        expect(':', $": after {property}")
+        skipBlank()
+        string raw = ""
+        if peek() == '"' {
+          raw = value()
+        } else {
+          while !done() && peek() != ';' && peek() != '}' && peek() != '\n' {
+            raw += peek()
+            advance()
+          }
+        }
+        setProperty(style, property, raw.trim())
+      }
+      styles[styleName.toLower()] = ->style
+    }
+  }
+
+  // property: value of a style (6.7); what is not understood is ignored with a warning (6.9)
+  fun setProperty(&UIStyle style, string property, string raw) {
+    string key = property.toLower()
+    if key == "fontsize" {
+      r32 number, string unit, bool ok = numberAndUnit(raw)
+      if !ok { warn($"fontSize: '{raw}' is not a number with a unit (write 24px)") }
+      else if unit.len == 0 { warn($"fontSize: {raw} has no unit (write {raw}px)") }
+      else if unit.toLower() != "px" { warn($"fontSize: unknown unit '{unit}' (built so far: px)") }
+      else if number < 1 || number > 1024 { warn($"fontSize: {raw} is out of 1 to 1024 px") }
+      else { style.fontSize = number }
+      return
+    }
+    if key == "bold" {
+      r32 number, string unit, bool ok = numberAndUnit(raw)
+      if !ok { warn($"bold: '{raw}' is not a number") }
+      else if unit.len > 0 { warn($"bold: {raw} takes no unit") }
+      else if number < 0.1 || number > 3 { warn($"bold: {raw} is out of 0.1 to 3") }
+      else { style.bold = number }
+      return
+    }
+    if key == "fontface" {
+      string name = raw
+      if name.len >= 2 && name.startsWith("\"") && name.endsWith("\"") { name = name.substr(1, name.len - 2) }
+      i32 core = GfxNative.fontNamed(name)
+      if core < 0 { warn($"fontFace: no font is named '{name}': the default font is used") }
+      else { style.font = core }
+      return
+    }
+    if key == "width" || key == "height" {
+      UILength l, string problem = lengthFrom(raw)
+      if problem.len > 0 { warn($"{property}: {problem}") }
+      else if key == "width" { style.width = l }
+      else { style.height = l }
+      return
+    }
+    if key == "color" {
+      Color c, bool ok = UINodes.colorOf(raw)
+      if !ok { warn($"color: '{raw}' is not a color (a name as white or AliceBlue, or #RGB, #RRGGBB, #RRGGBBAA)") }
+      else {
+        style.color = c
+        style.hasColor = true
+      }
+      return
+    }
+    if key == "padding" || key == "margin" {
+      vec<UILength> sides = vec<UILength>()
+      for part in raw.trim().split(" ") {
+        if part.trim().len == 0 { continue }
+        UILength l, string problem = lengthFrom(part)
+        if problem.len > 0 {
+          warn($"{property}: {problem}")
+          return
+        }
+        sides.add(l)
+      }
+      if sides.len != 1 && sides.len != 2 && sides.len != 4 {
+        warn($"{property}: '{raw}' gives {sides.len} values: write 1 (all the sides), 2 (top and bottom, left and right) or 4 (top, right, bottom, left)")
+        return
+      }
+      UILength top = sides[0]
+      UILength right = sides[0]
+      UILength bottom = sides[0]
+      UILength left = sides[0]
+      if sides.len == 2 {
+        right = sides[1]
+        left = sides[1]
+      } else if sides.len == 4 {
+        right = sides[1]
+        bottom = sides[2]
+        left = sides[3]
+      }
+      if key == "padding" {
+        style.padTop = top
+        style.padRight = right
+        style.padBottom = bottom
+        style.padLeft = left
+      } else {
+        style.marTop = top
+        style.marRight = right
+        style.marBottom = bottom
+        style.marLeft = left
+      }
+      return
+    }
+    if key == "paddingtop" || key == "paddingright" || key == "paddingbottom" || key == "paddingleft" || key == "margintop" ||
+      key == "marginright" || key == "marginbottom" || key == "marginleft" || key == "gap" {
+      UILength l, string problem = lengthFrom(raw)
+      if problem.len > 0 {
+        warn($"{property}: {problem}")
+        return
+      }
+      if key == "paddingtop" { style.padTop = l }
+      else if key == "paddingright" { style.padRight = l }
+      else if key == "paddingbottom" { style.padBottom = l }
+      else if key == "paddingleft" { style.padLeft = l }
+      else if key == "margintop" { style.marTop = l }
+      else if key == "marginright" { style.marRight = l }
+      else if key == "marginbottom" { style.marBottom = l }
+      else if key == "marginleft" { style.marLeft = l }
+      else { style.gap = l }
+      return
+    }
+    string word = raw.trim().toLower()
+    if key == "textalign" {
+      if word == "left" { style.textAlign = TextAlign.Left }
+      else if word == "center" { style.textAlign = TextAlign.Center }
+      else if word == "right" { style.textAlign = TextAlign.Right }
+      else if word == "justify" { style.textAlign = TextAlign.Justify }
+      else {
+        warn($"textAlign: unknown value '{raw}' (Left, Center, Right, Justify)")
+        return
+      }
+      style.hasTextAlign = true
+      return
+    }
+    if key == "textalignv" {
+      if word == "top" { style.textAlignV = TextAlignV.Top }
+      else if word == "center" { style.textAlignV = TextAlignV.Center }
+      else if word == "bottom" { style.textAlignV = TextAlignV.Bottom }
+      else {
+        warn($"textAlignV: unknown value '{raw}' (Top, Center, Bottom)")
+        return
+      }
+      style.hasTextAlignV = true
+      return
+    }
+    if key == "contentalignh" {
+      if word == "left" { style.contentAlignH = ContentAlignH.Left }
+      else if word == "center" { style.contentAlignH = ContentAlignH.Center }
+      else if word == "right" { style.contentAlignH = ContentAlignH.Right }
+      else if word == "distributed" { style.contentAlignH = ContentAlignH.Distributed }
+      else {
+        warn($"contentAlignH: unknown value '{raw}' (Left, Center, Right, Distributed)")
+        return
+      }
+      style.hasContentAlignH = true
+      return
+    }
+    if key == "contentalignv" {
+      if word == "top" { style.contentAlignV = ContentAlignV.Top }
+      else if word == "center" { style.contentAlignV = ContentAlignV.Center }
+      else if word == "bottom" { style.contentAlignV = ContentAlignV.Bottom }
+      else if word == "distributed" { style.contentAlignV = ContentAlignV.Distributed }
+      else {
+        warn($"contentAlignV: unknown value '{raw}' (Top, Center, Bottom, Distributed)")
+        return
+      }
+      style.hasContentAlignV = true
+      return
+    }
+    warn($"unknown style property '{property}' (built so far: fontSize, fontFace, bold, color, width, height, padding, margin, gap, textAlign, textAlignV, contentAlignH, contentAlignV)")
+  }
+
+  // a length of 6.7: a number and its unit (px vw vh av % w% h% O), or os alone; the problem, when there is one, for the warning
+  static fun UILength, ->string lengthFrom(string raw) {
+    UILength l = UILength(number: 0, unit: UIUnit.None)
+    if raw.trim().toLower() == "os" {
+      l.unit = UIUnit.OwnSize
+      return l, ""
+    }
+    if raw.trim().startsWith("-") { return l, $"{raw} is below 0" }
+    r32 number, string unit, bool ok = numberAndUnit(raw)
+    if !ok { return l, $"'{raw}' is not a number with a unit (write 50%, 200px, os...)" }
+    if unit.len == 0 { return l, $"{raw} has no unit (px vw vh av % w% h% O, or os)" }
+    l.number = number
+    if unit == "O" { l.unit = UIUnit.CharSize }
+    else if unit.toLower() == "px" { l.unit = UIUnit.Pixels }
+    else if unit.toLower() == "vw" { l.unit = UIUnit.ViewportWidthPercent }
+    else if unit.toLower() == "vh" { l.unit = UIUnit.ViewportHeightPercent }
+    else if unit.toLower() == "av" { l.unit = UIUnit.AvailableSpacePercent }
+    else if unit == "%" { l.unit = UIUnit.ParentSizePercent }
+    else if unit.toLower() == "w%" {
+      l.unit = UIUnit.ParentSizePercent
+      l.axis = 'w'
+    } else if unit.toLower() == "h%" {
+      l.unit = UIUnit.ParentSizePercent
+      l.axis = 'h'
+    } else { return l, $"unknown unit '{unit}' (px vw vh av % w% h% O, or os)" }
+    return l, ""
+  }
+
+  // "24px", "32 px", "1.5 px": the number, then the unit as written (O is a unit, o is not, 6.7) after optional spaces; ok false when
+  // there is no number
+  static fun r32, string, bool numberAndUnit(string raw) {
+    r64 whole = 0
+    r64 fraction = 0
+    r64 scale = 1
+    bool digits = false
+    bool dot = false
+    uns i = 0
+    vec<char> chars = vec<char>()
+    for c in raw { chars.add(c) }
+    while i < chars.len {
+      char c = chars[i]
+      if c >= '0' && c <= '9' {
+        digits = true
+        if dot {
+          scale = scale / 10
+          fraction += (r64)((u32)c - 48) * scale
+        } else {
+          whole = whole * 10 + (r64)((u32)c - 48)
+        }
+      } else if c == '.' && !dot {
+        dot = true
+      } else {
+        break
+      }
+      i++
+    }
+    if !digits { return 0, "", false }
+    string unit = ""
+    while i < chars.len {
+      if !isBlank(chars[i]) { unit += chars[i] }
+      i++
+    }
+    return (r32)(whole + fraction), unit.trim(), true
+  }
+
+  // an attribute of a node goes to the setter of the property of its class with that name (6.9): the value is read as the kind and
+  // the unit of the property; what does not fit is ignored with a warning
+  fun setAttribute(&NodeUI node, map<string, UIProperty> properties, string attribute, string raw, string tag) {
+    for (key, property) in properties {
+      if key.toLower() == attribute {
+        UIData data = UIData(kind: property.type, unit: property.unit)
+        if property.type == UIValue.String || property.type == UIValue.Font {
+          data.text = raw
+        } else if property.type == UIValue.Bool {
+          string word = raw.toLower()
+          if word != "true" && word != "false" {
+            warn($"{attribute}: '{raw}' is not true or false")
+            return
+          }
+          data.flag = word == "true"
+        } else if property.type == UIValue.Number || property.type == UIValue.Length {
+          r32 number, string unit, bool ok = numberAndUnit(raw)
+          if !ok {
+            warn($"{attribute}: '{raw}' is not a number")
+            return
+          }
+          if property.unit == UIUnit.Pixels && unit.toLower() != "px" {
+            if unit.len == 0 { warn($"{attribute}: {raw} has no unit (write {raw}px)") } else { warn($"{attribute}: unknown unit '{unit}' (built so far: px)") }
+            return
+          }
+          if property.unit == UIUnit.None && unit.len > 0 {
+            warn($"{attribute}: {raw} takes no unit")
+            return
+          }
+          data.number = (r64)number
+        } else {
+          warn($"{attribute}: a value of kind {property.type} is not read yet")
+          return
+        }
+        property.setter(node, data)
+        return
+      }
+    }
+    warn($"unknown attribute '{attribute}' of <{tag}>")
+  }
+
+  // <type attribute=value ...> children </type> or <type .../>: the node goes into made, under parent (0: the top level); gives its key.
+  // The type is the name of a class of NodeUI (NodeUIRegistry, ignoring case), with its namespace when two classes have it
+  internal fun u64 element(u64 parent) {
+    if peek() == '*' { fail("the * syntax is not built yet: write the file in XAML") }
+    if peek() != '<' { fail($"text between the nodes is not allowed in XAML (write text=\"...\"), found '{peek()}'") }
+    u32 opened = line
+    advance()
+    string type = name()
+    if type.len == 0 { fail("expected the type of a node after <") }
+    i64 index = NodeUIRegistry.find(type)
+    if index < 0 { fail($"unknown node type '{type}': no class of NodeUI has this name (or two have it: write its namespace)") }
+    map<string, string> attributes = map<string, string>()
+    vec<string> written = vec<string>()   // the attributes in the order of the text: the first warning is the first one met
+    vec<string> styleNames = vec<string>()
+    string id = ""
+    bool closed = false
+    while true {
+      skipBlank()
+      if done() { throw GfxException($"ui line {opened}: <{type}> is not closed") }
+      if peek() == '/' && peekAt(1) == '>' {
+        advance()
+        advance()
+        closed = true
+        break
+      }
+      if peek() == '>' {
+        advance()
+        break
+      }
+      string attribute = name().toLower()
+      if attribute.len == 0 { fail($"expected an attribute or > in <{type}>, found '{peek()}'") }
+      skipBlank()
+      expect('=', $"= after {attribute}")
+      skipBlank()
+      string v = value()
+      if attribute == "style" {
+        for part in v.split(",") {
+          string styleName = part.trim().toLower()
+          if styleName.len > 0 { styleNames.add(styleName) }
+        }
+      } else if attribute == "id" {
+        if ids.has(v) {
+          warn($"the id '{v}' is already used: this <{type}> has no id")
+        } else {
+          id = v
+          ids.add(v)
+        }
+      } else {
+        if !attributes.hasKey(attribute) { written.add(attribute) }
+        attributes[attribute] = v
+      }
+    }
+    NodeUI node = NodeUIRegistry.create(type)
+    string registered = NodeUIRegistry.nameAt((uns)index)
+    if type.contains(".") { registered = NodeUIRegistry.namespaceAt((uns)index) + "." + registered }
+    node.named(id, registered)
+    map<string, UIProperty> properties = NodeUIRegistry.registerProperties((uns)index)
+    // an attribute is a property of the class or a style property (6.9): the style properties make the immediate style of the node,
+    // an unnamed style applied after its named ones; written twice, the last value (attributes keeps it)
+    UIStyle local = UIStyle("")
+    bool hasLocal = false
+    for attribute in written {
+      if isStyleProperty(attribute) {
+        setProperty(&local, attribute, attributes[attribute])
+        hasLocal = true
+      } else {
+        setAttribute(&node, properties, attribute, attributes[attribute], type)
+      }
+    }
+    if hasLocal {
+      string localName = $"#{node.key}"   // no style of a <styles> block has a # in its name
+      local.name = localName
+      locals[localName] = ->local
+      styleNames.add(localName)
+    }
+    node.up = parent
+    node.attributes = ->attributes
+    node.styles = ->styleNames
+    u64 key = node.key
+    if !closed {
+      while true {
+        skipBlank()
+        if done() { throw GfxException($"ui line {opened}: <{type}> is not closed") }
+        if peek() == '<' && peekAt(1) == '/' {
+          advance()
+          advance()
+          string closing = name()
+          if closing.toLower() != type.toLower() { fail($"expected </{type}>, found </{closing}>") }
+          skipBlank()
+          expect('>', $"> after </{type}")
+          break
+        }
+        node.kids.add(element(key))
+      }
+    }
+    made[key] = ->node
+    return key
+  }
+}
+
+// a .ui text is UTF-8 (a BOM at the start is skipped); a zero byte ends it (a string given with toCStr())
+fun ->vec<char> decodeUtf8(arr<byte> bytes) {
+  vec<char> out = vec<char>()
+  uns i = 0
+  if bytes.len >= 3 && bytes[0] == 0xEFu && bytes[1] == 0xBBu && bytes[2] == 0xBFu { i = 3 }
+  while i < bytes.len {
+    u32 b = (u32)bytes[i]
+    if b == 0 { break }
+    u32 cp = 0xFFFDu
+    uns n = 1
+    if b < 0x80u {
+      cp = b
+    } else if b >= 0xF0u {
+      cp = (u32)(b & 0x07u)
+      n = 4
+    } else if b >= 0xE0u {
+      cp = (u32)(b & 0x0Fu)
+      n = 3
+    } else if b >= 0xC0u {
+      cp = (u32)(b & 0x1Fu)
+      n = 2
+    }
+    for k in 1..n {
+      if i + k < bytes.len { cp = (u32)((cp << 6) | ((u32)bytes[i + k] & 0x3Fu)) }
+    }
+    out.add((char)cp)
+    i += n
+  }
+  return out
+}
+
+// ---------------------------------------------------------------- the UI viewport (specs-gfx-core.md 2.4, specs-gfx-ui.md 6)
+
+/// A viewport whose nodes come from a .ui text (specs-gfx-ui.md 6.9); made by Window.createViewportUI().
+public class ViewportUI {
+  internal u64 id
+  vec<u64> top = vec<u64>()                  // the keys of the nodes of the top level, in the order of the text
+  set<string> ids = []                       // the ids of the nodes of the page: one node per id (6.9)
+  map<string, UIStyle> styles = map<string, UIStyle>()
+
+  atrium ViewportUI(u64 viewport) {
+    id = viewport
+  }
+
+  /// True if this viewport or its owning Window has been closed.
+  public bool closed { R: { return GfxNative.viewportClosed(id) } }
+  /// Draw order inside its window: a higher value is drawn in front; equal values keep the creation order (the last created in front). Default 0.
+  public i32 zindex {
+    R: { return GfxNative.viewportZindex(id) }
+    W: { GfxNative.setViewportZindex(id, value) }
+  }
+  /// Shows or hides the whole viewport (default true).
+  public bool visible {
+    R: { return GfxNative.viewportVisible(id) }
+    W: { GfxNative.setViewportVisible(id, value) }
+  }
+  /// Sets zindex above every other viewport of its window.
+  public fun bringToFront() {
+    GfxNative.restack(id, true)
+  }
+  /// Sets zindex below every other viewport of its window.
+  public fun sendToBack() {
+    GfxNative.restack(id, false)
+  }
+
+  /// The number of the nodes of the top level of the page.
+  public uns childCount { R: { return top.len } }
+  /// The node of the top level at index (0 is the first, in the order of the .ui text), lent read/write; null when index is out of range.
+  public fun &NodeUI getChild(uns index) {
+    return UINodes.childAt(top, index)
+  }
+  /// The node of the top level with this id, lent read/write; null when no node of the top level has it.
+  public fun &NodeUI getChild(string id) {
+    return UINodes.childWithId(top, id)
+  }
+
+  // the nodes of a page (6.9), UIPage page = embed "file.ui": its text is read now; they replace the nodes of the viewport. An error leaves the
+  // viewport as it was and raises GfxException with the line
+  /// Replaces the nodes of this viewport with those of a page, a .ui text in the XAML syntax (UIPage page = embed "page.ui"), read now; raises GfxException with the line on a malformed text, and the silent UIWarningException (the page is loaded) for the first warning.
+  public fun setDOM(UIPage page) {
+    UINodes.checkClasses()
+    UIReader reader = UIReader(decodeUtf8(page.text))
+    vec<u64> parsed = vec<u64>()
+    map<string, UIStyle> found = map<string, UIStyle>()
+    while true {
+      reader.skipBlank()
+      if reader.done() { break }
+      if reader.atStyles() {
+        reader.styleBlock(&found)
+      } else {
+        parsed.add(reader.element(0))
+      }
+    }
+    reader.checkParents(found)
+    for (name, local) in reader.locals { found[name] = local! }
+    for k in top { UINodes.removeTree(k) }
+    vec<u64> keys = vec<u64>()
+    for k in reader.made.keys { keys.add(k) }
+    for k in keys { UINodes.all[k] = ->reader.made[k] }
+    r32 used = 0
+    r32 vw, r32 vh = GfxNative.viewportSize(id)   // the parent of the top level is the viewport
+    UIStyle defaults = UIStyle("")               // the top level inherits nothing: the defaults (6.4)
+    for k in parsed {
+      r32 w, r32 h = UINodes.place(UINodes.all[k], id, found, defaults, 0, used, vw, vh)
+      used += h   // the nodes of the top level are placed as the children of a div
+    }
+    top = ->parsed
+    ids = ->reader.ids
+    styles = ->found
+    if reader.firstWarning.len > 0 {
+      throw UIWarningException(reader.firstWarning)
+    }
+  }
+} atEnd {
+  for k in top { UINodes.removeTree(k) }
+  GfxNative.viewportEnded(id)
+}

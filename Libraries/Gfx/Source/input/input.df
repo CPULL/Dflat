@@ -1,6 +1,6 @@
 // gfx.input (specs-gfx-input.md 8): actions mapped to input events, checked by the program at each frame. FIRST IMPLEMENTATION:
-// the keyboard, the mouse buttons, the mouse position and movement. Not yet: the wheel, the joypads, touch, pen, gestures, sensors,
-// text, and the action events (8.7).
+// the keyboard, the mouse buttons, the mouse position and movement, the mouse wheel, the typed text. Not yet: the joypads, touch,
+// pen, gestures, sensors, and the action events (8.7).
 namespace gfx.input
 import Root
 import gfx.core
@@ -8,7 +8,7 @@ import gfx.core
 /// Specifies the input evaluation and value mode for an InputAction.
 public enum ActionType { Immediate, Press, Analog, Vector2, Bits }
 
-/// Identifies the input source for an InputEvent (currently implemented: Keyboard, MouseButton, MouseMove, MousePosition, and MousePositionNormalized).
+/// Identifies the input source for an InputEvent (currently implemented: Keyboard, MouseButton, MouseWheel, MouseMove, MousePosition, MousePositionNormalized, and Text).
 public enum u8 InputDevice {
   Keyboard, MouseButton, MouseWheel, MouseMove, MousePosition, MousePositionNormalized, JoypadButton, JoypadAxis, Touch, TouchDrag, Pen, Gesture, MotionSensor, Text
 }
@@ -29,6 +29,9 @@ public enum Key {
 /// Identifies standard mouse buttons (Left, Right, Middle).
 public enum MouseButton { Left: 0, Right: 1, Middle: 2 }
 
+/// The directions of a step of the mouse wheel; a horizontal or tilting wheel gives Left and Right.
+public enum WheelDirection { Up: 0, Down: 1, Left: 2, Right: 3 }
+
 /// Represents a physical or pointer input binding passed to InputAction.add() and InputAction.remove().
 public struct<fixed> InputEvent {
   InputDevice device,
@@ -44,6 +47,12 @@ public struct<fixed> InputEvent {
   public static fun InputEvent mousePosition() { return InputEvent(InputDevice.MousePosition, 0) }
   /// Creates an InputEvent tracking the cursor position normalized by window width and height.
   public static fun InputEvent mousePositionNormalized() { return InputEvent(InputDevice.MousePositionNormalized, 0) }
+  /// Creates an InputEvent bound to one direction of the mouse wheel: the action is pressed in the frames that got a step in that direction, and its analog value is the number of steps of the frame.
+  public static fun InputEvent mouseWheel(WheelDirection d) { return InputEvent(InputDevice.MouseWheel, (u32)d) }
+  /// Creates an InputEvent giving the mouse wheel as a vector: the steps of the frame, x to the right and y up.
+  public static fun InputEvent mouseWheel() { return InputEvent(InputDevice.MouseWheel, 4) }
+  /// Creates an InputEvent for the typed text: the action is pressed in the frames where characters were typed; read them with Input.typedText().
+  public static fun InputEvent text() { return InputEvent(InputDevice.Text, 0) }
 }
 
 /// Represents a named input action and its bound InputEvent triggers.
@@ -79,6 +88,9 @@ public class Input {
   static r64 moveY
   static r64 windowWidth = 1
   static r64 windowHeight = 1
+  static r64 wheelX
+  static r64 wheelY
+  static string typed = ""
 
   // the actions (8.3)
   /// Registers an action named actionName with type if it does not exist, returning a reference to the InputAction.
@@ -125,12 +137,20 @@ public class Input {
     return vectorOf(actions[a])
   }
 
+  /// Returns the characters typed since the previous ctx.update(), in order, after the keyboard layout and the IME; Enter, Tab, Backspace and the other control keys are keys, not text.
+  public static fun string typedText() { return typed }
+
   // the value of the first analog event of the action that gives one
   static fun Vec2 vectorOf(InputAction a) {
     for e in a.events {
       if e.device == InputDevice.MouseMove { return Vec2((r32)moveX, (r32)moveY) }
       if e.device == InputDevice.MousePosition { return Vec2((r32)mouseX, (r32)mouseY) }
       if e.device == InputDevice.MousePositionNormalized { return Vec2((r32)(mouseX / windowWidth), (r32)(mouseY / windowHeight)) }
+      if e.device == InputDevice.MouseWheel {
+        if e.code == 4 { return Vec2((r32)wheelX, (r32)wheelY) }
+        r64 steps = wheelSteps(e.code)
+        if steps > 0 { return Vec2((r32)steps, 0) }
+      }
     }
     return Vec2(0, 0)
   }
@@ -138,7 +158,21 @@ public class Input {
   static fun bool isDown(InputEvent e) {
     if e.device == InputDevice.Keyboard { return e.code < 512 && keys[e.code] }
     if e.device == InputDevice.MouseButton { return e.code < 8 && buttons[e.code] }
+    if e.device == InputDevice.MouseWheel {
+      if e.code == 4 { return wheelX != 0 || wheelY != 0 }
+      return wheelSteps(e.code) > 0
+    }
+    if e.device == InputDevice.Text { return typed.len > 0 }
     return false
+  }
+
+  // the steps of the frame in one direction of the wheel (WheelDirection), 0 when it moved the other way
+  static fun r64 wheelSteps(u32 code) {
+    if code == 0 && wheelY > 0 { return wheelY }
+    if code == 1 && wheelY < 0 { return -wheelY }
+    if code == 2 && wheelX < 0 { return -wheelX }
+    if code == 3 && wheelX > 0 { return wheelX }
+    return 0
   }
 
   // what gfx.core gives at each ctx.update() (8.5): the events of the frame, then its end. atrium: gfx.core is a sibling namespace
@@ -146,6 +180,9 @@ public class Input {
   atrium static fun beginFrame() {
     moveX = 0
     moveY = 0
+    wheelX = 0
+    wheelY = 0
+    typed = ""
   }
   atrium static fun feedKey(i32 key, bool down) {
     if key >= 0 && key < 512 { keys[(uns)key] = down }
@@ -160,6 +197,14 @@ public class Input {
     }
     mouseX = x
     mouseY = y
+  }
+  // GLFW gives x > 0 for a step to the left (as X11 and macOS): turned so that x > 0 is to the right
+  atrium static fun feedScroll(r64 x, r64 y) {
+    wheelX -= x
+    wheelY += y
+  }
+  atrium static fun feedChar(u32 codePoint) {
+    typed += (char)codePoint
   }
   atrium static fun endFrame(r64 width, r64 height) {
     if width > 0 { windowWidth = width }

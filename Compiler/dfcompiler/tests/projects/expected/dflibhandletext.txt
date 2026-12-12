@@ -1,0 +1,9 @@
+aaa 3 true 0
+after the scope: 1
+aaaa! 2
+empty true 3
+éé 2 4
+aa true 4
+[a] 5
+true
+---- exit code 0 ----

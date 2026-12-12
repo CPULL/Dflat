@@ -1,0 +1,28 @@
+DFLIB {
+ compiler: 0.0.350alpha
+ library: dfhtext
+ namespace: tests.dfhtext
+ runtime: ptrack
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ binpath: libs
+ LibName, win-*, static: dfhtext.lib
+ LibName, linux-*, static: libdfhtext.a
+}
+namespace tests.dfhtext
+handle Text addr
+handle Num u64
+handle Plain addr
+public fun Text dht_text(i32 n) -> f_dfhtext_dfx_dht_text
+public fun Text dht_wide(i32 n) -> f_dfhtext_dfx_dht_wide
+public fun dht_free(Text t) -> f_dfhtext_dfx_dht_free
+public fun release([~Text t]) -> f_dfhtext_release
+public fun i32 dht_freed() -> f_dfhtext_dfx_dht_freed
+public fun Num dht_number() -> f_dfhtext_dfx_dht_number
+public fun dht_number_free(Num n) -> f_dfhtext_dfx_dht_number_free
+public fun drop([~Num n]) -> f_dfhtext_drop
+public fun Plain dht_plain(i32 n) -> f_dfhtext_dfx_dht_plain
+ids -> df_libids_dfhtext
+atLibStart -> df_libstart_dfhtext
+atEnd -> df_libend_dfhtext

@@ -1,0 +1,1 @@
+embed_struct.df(3): error: embed "<file>" goes to Point, a struct: it goes to an arr, or to a class with a public constructor from arr<byte> (spec 16.3)

@@ -124,6 +124,7 @@ public sealed partial class CodeGen {
     }
     var temps = new List<string>();
     var emptied = new List<VarInfo>();   // owned arrays that move out: emptied after every value is computed (return a, a.len)
+    var givenObjects = new List<VarInfo>();   // owned objects given as ->T results: emptied the same way
     for (int index = 0; index < elems.Count; index++) {
       string temp = NewTemp();
       temps.Add(temp);
@@ -171,6 +172,13 @@ public sealed partial class CodeGen {
         }
       }
       sb.Append($"{pad}{CType(elems[index].Type)} {temp} = {Convert(value, elems[index].Type, s.Children[index])};\n");
+      if (IsClass(elems[index].Type) && currentFun?.Gives.Contains(index) == true && s.Children[index].Kind == "Name"
+          && scope.Find(s.Children[index].Text!) is { Own: true, IsWeak: false } ownedObject && IsClass(ownedObject.Type)) {
+        givenObjects.Add(ownedObject);   // return a, b with ->T results: the objects move to the caller (spec 13.1.1)
+      }
+    }
+    foreach (var given in givenObjects.Distinct()) {
+      sb.Append($"{pad}{given.CName} = NULL;\n");   // emptied after every value is computed: its end frees nothing
     }
     foreach (var owned in emptied.Distinct()) {
       string empty = $"{owned.CName}.p = NULL; {owned.CName}.len = 0;";

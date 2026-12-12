@@ -1,0 +1,1 @@
+counted_loop_pair_plain.df(6): error: for (k, @T v) in m is a loop over a map of counted values (map<K, @T>, spec 12.7)

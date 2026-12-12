@@ -1,0 +1,24 @@
+// spec 13.2: an integer literal matches the integer overloads before the real ones; a literal that does not fit leaves the overload out
+import Root
+
+fun string f(u8 a, u8 b) { return "u8" }
+fun string f(r32 a, r32 b) { return "r32" }
+
+struct Col {
+  r32 r
+  public static fun string from(r32 a, r32 b, r32 c, r32 d) { return "reals" }
+  public static fun string from(u8 a, u8 b, u8 c, u8 d) { return "bytes" }
+}
+
+u8 x = 3
+r32 y = 2
+Console.log($"f(1, 0) {f(1, 0)}")
+Console.log($"f(1.0, 0) {f(1.0, 0)}")
+Console.log($"f(0, 1.5) {f(0, 1.5)}")
+Console.log($"f(300, 0) {f(300, 0)}")
+Console.log($"f(-1, 0) {f(-1, 0)}")
+Console.log($"f(x, x) {f(x, x)}")
+Console.log($"f(y, y) {f(y, y)}")
+Console.log($"Col.from(1, 0, 0, 1) {Col.from(1, 0, 0, 1)}")
+Console.log($"Col.from(1.0, 0, 0, 1) {Col.from(1.0, 0, 0, 1)}")
+Console.log($"Col.from(0, 42, 77, 255) {Col.from(0, 42, 77, 255)}")

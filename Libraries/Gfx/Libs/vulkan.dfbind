@@ -108,11 +108,19 @@ public const i32 VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO = 43
 public const i32 VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR = 1000001000
 public const i32 VK_STRUCTURE_TYPE_PRESENT_INFO_KHR = 1000001001
 public const i32 VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER = 45
+public const i32 VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO = 1000147000
 
 // VkFormat, VkColorSpaceKHR (the ones gfx picks)
 public const u32 VK_FORMAT_UNDEFINED = 0
 public const u32 VK_FORMAT_R8G8B8A8_UNORM = 37
 public const u32 VK_FORMAT_B8G8R8A8_UNORM = 44
+public const u32 VK_FORMAT_R8G8B8A8_SRGB = 43
+public const u32 VK_FORMAT_B8G8R8A8_SRGB = 50
+
+// VkImageCreateFlagBits, VkSwapchainCreateFlagBitsKHR: an image whose views may have another format of the same size (UNORM / SRGB)
+public const u32 VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT = 0x8
+public const u32 VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR = 0x4
+public const u32 VK_FORMAT_R32_SFLOAT = 100
 public const u32 VK_FORMAT_R32G32_SFLOAT = 103
 public const u32 VK_FORMAT_R32G32B32A32_SFLOAT = 109
 public const u32 VK_COLOR_SPACE_SRGB_NONLINEAR_KHR = 0
@@ -175,12 +183,15 @@ public const u32 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT = 0x400
 public const u32 VK_PIPELINE_STAGE_TRANSFER_BIT = 0x1000
 public const u32 VK_ACCESS_SHADER_READ_BIT = 0x20
 public const u32 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT = 0x100
+public const u32 VK_ACCESS_COLOR_ATTACHMENT_READ_BIT = 0x80
 public const u32 VK_ACCESS_TRANSFER_WRITE_BIT = 0x1000
 public const u32 VK_QUEUE_FAMILY_IGNORED = 0xFFFFFFFF
 
 // VkBufferUsageFlagBits, VkMemoryPropertyFlagBits
 public const u32 VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 0x1
 public const u32 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT = 0x80
+public const u32 VK_BUFFER_USAGE_INDEX_BUFFER_BIT = 0x40
+public const u32 VK_INDEX_TYPE_UINT16 = 0
 public const u32 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT = 0x1
 public const u32 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT = 0x2
 public const u32 VK_MEMORY_PROPERTY_HOST_COHERENT_BIT = 0x4
@@ -275,6 +286,30 @@ public struct<fixed> VkQueueFamilyProperties {
   u32 queueCount,
   u32 timestampValidBits,
   VkExtent3D minImageTransferGranularity
+}
+
+// an extension of a device: its name (a C text, 0-terminated) and version
+public struct<fixed> VkExtensionProperties {
+  arr<u8>[256] extensionName,
+  u32 specVersion
+}
+
+native i32 vkEnumerateDeviceExtensionProperties(VkPhysicalDevice gpu, *byte layerName, &*u32 count, &*VkExtensionProperties props)
+public fun arr<VkExtensionProperties> props deviceExtensions(VkPhysicalDevice gpu) -> {
+    u32 count = 0
+    vkEnumerateDeviceExtensionProperties(gpu, null, pointer.to(&count), null)
+    props = arr<VkExtensionProperties>[count]
+    if count > 0 {
+      vkEnumerateDeviceExtensionProperties(gpu, null, pointer.to(&count), pointer.to(&props))
+    }
+  }
+
+// the formats the views of an image may have (pNext of VkImageCreateInfo and VkSwapchainCreateInfoKHR)
+public struct<fixed> VkImageFormatListCreateInfo {
+  i32 sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO,
+  addr pNext,
+  u32 viewFormatCount,
+  pointer<u32> pViewFormats
 }
 
 native i32 vkEnumeratePhysicalDevices(VkInstance instance, &*u32 count, &*VkPhysicalDevice devices)
@@ -1018,6 +1053,12 @@ public fun cmdBindPipeline(VkCommandBuffer cmd, VkPipeline pipeline) -> vkCmdBin
 
 native vkCmdBindVertexBuffers(VkCommandBuffer cmd, u32 first, u32 count, *VkBuffer buffers, *u64 offsets)
 public fun cmdBindVertexBuffer(VkCommandBuffer cmd, VkBuffer buffer, u64 offset) -> vkCmdBindVertexBuffers(cmd, 0, 1, *buffer, *offset)
+
+native vkCmdBindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, u64 offset, u32 indexType)
+public fun cmdBindIndexBuffer16(VkCommandBuffer cmd, VkBuffer buffer) -> vkCmdBindIndexBuffer(cmd, buffer, 0, VK_INDEX_TYPE_UINT16)
+
+native vkCmdDrawIndexed(VkCommandBuffer cmd, u32 indexCount, u32 instanceCount, u32 firstIndex, i32 vertexOffset, u32 firstInstance)
+public fun cmdDrawIndexed(VkCommandBuffer cmd, u32 indexCount, i32 vertexOffset) -> vkCmdDrawIndexed(cmd, indexCount, 1, 0, vertexOffset, 0)
 
 native vkCmdSetViewport(VkCommandBuffer cmd, u32 first, u32 count, *VkViewport viewports)
 public fun cmdSetViewport(VkCommandBuffer cmd, VkViewport viewport) -> vkCmdSetViewport(cmd, 0, 1, *viewport)

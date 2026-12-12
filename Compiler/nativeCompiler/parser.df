@@ -1221,14 +1221,14 @@ public class Parser {
       if writable then kind = "WritableVar"
       Node loopVar = Node(kind, n.line, n.text)
       loopVar.add(->type)
-      if !counted && isOp(",") {
+      if counted then loopVar.add(Node("Counted", n.line))
+      if isOp(",") {
         // for i32 a, string b in c: several variables without the parentheses, as with several results (spec 6.4)
         Node list = Node("Destructure", n.line)
         list.add(->loopVar)
         skip()
         node.add(parseForDestructure(false, 0, false, ->list))
       } else {
-        if counted then loopVar.add(Node("Counted", n.line))
         node.add(->loopVar)
       }
     }
@@ -1248,8 +1248,8 @@ public class Parser {
     return ->node
   }
 
-  // (type name, &type name, name, ...) of a for header: a Destructure node with one Var per name (WritableVar for &); a Var without a type
-  // takes the type var (sharedVar, the line of the word var) or none
+  // (type name, &type name, @type name, name, ...) of a for header: a Destructure node with one Var per name (WritableVar for &, a Counted
+  // child for @: for (string k, @Dog d) in m, spec 12.7); a Var without a type takes the type var (sharedVar, the line of the word var) or none
   fun ->Node parseForDestructure(bool sharedVar, i32 varLine, bool parens, ->Node started) {
     Node list = ->started
     if list == null {
@@ -1260,8 +1260,13 @@ public class Parser {
     while true {
       checkOldMarker()
       bool writable = acceptOp("&")
+      bool counted = !writable && isCountedMarker()
+      if counted {
+        if sharedVar then throw SourceException("for var (a, b): the names take their types from the items, so no type is written inside" + found(), cl(), cc())
+        skip()
+      }
       Node type = null
-      if !(peek().kind == TokenKind.Ident && (peekAt(1).isText(",") || peekAt(1).isText(")") || !parens && peekAt(1).isText("in"))) {
+      if counted || !(peek().kind == TokenKind.Ident && (peekAt(1).isText(",") || peekAt(1).isText(")") || !parens && peekAt(1).isText("in"))) {
         if sharedVar then throw SourceException("for var (a, b): the names take their types from the items, so no type is written inside" + found(), cl(), cc())
         type = parseType(true)
       }
@@ -1274,6 +1279,7 @@ public class Parser {
       } else if sharedVar {
         item.add(Node("Type", varLine, "var"))
       }
+      if counted then item.add(Node("Counted", name.line))
       list.add(->item)
       if !acceptOp(",") then break
     }
@@ -3336,6 +3342,11 @@ public class Parser {
           }
         }
         return ->waited
+      }
+      if t.text == "embed" && k1 == TokenKind.String && peekAt(1).line == tLine {
+        // embed "<file>" (spec 16.3): the content of a file as an arr; embed is a word here, not a keyword
+        skip()
+        return Node("Embed", tLine, next().text)
       }
       skip()
       return Node("Name", tLine, t.text)

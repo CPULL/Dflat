@@ -1,0 +1,6 @@
+// string(h) on a handle: only string(->h) takes a C text from a handle (spec 4.4.6)
+namespace app
+import lib dfhtext
+import Root
+Text t = dht_text(2)
+string s = string(t)

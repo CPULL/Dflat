@@ -1,0 +1,1 @@
+registry_missing_static.df(5): error: the class Button implements Widget, a registered trait: it defines static fun registerProps() (spec 11.2.1)

@@ -698,6 +698,10 @@ public enum SortDirection { ASC, DESC }
 public trait Iterator {
 }
 
+/// A trait with Registrable as parent gets <Trait>Registry, made by the compiler: every class that goes up to the trait is registered by its name and namespace (count, nameAt, namespaceAt, find, create), and the static methods without a body of the trait are defined by each class and called when the registry starts. Only the code that declares the trait uses the registry (spec 11.2.1).
+public trait Registrable {
+}
+
 /// Iterator over an indexed collection yielding elements of type Item.
 public trait IndexIterator<Item> : Iterator {
   /// Returns the current item and advances by one; isValid is false when iteration ends.

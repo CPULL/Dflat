@@ -673,6 +673,7 @@ public sealed partial class CodeGen {
     "Name" => scope.Find(value.Text!)?.FnBorrows ?? false,
     "Paren" => FnMayBorrow(value.Children[0], scope),
     "Call" or "Null" => false,
+    "AddressOf" => !methodValues.Contains(value),   // *Gauge.setLevel: a plain function (spec 13.3.2.1)
     "Member" or "Index" => false,              // a field or an item keeps only values that do not borrow
     "Copy" or "Gift" => FnMayBorrow(value.Children[0], scope),   // ->f: what f holds
     _ => true

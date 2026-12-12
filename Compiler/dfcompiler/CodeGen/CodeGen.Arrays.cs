@@ -821,6 +821,9 @@ public sealed partial class CodeGen {
   // for (i32 a, string b) in c, for i32 a, string b in c (spec 6.4): over a collection of tuples or structs, the same loop with one item
   // variable, whose parts are declared at the start of the body (a tuple by position, a struct by field order); no tuple is made
   Node DestructuredLoop(Node s, Node varNode, string collectionType) {
+    if (varNode.Children.Any(name => name.Children.Any(child => child.Kind == "Counted"))) {
+      throw Error("@T x in a for header takes the counted objects of a collection (list<@T>, vec<@T>) or the counted values of a map (map<K, @T>) (spec 12.7)", s);
+    }
     string elem = IsArr(collectionType) ? ArrElem(collectionType)
       : IsList(collectionType) ? ListElem(collectionType)
       : IsVec(collectionType) ? VecElem(collectionType)
@@ -1040,6 +1043,9 @@ public sealed partial class CodeGen {
     if (customMapPair) {
       var (customKey, customValue) = CustomMapTypes(collection.Type)!.Value;
       var pairNames = varNode.Children;
+      if (pairNames.Any(name => name.Children.Any(child => child.Kind == "Counted"))) {
+        throw Error("@T x in a for header takes the counted objects of a collection (list<@T>, vec<@T>) or the counted values of a map (map<K, @T>) (spec 12.7)", s);
+      }
       if (pairNames[0].Kind == "WritableVar") {
         throw Error("the keys of a map are read-only: & on the key is not allowed (spec 6.4); to change a key, remove the entry and add it again", s);
       }
@@ -1056,6 +1062,12 @@ public sealed partial class CodeGen {
       }
       if (names[1].Kind == "WritableVar") {
         CheckWritableLoopItem(MapValue(collection.Type), names[1], s, "the values of this map");
+      }
+      if (names[0].Children.Any(child => child.Kind == "Counted")) {
+        throw Error("the keys of a map are not counted: @ goes on the value, for (k, @T v) in m (spec 12.7)", s);
+      }
+      if (names[1].Children.Any(child => child.Kind == "Counted") && BoxInner(MapValue(collection.Type)) == null) {
+        throw Error("for (k, @T v) in m is a loop over a map of counted values (map<K, @T>, spec 12.7)", s);
       }
       loopVars.Add((names[0], "", MapKey(collection.Type)));
       loopVars.Add((names[1], "", BoxInner(MapValue(collection.Type)) ?? MapValue(collection.Type)));   // map<K, @T>: the object or the value of each box
@@ -1090,7 +1102,7 @@ public sealed partial class CodeGen {
       if (node.Children.Count > 0 && !(node.Children[0] is { Kind: "Type", Text: "var" })) {
         declared = ResolveType(node.Children[0]);
         if (countedVars.Contains(node) && IsClass(declared) && !node.Children.Any(child => child.Kind is "Counted" or "Weak")) {
-          throw Error(overMap ? $"the values of this map are counted and cannot be borrowed: the loop variable is var {node.Text} (spec 12.7)"
+          throw Error(overMap ? $"the values of this map are counted and cannot be borrowed: the loop variable is @{DisplayName(declared)} {node.Text} or var {node.Text} (spec 12.7)"
             : $"the items of this collection are counted and cannot be borrowed: the loop variable is @{DisplayName(declared)} {node.Text} or var {node.Text} (spec 12.7)", s);
         }
         if (declared != itemType && !ForAssignable(declared, itemType)) {   // the items convert to the type of the variable (spec 10)
@@ -1125,13 +1137,22 @@ public sealed partial class CodeGen {
     string type = loopVars[0].Type;
     string cname = "v_" + loopVars[0].Node.Text;
     bool writableItem = boxedElem != null && writableBoxes.Contains(boxedElem);
-    // list<@T>, vec<@T>: the loop variable is a read-only usage of each object, so it can be given to a counted receiver (keep(dog),
-    // @Dog d = dog, spec 12.7); the collection keeps the usage of the item. Counted values (list<@i32>) stay a copy of the value
+    // list<@T>, vec<@T>, m.values of a map<K, @T>: the loop variable is a read-only usage of each object, so it can be given to a counted
+    // receiver (keep(dog), @Dog d = dog, d.usersCount, spec 12.7); the collection keeps the usage of the item. Counted values (list<@i32>)
+    // stay a copy of the value
     bool countedItem = !writableItem && boxedElem != null && !IsCountedValueType(elem) && varNode.Kind == "Var" && loopVars.Count == 1
-      && !overMap && !overView && customElem == null;
+      && (!overMap || mapPart == "values") && !overView && customElem == null;
     if (writableItem || countedItem) {
       // list<&@T>: the loop variable is read/write and can be enforced (its lock, spec 12.7); the collection keeps the usage of the item
       innerScope.Vars[loopVars[0].Node.Text!] = new VarInfo(type, cname, false) { IsCounted = true, IsWritable = writableItem, BorrowsUsage = true };
+    }
+    // for (k, @T v) in m, for (k, var v) in m over a map<K, @T>: the value is a usage of each object, as above (spec 12.7)
+    string? pairBox = overMap && mapPart == null && BoxInner(MapValue(collection.Type)) is string pairInner && !IsCountedValueType(pairInner)
+      && loopVars[1].Node.Kind == "Var" ? MapValue(collection.Type) : null;
+    if (pairBox != null) {
+      innerScope.Vars[loopVars[1].Node.Text!] = new VarInfo(loopVars[1].Type, "v_" + loopVars[1].Node.Text, false) {
+        IsCounted = true, IsWritable = writableBoxes.Contains(pairBox), BorrowsUsage = true
+      };
     }
     var body = PrepareFrame(LoopStatements(block.Children), innerScope, FrameKind.LoopBody);
     bool cleanup = body.AtEnds.Count > 0;
@@ -1251,6 +1272,8 @@ public sealed partial class CodeGen {
         sb.Append(StringValueLoopLend(valueNode.Text!, CursorValue(whole, collection.Type, position), innerPad));   // spec 6.4
       } else if (valueNode.Kind == "WritableVar") {
         sb.Append($"{innerPad}  {CType(valueType)}* l_{valueNode.Text} = &({ReadSlot(collection.Type, CursorValue(whole, collection.Type, position))});\n");   // spec 6.4
+      } else if (pairBox != null) {
+        sb.Append($"{innerPad}  df_rc* v_{valueNode.Text} = ({ReadSlot(collection.Type, CursorValue(whole, collection.Type, position))})->{BoxField(pairBox)};\n");
       } else {
         sb.Append($"{innerPad}  {CType(valueType)} v_{valueNode.Text} = {ForConvert(new Expr(slotValue.Code, valueElem), valueType, s)};\n");
         KeepText(valueNode, valueType, valueElem);

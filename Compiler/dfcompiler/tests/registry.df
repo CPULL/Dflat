@@ -1,0 +1,28 @@
+import Root
+trait Widget : Registrable {
+  public string id
+  static fun vec<string> registerProps()
+}
+class Button : Widget {
+  public string caption = "ok"
+  public fun setCaption(string c) { caption = c }
+  public static fun vec<string> registerProps() { return ["caption"] }
+}
+class Slider : Widget {
+  public static fun vec<string> registerProps() { return ["value", "min"] }
+}
+class BigButton : Button { }
+Console.log(WidgetRegistry.count())
+for i in 0..WidgetRegistry.count() {
+  Console.log($"{WidgetRegistry.namespaceAt(i)}.{WidgetRegistry.nameAt(i)}: {WidgetRegistry.registerProps(i).len}")
+}
+Widget w = WidgetRegistry.create("slider")
+Console.log(w is Slider)
+Widget b = WidgetRegistry.create("BIGBUTTON")
+if b is BigButton bb { Console.log(bb.caption) }
+Console.log(WidgetRegistry.create("nothing") == null)
+Console.log(WidgetRegistry.find("button"))
+// a method value of a registered class takes the trait as first parameter
+fun(&Widget, string) rename = *Button.setCaption
+rename(b, "renamed")
+if b is BigButton bb2 { Console.log(bb2.caption) }

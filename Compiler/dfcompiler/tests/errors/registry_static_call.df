@@ -1,0 +1,8 @@
+import Root
+trait Widget : Registrable {
+  static fun vec<string> registerProps()
+}
+class Button : Widget {
+  public static fun vec<string> registerProps() { return ["caption"] }
+}
+Console.log(Button.registerProps().len)

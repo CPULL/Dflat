@@ -1,0 +1,12 @@
+bytes 7: [65, 66, 67, ...] (7 items)
+words 4: 4241 47
+longs 2: 44434241 474645
+total 476
+copy 97 original 65
+bytes 7: [65, 66, 67, ...] (7 items)
+words 4: 4241 47
+longs 2: 44434241 474645
+total 476
+copy 97 original 65
+top 7
+---- exit code 0 ----

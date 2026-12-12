@@ -1,0 +1,26 @@
+// embed "<file>" (spec 16.3): the content of a file as a read-only arr, read when the program is compiled
+import Root
+
+fun u32 total(arr<byte> a) {
+  u32 sum = 0
+  for b in a { sum += b }
+  return sum
+}
+
+fun show() {
+  arr<byte> bytes = embed "embed_data.bin"
+  Console.log($"bytes {bytes.len}: {bytes}")
+  arr<u16> words = embed "embed_data.bin"          // 7 bytes: the last u16 gets a zero byte
+  Console.log($"words {words.len}: {words[0]:bH} {words[3]:bH}")
+  arr<u32> longs = embed "embed_data.bin"
+  Console.log($"longs {longs.len}: {longs[0]:bH} {longs[1]:bH}")
+  Console.log($"total {total(embed "embed_data.bin")}")   // straight to a parameter
+  arr<byte> copy = bytes!
+  copy[0] = 97
+  Console.log($"copy {copy[0]} original {bytes[0]}")
+}
+
+show()
+show()
+arr<byte> top = embed "embed_data.bin"
+Console.log($"top {top.len}")

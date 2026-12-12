@@ -1,0 +1,22 @@
+// C texts freed by a function of the library (spec 4.4.6, 22.5): string(->h) frees them with the freeing function of the handle
+Name: dfhtext
+binpath: libs
+Namespace: tests.dfhtext
+Convention: cdecl
+LibName, win-*, static: dfhtext.lib
+LibName, linux-*, static: libdfhtext.a
+
+handle Text addr
+native Text dht_text(i32 n)
+native Text dht_wide(i32 n)
+native dht_free(Text t)
+public fun release([~Text t]) -> dht_free(t)
+native i32 dht_freed()
+
+// for the errors: a handle not made of addr, a handle without a freeing function
+handle Num u64
+native Num dht_number()
+native dht_number_free(Num n)
+public fun drop([~Num n]) -> dht_number_free(n)
+handle Plain addr
+native Plain dht_plain(i32 n)

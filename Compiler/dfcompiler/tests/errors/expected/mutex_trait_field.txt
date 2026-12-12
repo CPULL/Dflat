@@ -1,1 +1,1 @@
-mutex_trait_field.df(5): error: feature not supported: a mutex as a field (spec 20.13): declare it at the top level of the program, or as a global
+mutex_trait_field.df(5): error: a mutex is declared at the top level or in a function, never as a field: an object used by several threads is shared as &@T, which has its own lock (spec 20.13, 12.7)

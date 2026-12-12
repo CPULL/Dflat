@@ -1,0 +1,10 @@
+3
+.Button: 1
+.Slider: 2
+.BigButton: 1
+true
+ok
+true
+0
+renamed
+---- exit code 0 ----

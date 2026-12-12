@@ -1,0 +1,19 @@
+import Root
+class Gauge {
+  r32 level
+  public fun setLevel(r32 v) { level = v }
+  unrestricted fun r32 getLevel() { level }
+  public fun add(r32 a, r32 b) { level = a + b }
+  public static fun fun(&Gauge, r32) setter() { return *setLevel }
+}
+fun(&Gauge, r32) set = *Gauge.setLevel
+r32(Gauge) get = *Gauge.getLevel
+fun(&Gauge, r32, r32) both = *Gauge.add
+Gauge g = Gauge()
+set(g, 0.5)
+Console.log(get(g))
+both(g, 1.0, 2.0)
+Console.log(g.getLevel())
+fun(&Gauge, r32) s2 = Gauge.setter()
+s2(g, 7.0)
+Console.log(get(g))

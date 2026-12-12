@@ -1,0 +1,23 @@
+// a & result can return null: it lends nothing (spec 13.1.1, 12.7)
+import Root
+
+class Dog(string name) {
+  public string name
+}
+
+class Kennel {
+  vec<Dog> dogs = vec<Dog>()
+  public fun &Dog at(uns i) {
+    if i >= dogs.len { return null }
+    return dogs[i]
+  }
+  public fun add(->Dog d) { dogs.add(->d) }
+}
+
+Kennel k = Kennel()
+k.add(Dog("Rex"))
+&Dog d = k.at(0)
+d.name = "Max"
+Console.log(k.at(0).name)
+&Dog none = k.at(4)
+Console.log(none == null)

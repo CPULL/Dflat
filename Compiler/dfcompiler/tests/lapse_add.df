@@ -1,0 +1,56 @@
+// lapse + lapse, lapse - lapse and comparisons of any units (spec 3.4)
+import Root
+
+lapse a = 1.5      // clock lapse, 1.5 ms
+lapse b = 10       // date lapse, 10 ms
+lapse c = a + b    // date lapse, 12 ms (the clock side rounds away from zero)
+Console.log($"{c} {c.type}")
+lapse d = a + a
+Console.log($"{d.totalNanoseconds} {d.type}")
+lapse e = b - a
+Console.log($"{e} {e.type}")
+lapse q = 2.25
+lapse f = a - q
+Console.log($"{f.totalNanoseconds} {f.type}")
+lapse twenty = 20
+lapse five = 5
+lapse g = b + twenty - five
+Console.log($"{g} {g.type}")
+lapse h = 0.0
+h += a
+h += a
+Console.log($"{h.totalNanoseconds} {h.type}")
+lapse four = 4.0
+h -= four
+Console.log($"{h.totalNanoseconds} {h.type}")
+
+// a year lapse on either side
+lapse y = 2000000000000000000
+Console.log($"{y} {y.type}")
+lapse y2 = y + b
+Console.log($"{y2} {y2.type}")
+lapse y3 = b - y
+Console.log($"{y3} {y3.type}")
+
+// past the range of its unit
+lapse big = 100000000000.0            // a clock lapse near its top (about 3.2 years)
+Console.log(big.type)
+lapse twice = big + big                // past the clock range: a date lapse
+Console.log($"{twice} {twice.type}")
+lapse hugeDate = 1000000000000000000  // a date lapse near its top
+lapse past = hugeDate + hugeDate        // past the date range: a year lapse
+Console.log($"{past} {past.type}")
+
+// null propagates
+lapse n = null
+lapse n2 = n + a
+Console.log($"{n2} {n2.type}")
+
+// comparisons of any units
+lapse ten = 10.0
+Console.log($"{ten == b} {ten != b} {a < b} {b > a} {a <= a} {b >= ten} {a > b}")
+lapse tenPlus = 10.0001
+Console.log($"{tenPlus > b} {tenPlus == b} {y > b} {b < y} {y3 < a}")
+Console.log($"{n < a} {a > n} {n == n} {n < n}")
+lapse three = 3
+Console.log($"{d == three} {d > b}")

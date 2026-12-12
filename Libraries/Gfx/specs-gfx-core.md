@@ -85,13 +85,19 @@ GfxCtx ctx = gfx.core.GfxCtx()
 public class GfxCtx {
   public fun Texture loadTexture(arr<byte> data, PixelFormat format, u32 width, u32 height, FilteringMode filtering = FilteringMode.Linear) // load a texture from raw pixels, premultiplied (2.5)
   public fun Texture createRenderTexture(u32 width, u32 height, PixelFormat format, FilteringMode filtering = FilteringMode.Linear) // creates an empty texture that can be used to draw items inside or have a camera to render over it
-  public fun Font loadFont(string path, r32 size, string characters) // loads a font (formats have to be specified, TTF is a good candidate), only the specified characters will be generated
-  public fun SpriteSheet loadSheet(Texture texture, u32 frameWidth, u32 frameHeight, u32 spacing = 0, u32 margin = 0) // a texture cut in a grid of frames ([2D](specs-gfx-g2d.md) 3.2)
-  public fun SpriteSheet loadSheet(Texture texture, arr<Rect> frames) // a texture with frames of any rectangles
+  public fun ->Font loadFont(string name, arr<byte> ttf, r32 size, string chars = <printable ASCII>) // a font from a TTF, rendered at size with the characters chars, known by name (2.7)
+  public fun Font findFont(string name) // the font loaded with that name (2.7)
+  public Font defaultFont { R: } // the embedded font, Roboto at 24 px (2.7)
+  public fun Atlas loadAtlas(->Texture texture, u32 frameWidth, u32 frameHeight, u32 spacing = 0, u32 margin = 0) // a texture cut in a grid of entries (2.6)
+  public fun Atlas loadAtlas(->Texture texture, arr<AtlasEntry> entries, arr<string> names = []) // a texture with entries of any size, place and pivot (2.6)
   public fun Window createWindow(string title, u32 width, u32 height, ResizeMode resizeMode = ResizeMode.KeepPixelSize) // creates a window with the specified size and title where the OS puts it (the primary screen)
   public fun Window createWindow(string title, u32 width, u32 height, Screen screen, ResizeMode resizeMode = ResizeMode.KeepPixelSize) // the same, centered in the work area of the screen (2.1)
-  public fun update() // render + swap all windows
-  public fun update(Window window) // render + swap single-window
+  public fun lapse update() // render + swap all windows; gives the time of the work of the frame (2.9)
+  public fun lapse update(Window window) // render + swap single-window; the same lapse
+  public fun bool closeRequested(Window window) // the OS asked to close the window (2.3)
+  public fun keepOpen(Window window) // drops the close request: the window stays open (2.3)
+  public lapse closeTimeout = 5000 // how long an asked close request waits for keepOpen (2.3)
+  public FovAxis fovAxis = FovAxis.Horizontal // the axis of the fov of every camera (2.8)
 }
 ```
 
@@ -128,7 +134,7 @@ arr<Screen> screens = gfx.core.getScreens()
 
 ### 2.2 Window
 - For now a window has just a size
-- The background color belongs to the window: it is the clear color of its framebuffer, applied at the start of each frame. The default value is not defined yet (black?)
+- The background color belongs to the window: it is the clear color of its framebuffer, applied at the start of each frame. The default value is `#002A4D` (a dark navy, `Color.fromBytes(0, 42, 77, 255)`)
 - The program owns its windows (1.5). Closing a window cascades to its viewports and their nodes: they are closed (1.5)
 - The window object holds only its link to the native window and the base size; the title, the resize mode, the integer scale and the background are properties kept by the native side
 
@@ -206,7 +212,11 @@ How a task gets the event, both ways are valid:
 - The task creates `Event("gfx.window", WindowEvent)` itself, with the same name, and the event mechanism sends and receives it. The task has to know the name and the payload type
 - The event is already created in gfx.core and the task borrows it (a field of the context or a core-level accessor). There is one definition, so the tasks never write the name or the payload type
 
-Open: whether a Close event only notifies or the window closes by itself when nobody handles it, and how a program that never waits on the event gets rid of its window.
+Close (decided 2026-12-12, following WPF):
+- When the user closes a window (its close button, Alt+F4), `ctx.update()` notes the close request
+- If the program does not ask `ctx.closeRequested(win)` before the next `ctx.update()`, the window closes then, as the OS would do
+- If the program asks and gets true, the window stays open for up to `closeTimeout` (a property of the context, 5 seconds by default), waiting for `ctx.keepOpen(win)`. Without it, the window closes and its resources are freed when the time runs out. With it, the request is dropped and the window stays open (for example after asking "save your work?")
+- When the last gfx window closes, the program ends. The console does not count while the program has a gfx window
 
 ### 2.4 Viewports
 - **Core**: context, screens/sizes, windows, viewports, textures, fonts, render textures, text console
@@ -216,7 +226,9 @@ Open: whether a Close event only notifies or the window closes by itself when no
 
 - Core provides viewports; layers draw only into viewports
 - Each viewport belongs to a window; created by the window (window.createViewport2D/3D/UI), which gives it to the caller (1.5)
-- Draw order is per window: the viewport created last is drawn in front of the others. The window keeps the order on its native side (open: a way to change it)
+- Draw order is per window: each viewport has a `zindex` (i32, default 0), and a higher value is drawn in front, as for nodes (3.6). Equal values keep the creation order: the viewport created last is drawn in front. A write takes effect at the next frame. The window keeps the order on its native side
+- `bringToFront()` and `sendToBack()` of a viewport set its `zindex` above or below every other viewport of its window
+- `visible` of a viewport (bool, default true) shows or hides it as a whole: a hidden viewport draws nothing, its nodes keep their own `visible`, and it shows them again as they are when it is made visible
 - No mixing of node types: one viewport class per layer, sharing a Viewport trait, so each holds only the node types it can handle
 
 ```
@@ -232,7 +244,7 @@ public class Viewport2D : Viewport {
   public bool linearBlending = false    // false: blends in sRGB space, as the painting tools; true: in linear space (2.5)
 
   public fun Sprite addSprite(Texture texture, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1))
-  public fun MultiSprite addMultiSprite(SpriteSheet sheet, u32 frame = 0, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1))
+  public fun MultiSprite addMultiSprite(Atlas atlas, u32 frame = 0, (r32 x, r32 y) pos = (0, 0), (r32 x, r32 y) scale = (1, 1))
   public fun Label addLabel(Font font, string text)
 }
 
@@ -243,8 +255,9 @@ public class Viewport3D : Viewport {
 public class ViewportUI : Viewport {
   // no camera
 
-	public fun replaceDOM(string dom) { ... } // You pass a DOM string and the nodes will be generated
-	public fun string getDOM() { ... } // Returns a serialized representation of the DOM
+	public fun setDOM(UIPage page) { ... } // the nodes of a page (UIPage page = embed "page.ui"), read now, replacing those of the viewport (UI 6.9)
+	public fun replaceDOM(string dom) { ... } // You pass a DOM string and the nodes will be generated (reading at runtime: later)
+	public fun string getDOM(...) { ... } // Returns a serialized representation of the DOM, in the syntax chosen by its parameter (UI 6.9)
 }
 ```
 Possibilities and open points:
@@ -260,8 +273,10 @@ Possibilities and open points:
 - The program owns its textures (1.5). A sprite or a camera that uses a texture keeps it alive on the native side: a texture the program has ended stays on the GPU until the last sprite that draws it leaves
 - A render texture needs layout transitions between "being rendered to" and "being sampled": handled internally by the library
 - Color space: textures say which space their pixels are in. Decided: the color images (what an artist paints) are in sRGB formats by default (`Rgba8Srgb`, `Bgra8Srgb`): the hardware converts them to linear when it samples them. The data textures (normal maps, masks) use the plain formats
-- The windows draw into an sRGB framebuffer: the hardware converts back to sRGB when it writes, and the blending happens in linear space, as lighting needs (3D always blends in linear). A 2D viewport blends in sRGB space by default, as the painting tools do, so the result matches what the artist saw; `linearBlending` makes it blend in linear (2.4)
-- Blending uses premultiplied alpha: a color is stored already multiplied by its alpha (r×a, g×a, b×a), and the blend is `result = source + destination × (1 − source.alpha)` (no dark fringes on soft, scaled or filtered edges). Textures are stored premultiplied. `Color` values in a program are straight (a 50% red tint is written as 50% red): gfx premultiplies them
+- Decided (2026-12-12): everything is sRGB by default. The windows draw into an sRGB framebuffer, and every viewport, 2D and 3D, works in sRGB space: textures and colors reach the shaders as they are, the output is written as it is, and the blending happens in sRGB space, as in the painting tools, so the result matches what the artist saw
+- Linear only when the program asks for it: `linearBlending` on a viewport (2.4) makes it work in linear space: the sRGB textures are read as linear, the colors given to its shaders are converted to linear (5.6), the hardware converts the output back to sRGB when it writes, and the blending happens in linear space, as lighting needs
+- How: the images of a window have two views, a plain (UNORM) one for the sRGB viewports and an sRGB one for the linear viewports (Vulkan `VK_KHR_swapchain_mutable_format`). A device without the extension draws the linear viewports in sRGB space (fail to default)
+- Decided (2026-12-12): blending uses premultiplied alpha: a color is stored already multiplied by its alpha (r×a, g×a, b×a), and the blend is `result = source + destination × (1 − source.alpha)` (no dark fringes on soft, scaled or filtered edges). Textures are stored premultiplied. `Color` values in a program are straight (a 50% red tint is written as 50% red): gfx premultiplies them
 - gfx does not read image files (PNG, JPEG...): a texture is made from raw pixels, premultiplied (`loadTexture(data, format, width, height)`). Reading image files is outside gfx, in a library or a tool of its own (see the examples of gfx)
 
 ```
@@ -277,56 +292,75 @@ public class Texture {
 }
 ```
 
+### 2.6 Atlases
+- An atlas is a texture and the boxes in it, its entries: the frames of a MultiSprite ([2D](specs-gfx-g2d.md) 3.2) and the characters of a font (2.7)
+- Created through the context; the atlas owns its texture. Many nodes can share one atlas; the nodes that use it keep it alive on the native side, as textures (2.5)
+- Each entry has its box in the texture and its pivot: the origin of the entry, from the top-left of its box
+  - A frame: the pivot is the point placed at the `pos` of the node and that the node rotates around. It can change from frame to frame (the feet of a walking character); a trimmed frame (its empty border cut away) has its pivot moved by what was cut
+  - A character: the pivot is the pen on the baseline
+- An entry is as large as its box; `scale` resizes the node that shows it
+- `loadAtlas(texture, frameWidth, frameHeight, spacing, margin)` cuts the texture in a grid: the entries are numbered left to right, then top to bottom, with the pivot at 0, 0; `margin` is the empty border around the texture, `spacing` the gap between entries. `loadAtlas(texture, entries, names)` takes entries of any size, place and pivot; `names` is optional, one per entry (`""`: no name)
+
+```
+public struct<fixed> AtlasEntry {
+  r32 x,            // the box in the texture, in pixels
+  r32 y,
+  r32 width,
+  r32 height,
+  r32 pivotx,       // the origin of the entry, from the top-left of the box
+  r32 pivoty
+}
+
+public class Atlas {
+  public readonly Texture texture       // owned by the atlas
+  public readonly u32 count
+  public fun AtlasEntry entry(u32 i)
+  public fun i32 indexOf(string name)   // -1: no entry with that name
+}
+```
+
 ### 2.7 Fonts
 - Live in Core, used by labels, console and UI
 - In this library fonts are basic: advanced fonts will be in a sub-library. It is not even sure that a "read ttf file" will be added to gfx
 - Rendered as texture atlas (pre-rendered; dynamic mode depends on target power: not all machines can render dynamic fonts)
-- The mode depends on the target. Pre-rendered raster is the base
-- The atlas texture of a font belongs to the font and is not shared (it would be useless to share it)
-- Font size is defined by the font, because it is a pre-rendered texture; Label scale can tweak it
-- Kerning must be possible in the future, variable size of characters should be implemented from day 1
+- Decided (2026-12-12): the atlas of a font is a Signed Distance Field (SDF): each texel keeps how far it is from the edge of the character. One atlas per font, sharp at any size; the weight of a label (`bold`, [2D](specs-gfx-g2d.md) 3.3) and later the outline are levels the shader cuts the distance at
+- The atlas of a font (2.6) belongs to the font and is not shared (it would be useless to share it): one entry per character, its pivot the pen on the baseline
+- `size` is the pixel height the SDF atlas is rendered at, the units of the advances and of the kerning; the `fontSize` and the `scale` of a label draw it at any other size
+- Variable size of characters from day 1. Kerning: the pairs of the characters of the font are read from the TTF when it is loaded; `kerning(a, b)` is added to the advance of `a` when `b` follows it (0 for most pairs), and the label layout uses it
 - The program owns its fonts; the labels that use a font keep it alive on the native side, as textures (2.5)
 - Created through the context from a TTF held in a buffer: gfx does not read files, the caller reads the bytes from any stream (a file, the network...)
-- The atlas is rendered from the TTF when the font is loaded: `size` is the pixel height it is rendered at, `chars` the characters it holds (by default printable ASCII, 32 to 126)
+- The atlas is rendered from the TTF when the font is loaded: `size` is the pixel height it is rendered at, `chars` the characters it holds (by default printable ASCII, 32 to 126); each entry has a few pixels of distance around the character
 - Image fonts and rendering characters on the fly come later
+- Decided (2026-12-12): a font has a name, given as the first parameter of `loadFont`; the name is case insensitive. The UI styles name their fonts this way ([UI](specs-gfx-ui.md) 6.6), and `findFont` gives the font loaded with a name
+- Decided (2026-12-12): gfx embeds a default font, Roboto (Apache 2.0), so a program has text before it loads any font. It has two names, `default` and `roboto`: a style or a `findFont` that asks for Roboto by name finds it. It is rendered at 24 px with the Latin-1 characters (32 to 126 and 160 to 255), and `ctx.defaultFont` gives it directly
+- Decided (2026-12-12): `findFont` with a name no font has gives null and raises the silent `FontNotFoundException` (a function that throws gives the zero value, Dflat spec 15.7.3)
+- Decided (2026-12-12): a `loadFont` with a name a font already has gives null and raises the silent `RedefiningFontException`: the new font is not loaded and the name stays with the font that has it
+- `FontNotFoundException` and `RedefiningFontException` are silent exceptions of gfx (library exceptions, no ID of the standard list)
 
 ```
-public fun ->Font loadFont(arr<byte> ttf, r32 size, string chars = <printable ASCII>)    // GfxCtx
+public fun ->Font loadFont(string name, arr<byte> ttf, r32 size, string chars = <printable ASCII>)    // GfxCtx
+public fun Font findFont(string name)                                                               // GfxCtx
+public Font defaultFont { R: }                                                                      // GfxCtx: the embedded Roboto
 ```
 
 ```
 public class Font {
-  public readonly string fontName
+  public readonly string name               // the name given to loadFont, used by the UI styles and findFont
+  public readonly string fontName           // the family name written in the TTF
   public readonly r32 size
-  public readonly Texture atlas         // owned by the font, never shared
-  public readonly map<char, FontCoords> coords
-}
-
-public struct<fixed> FontCoords {
-  r32 top,          // the box of the character in the atlas, in pixels
-  r32 left,
-  r32 width,
-  r32 height,
-  r32 xoff,         // the top-left of the box from the pen on the baseline (y down)
-  r32 yoff,
-  r32 advance       // how far the pen moves after the character
+  public readonly Atlas atlas                // one entry per character, owned by the font, never shared
+  public fun i32 entryOf(char c)             // the entry of the character in the atlas; -1: the font does not have it
+  public fun r32 advance(char c)             // how far the pen moves after the character (0: the font does not have it)
+  public fun r32 kerning(char a, char b)     // added to the advance of a when b follows it
 }
 ```
-- The characters the font does not have are left out of `coords`
+- The characters the font does not have get no entry
 - `measure` gives the box of a text laid out as a Label does it ([2D](specs-gfx-g2d.md) 3.3), without a label: `width` 0 wraps only at `\n`
 
 ```
 public fun (r32 width, r32 height) measure(string text, r32 width = 0)   // Font
 ```
 
-```
-public struct<fixed> Rect {   // a rectangle in pixels: the frames of a sprite sheet
-  r32 x,
-  r32 y,
-  r32 width,
-  r32 height
-}
-```
 
 ### 2.8 Cameras
 - One Camera class (a Node3D) for both 2D and 3D; the 2D viewport can tilt it (rotating the camera axis)
@@ -338,10 +372,11 @@ public struct<fixed> Rect {   // a rectangle in pixels: the frames of a sprite s
 
 ```
 public enum Projection { Perspective, Orthographic }
+public enum FovAxis { Horizontal, Vertical }
 
 public class Camera : Node3D {
   public Projection projection
-  public r32 fov                        // Perspective: vertical field of view
+  public r32 fov                        // Perspective: field of view in radians, horizontal by default (ctx.fovAxis)
   public r32 orthoHeight                // Orthographic: visible height in world units
   public r32 near
   public r32 far
@@ -361,8 +396,15 @@ The aspect ratio comes from the window (or from `targetTexture` when set) and is
 1. It polls the OS events: the input ([8.5](specs-gfx-input.md#85-frames)) and the window events (2.3)
 2. It updates the input state (just pressed, just released), then fires the action events ([8.7](specs-gfx-input.md#87-actions-as-events))
 3. It rebuilds the global matrices, in one pass (3.5)
-4. For each window, for each viewport from the last to the first (2.4): it sorts the visible nodes by `zindex` ([3.6](specs-gfx-g2d.md#36-draw-order-zindex)) and draws them
+4. For each window, for each viewport from the back to the front (zindex, 2.4): it sorts the visible nodes by `zindex` ([3.6](specs-gfx-g2d.md#36-draw-order-zindex)) and draws them
 5. It presents each window
+- Decided (2026-12-12): `update()` returns a `lapse`, the time of the work of the frame: the steps above (the events, the UI, the vertices, the commands given to the GPU) without the time spent waiting for the GPU or for the screen (vsync). The program can ignore it. It stays meaningful when a frame does not wait for the screen (a later option)
+
+Rendering internals (decided 2026-12-12):
+- Culling: a 2D node whose box is outside the world rectangle of its window is not collected (a bounding-box test while the tree is walked); 3D frustum culling comes with 3D
+- Batching: one draw for each run of quads with the same texture, in the order of 3.6 (equal values are never reordered). Later: one draw for all the textures through a texture array (Vulkan descriptor indexing), the texture index in the vertex
+- The vertices are written again at every frame; keeping them between frames and writing only the changed nodes is decided with the transform cache (3.5)
+- A quad is 4 vertices and a shared index buffer (6 indices)
 
 ## 3. Graphic nodes
 - All the node traits are in gfx.core
@@ -461,7 +503,7 @@ public struct<fixed> Quaternion {
 
   // Creation (static)
   public static fun Quaternion fromAxisAngle(Vec3 axis, r32 radians)
-  public static fun Quaternion fromEuler(r32 pitch, r32 yaw, r32 roll)   // x, y, z axes
+  public static fun Quaternion fromEuler(r32 pitch, r32 yaw, r32 roll)   // x, y, z axes, in the order of Godot (YXZ)
 
   // Operations
   unrestricted fun Quaternion multiply(Quaternion other)   // this then other (composes rotations)
@@ -475,9 +517,11 @@ public struct<fixed> Quaternion {
 
   // Conversion
   unrestricted fun Matrix4 toMatrix()
-  unrestricted fun Vec3 toEuler()
+  unrestricted fun Vec3 toEuler()                          // pitch, yaw, roll (x, y, z), YXZ
 }
 ```
+- Euler angles follow Godot (Vulkan has no rotations): the order is YXZ, the rotation is yaw (Y) · pitch (X) · roll (Z), so a vector is turned around Z first, then X, then Y
+- `normalize()` of a zero quaternion gives the identity and raises the silent `GfxMathException` (fail to default)
 
 ### 3.5 Transform cache (open design, to be planned well: huge impact on performance)
 - Each node has a local matrix and a global matrix (position, rotation, scale, pivot). They are cached and must be updated when a local value or an ancestor changes
@@ -494,14 +538,14 @@ public struct<fixed> Quaternion {
 All by value, in gfx.core.
 
 ### 4.1 Vec2, Vec3 and Vec4
+- Vec2, Vec3 and Vec4 are `struct<simd>` (Dflat spec 11.1.5.6): `+ - * /` (vector and scalar), unary `-`, `==`, `!=` and `sum()` come from the language, with SIMD instructions where the target has them, plain operations otherwise. Vec3 takes the space of 4 r32
+- `normalize()` of a zero vector gives the zero vector and raises the silent `GfxMathException` (fail to default)
+
 ```
-public struct<fixed> Vec2 {
+public struct<simd> Vec2 {
   r32 x = 0,
   r32 y = 0
 
-  unrestricted fun Vec2 add(Vec2 other)
-  unrestricted fun Vec2 subtract(Vec2 other)
-  unrestricted fun Vec2 scale(r32 factor)
   unrestricted fun r32 dot(Vec2 other)
   unrestricted fun r32 length()
   unrestricted fun Vec2 normalize()
@@ -509,14 +553,11 @@ public struct<fixed> Vec2 {
   unrestricted fun Vec2 lerp(Vec2 target, r32 amount)    // amount 0..1
 }
 
-public struct<fixed> Vec3 {
+public struct<simd> Vec3 {
   r32 x = 0,
   r32 y = 0,
   r32 z = 0
 
-  unrestricted fun Vec3 add(Vec3 other)
-  unrestricted fun Vec3 subtract(Vec3 other)
-  unrestricted fun Vec3 scale(r32 factor)
   unrestricted fun r32 dot(Vec3 other)
   unrestricted fun Vec3 cross(Vec3 other)
   unrestricted fun r32 length()
@@ -525,15 +566,12 @@ public struct<fixed> Vec3 {
   unrestricted fun Vec3 lerp(Vec3 target, r32 amount)
 }
 
-public struct<fixed> Vec4 {
+public struct<simd> Vec4 {
   r32 x = 0,
   r32 y = 0,
   r32 z = 0,
   r32 w = 0
 
-  unrestricted fun Vec4 add(Vec4 other)
-  unrestricted fun Vec4 subtract(Vec4 other)
-  unrestricted fun Vec4 scale(r32 factor)
   unrestricted fun r32 dot(Vec4 other)
   unrestricted fun r32 length()
   unrestricted fun Vec4 normalize()
@@ -560,8 +598,8 @@ public struct<fixed> Matrix4 {
   public static fun Matrix4 fromTransform(Vec3 position, Quaternion rotation, Vec3 scale)
 
   // Camera (static, built for Vulkan clip space: Y down, depth 0..1)
-  public static fun Matrix4 perspective(r32 fov, r32 aspect, r32 near, r32 far)
-  public static fun Matrix4 orthographic(r32 width, r32 height, r32 near, r32 far)
+  public static fun Matrix4 perspective(r32 fov, r32 aspect, r32 near, r32 far, FovAxis axis = FovAxis.Horizontal)   // fov in radians
+  public static fun Matrix4 orthographic(r32 width, r32 height, r32 near, r32 far)   // centered on the camera
   public static fun Matrix4 lookAt(Vec3 eye, Vec3 target, Vec3 up)
 
   // Operations
@@ -573,32 +611,46 @@ public struct<fixed> Matrix4 {
 }
 ```
 - `fromTransform` is the one a node uses to build its model matrix
+- `inverse()` of a singular matrix gives the identity and raises the silent `GfxMathException` (fail to default)
+- `GfxMathException` is a silent exception of gfx (a library exception, no ID of the standard list)
 - For a 2D node the matrix is built the same way with z = 0 and the rotation around Z
 - The global position, rotation and scale are read back from the global matrix; with non-uniform parent scale plus rotation a shear appears and cannot be fully read back
 
 ### 4.3 Color
-- Decided: `Color` holds linear values, with automatic conversion to sRGB when needed
+- Decided (2026-12-12): `Color` holds sRGB values, from 0 to 1. The constructor, `fromBytes` and `fromHtml` store their values as given; `toBytes` and `toHtml` give them back as they are
 - Four r32 (shaders and clear colors use 32-bit floats), default opaque white so a default tint changes nothing
-- `fromHtml` and `fromBytes` take sRGB values and convert them to linear: `#ff0080` is stored as (1.0, 0.0, 0.216); only the blue changes as 0 and 1 are the same in both spaces. The matching `toHtml` and `toBytes` convert back
-- With an sRGB framebuffer the hardware converts to sRGB on write, a UNORM framebuffer would convert in the shader
+- `fromLinear` takes linear values, as reals from 0 to 1 or as bytes from 0 to 255 (two overloads), and converts them to sRGB; `toLinear` (reals) and `toLinearBytes` convert back. Alpha is never converted
+- A viewport in sRGB space (the default, 2.5) draws the values as they are; one with `linearBlending` converts a `Color` given to a shader parameter to linear (5.6)
+- Named colors (decided 2026-12-12): the named colors of CSS (CSS Color Module Level 4, 148 names, plus `Transparent`, 0 0 0 0) are static constants of the class `gfx.core.Colors`, in PascalCase as enum values: `Colors.Red`, `Colors.CornflowerBlue`, `Colors.RebeccaPurple`. Their values are the sRGB values of CSS, as `fromHtml` gives them. A struct cannot hold static constants (Dflat spec 11.1.5.1), so they are not in `Color`
 - A GLSL `vec4` has no color space, it is linear in practice only because of the formats around it: sampling an sRGB texture gives linear values, writing to an sRGB framebuffer converts them back
 - The negative values trick (a sign to mark non-linear colors) was discarded: `0` has no negative form, any math would have to preserve the sign, and the value would not mean 0..1 at a glance
 
 ```
 public struct<fixed> Color {
-  r32 red = 1,
-  r32 green = 1,
-  r32 blue = 1,
-  r32 alpha = 1
+  r32 r = 1,
+  r32 g = 1,
+  r32 b = 1,
+  r32 a = 1
 
-  public static fun Color fromBytes(u8 red, u8 green, u8 blue, u8 alpha)   // sRGB 0..255 converted to linear 0..1
-  public static fun Color fromHtml(string text)                            // "RGB", "RRGGBB" or "RRGGBBAA", a leading # is accepted but not required; converted to linear
+
+  public static fun Color fromBytes(u8 red, u8 green, u8 blue, u8 alpha)       // sRGB 0..255, as is
+  public static fun Color fromHtml(string text)                                // "RGB", "RRGGBB" or "RRGGBBAA", a leading # is accepted but not required; sRGB, as is
+  public static fun Color fromLinear(r32 red, r32 green, r32 blue, r32 alpha)  // linear 0..1, converted to sRGB
+  public static fun Color fromLinear(u8 red, u8 green, u8 blue, u8 alpha)      // linear 0..255, converted to sRGB
   unrestricted fun Color lerp(Color target, r32 amount)
-  unrestricted fun string toHtml()                                         // possibility: converts back to sRGB
-  unrestricted fun u8 red, u8 green, u8 blue, u8 alpha toBytes()           // possibility: converts back to sRGB
+  unrestricted fun string toHtml()                                             // sRGB
+  unrestricted fun u8 red, u8 green, u8 blue, u8 alpha toBytes()               // sRGB 0..255
+  unrestricted fun r32 red, r32 green, r32 blue, r32 alpha toLinear()          // linear 0..1
+  unrestricted fun u8 red, u8 green, u8 blue, u8 alpha toLinearBytes()         // linear 0..255
 }
 ```
-Open: named colors, alpha blending rules, and the format of the framebuffer (sRGB or UNORM).
+```
+public class Colors {
+  public static const Color Red = Color(1, 0, 0, 1)
+  public static const Color CornflowerBlue = Color.fromBytes(100, 149, 237, 255)
+  // ... the 148 CSS named colors, and Transparent
+}
+```
 
 ## 5. Shaders and materials
 Preliminary: this part is mostly proposals.
@@ -625,7 +677,7 @@ shader MyShader {
 - Stages now: vertex, fragment, compute. Other modern stages later
 - A block is either compute-only or graphics (vertex and/or fragment), never both
 - `vertex` is optional: a fragment-only block uses the built-in default vertex stage from gfx. Its output struct is defined by gfx, and the fragment parameter must match it. A screen shader (2.4) only needs the fragment part
-- When both are present, the compiler checks that the `vertex` return type and the `fragment` parameter type are the same struct
+- When both are present, the compiler checks that the `vertex` return type and the `fragment` parameter type are the same struct (decided 2026-12-12: the fragment always takes the vertex output struct, the one of gfx in a fragment-only block; the sketch `fun vout fragment(vin in)` of 5.9 is this rule with other names)
 - The vertex input struct defines the vertex buffer layout (derived). The shader declares no vertex buffer; gfx binds it
 - The vertex output struct must contain the field `position` (`vec4`), the screen position
 - `fragment` returns a `vec4` for one render target, or a struct (one field per target) for several
@@ -641,49 +693,45 @@ public class Shader {
 ```
 shader MyCompute {
   public SomeType inputPar
-  public &ReturnType outputRes
-  layout(x=3, y=4, z=1)          // group size
-  fun ReturnType compute() {
-    ... uses inputPar ...
-    return result
+  public &arr<vec4> outputRes      // writable: the threads write their results here
+  layout(x=3, y=4, z=1)            // group size
+  fun compute() {
+    ... uses inputPar, writes outputRes ...
   }
 }
 ```
 - `layout(x=.., y=.., z=..)` declares the group size (threads per group). Omitted axes default to 1. `layout` is used only for this
 - Group size and group count are each 3 numbers (x, y, z); an unused axis is 1. Threads per axis = group size × group count
-- The group count is given by the CPU at the call: `res = wait sh.compute(count_x, count_y, count_z)` (async and `wait` are not yet decided in the language, Specs/20)
-- `compute` takes no parameters. Its inputs are the `public` fields (set from the CPU on the shader object before the call) and the built-in variables
-- Each thread writes its own place in the writable (`&`) resources. The call returns what the threads wrote, after completion, so the CPU knows where to read results
+- The group count is given by the CPU at the call: `compute(x, y = 1, z = 1)`, so `wait sh.compute(64)` for one axis and `wait sh.compute(3, 2, 1)` for three (async and `wait` are not yet decided in the language, Specs/20)
+- `compute` takes no parameters and returns nothing (decided 2026-12-12). Its inputs are the `public` fields (set from the CPU on the shader object before the call) and the built-in variables
+- Each thread writes its own place in the writable (`&`) fields. The results stay on the GPU: the next compute or draw uses them as they are, with no copy
+- After the `wait`, the CPU reads the results through the writable fields of the shader object (`sh.outputRes`). The copy from the GPU is made only when the program reads the field, never after each call
 
 Compute on a buffer:
 ```
-public &arr<vec4>[1024] buffer
-layout(x=16, y=16, z=1)
-fun arr<vec4> compute() {
-  i32 pos = 4 * (globalId.x + globalId.y * 16)
-  for i=0..4 {
-    buffer[pos + i].r = buffer[pos + i].g
-    buffer[pos + i].g = buffer[pos + i].b
+shader Shift {
+  public &arr<vec4>[1024] buffer
+  layout(x=16, y=16, z=1)
+  fun compute() {
+    u32 pos = 4 * (globalId.x + globalId.y * groupSize.x * groupCount.x)
+    for i in 0..4 {
+      buffer[pos + i].r = buffer[pos + i].g
+      buffer[pos + i].g = buffer[pos + i].b
+    }
   }
-  return buffer
 }
+
+Shift sh = Shift()
+wait sh.compute(1)        // after the wait, sh.buffer holds what the threads wrote (read from the GPU when it is read)
 ```
-Used as `res = wait sh.compute(1, 1, 1)`.
 
 ### 5.4 Types
-Type settings: all settings of a type go in `<...>` right after the type, comma-separated. `public` and `&` (writable) are prefixes.
+Type settings (decided 2026-12-12): all settings of a type go in `<...>` right after the type, comma-separated, as the layout tags of Dflat (`struct<fixed>`, `struct<simd>`). The words of the settings are read only there, they are not keywords. `public` and `&` (writable) are prefixes.
 ```
 public sampler2d<nearest, clamp> mask
 public &image2d<rgba8> output
 i32<flat> materialId
 vec2<noperspective> screenUv
-```
-This part is under discussion. Another possibility is to use the tags as prefixes and use the <type> to specify the actual types
-```
-public nearest clamp sampler2d mask
-public &image2d<rgba8> output // In this case it is a type so it can stay here
-flat i32 materialId
-noperspective vec2 screenUv
 ```
 
 Interpolation (vertex output to fragment input), settings on fields of the shared struct:
@@ -707,7 +755,7 @@ u8 u16 u32 u64       unsigned ints
 bool                 not allowed in buffers (no memory layout)
 ```
 - 32-bit ints and floats and `bool` are available on every device; 8, 16 and 64-bit types need optional device features
-- Compiler, knowing the targets can automatically remove or promote types to available ones (see conflicts)
+- No silent promotion (decided 2026-12-12): a shader uses its types as written, so the layout of a buffer is the one the program declared on both sides. The compiler emits the capabilities the types need and warns when a shader uses 8, 16 or 64-bit types ("they need optional device features"); gfx checks the features of the device when it builds the pipeline, and a missing one raises a runtime exception (5.6)
 - No `i128`+, `dec`, `char`, `string`
 
 Vector and matrix types:
@@ -721,7 +769,7 @@ Vector and matrix types:
   - The result type follows the component count (`a.rgb` is `vec3`, `a.x` is scalar)
 - Bit reinterpretation uses Dflat transmute `[type]x`
 
-Arrays: `arr<T>[n]` as in the language (`arr<vec4>[8]`, `public &arr<vec4>[1024] buffer`).
+Arrays: `arr<T>[n]` as in the language (`arr<vec4>[8]`, `public &arr<vec4>[1024] buffer`). Without the size, `arr<T>` is an array whose length is known only when the program runs (decided 2026-12-12): allowed only on the buffer fields (`public arr<vec4> data`, `public &arr<vec4> results`); each such buffer gets its own block, so the GLSL rule that a runtime-sized array is the last member of its block always holds.
 
 ### 5.5 Inputs and resources
 All external inputs are `public` fields (no `uniform` keyword).
@@ -768,7 +816,7 @@ Material<MyShader> m = Material<MyShader>()
 m.tint = Vec4(1, 1.1, 2, 3.5)           // checked at compile time against MyShader.tint
 ```
 - `ShaderHolder` is defined once and applied to `Material` and to the viewports (2.4)
-- Colors: setting a parameter from a `Color` stores it as is (it is already linear); setting it from raw floats is never converted. The texture color space comes from the texture format. So no `source_color` hint is needed
+- Colors: setting a parameter from a `Color` passes its sRGB values as they are in a viewport in sRGB space (the default, 2.5) and converts them to linear in a viewport with `linearBlending`; setting it from raw floats is never converted. The texture color space comes from the texture format. So no `source_color` hint is needed
 - The built-in default shaders define their own parameter names (like `mainTexture` and `color`) as a plain naming convention. Model loaders (glTF, later) would have to map their material data onto the names a shader exposes
 - Possible later: a per-object override on top of a shared material (Godot instance uniforms, Unity property blocks)
 
@@ -807,7 +855,7 @@ Fixed camelCase names, no prefix. The compiler recognizes them in the source and
 ```
 vertex:    vertexIndex, instanceIndex
 fragment:  fragCoord, frontFacing
-compute:   globalId, localId, workGroupId      (each 3 numbers: x, y, z)
+compute:   globalId, localId, workGroupId, groupSize, groupCount   (each 3 numbers: x, y, z; groupSize from layout, groupCount from the call)
 all:       time, modelMatrix, viewMatrix, projectionMatrix, viewportSize
            texture, uv, color (the node tint), vertex, normal (the attributes of a mesh)
 ```
@@ -914,15 +962,7 @@ fun vec4[] compute() {
 Used as `res = wait sh.compute(1, 1, 1)`.
 
 ### 5.10 Conflicts and open items
-CONFLICTS (both versions kept, not resolved):
-1. Arrays of unknown length (only as buffer resources): `vec4[]` (earlier upload and original compute sketch) or another form, such as `arr<vec4>` with no size. Fixed length uses `arr<T>[n]` (5.4)
-2. Group count at the call: `compute(count_x, count_y, count_z)`, `compute(1, 1, 1)`, `compute(3, 2, 1)` vs `compute(groupCount)` (original sketch)
-3. Compute return type: `fun ReturnType compute()`, `fun arr<vec4> compute()`, `fun vec4[] compute()` (earlier upload, original sketch) vs `fun compute()` with no return type, `compute()` (sketches)
-4. Sketch `fun vout fragment(vin in)`: fragment takes `vin` and returns `vout`, whereas 5.2 says a fragment takes the vertex output struct
-5. Type settings notation: `<...>` after the type vs tags as prefixes (under discussion). The other sections use only `<...>`
-6. Scalar types: "compiler can remove or promote types to available ones" (earlier upload only) vs "8, 16 and 64-bit types need optional device features" and the open items on layout and alignment (promotion changes size in buffers)
-7. Compute example declares `outputRes` but returns `result`
-8. Index computation in the compute buffer example: `i32 pos = 4 * (globalId.x + globalId.y * 16)` vs `i32 pos = globalId * 4` (original sketch)
+CONFLICTS: all eight resolved on 2026-12-12 (unknown-length arrays 5.4, group count and compute results 5.3, fragment parameter 5.2, type settings and scalar types 5.4, the buffer example and the built-ins groupSize / groupCount 5.3, 5.8). The sketches of 5.9 are kept as they were written
 
 OPEN ITEMS:
 - Built-in names that clash: the input `vertex` with the stage function `vertex`, the input `texture` with the function `texture`
@@ -932,7 +972,7 @@ OPEN ITEMS:
 - GPU buffers must be clearly defined (storage buffers vs textures used as data buffers)
 - Layout of `<fixed>` structs in shader buffers: std140 vs std430 (check or specify)
 - Alignment and padding on CPU and GPU (vectors, matrices, arrays, nested structs) must be fully specified
-- Compute: how the return type of `compute` is declared and tied to the returned resource; how a returned buffer reaches the CPU (readback, gfx); synchronization between computes and draws
+- Compute: synchronization between computes and draws
 - Exact shader subset (types, control flow, what is forbidden)
 - Integer interface field without `<flat>`: compile error or implicit flat
 - Error reporting (compiler errors and glslc errors mapped to source lines)
@@ -947,10 +987,7 @@ OPEN ITEMS:
 - Init parameters (probably none)
 - Color: named colors
 - Transform cache choice (3.5): one pass per frame for now, TO REVISIT
-- Window: the default background color
-- Window event: close semantics
 - Shaders: see 5.10
-- Rendering internals: batching, the details of the sorting, culling (the frame cycle is 2.9)
 - Threading: which tasks may call gfx, and where the OS messages are pumped
 - Lifetime: shutdown; what a closed object gives on read (1.5)
 - Threads: an object is used by the runnable that owns it; what happens when two runnables use objects of the same window

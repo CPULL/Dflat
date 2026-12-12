@@ -130,6 +130,14 @@ public sealed partial class CodeGen {
 
   // operators with date, time, clock and lapse (spec 3.3, 3.4)
   Expr TimeOp(string op, Expr l, Expr r, Node at) {
+    if (l.Type == "lapse" && r.Type == "lapse") {
+      if (op is "==" or "!=" or "<" or "<=" or ">" or ">=") {   // any two units: 10 ms equals 10.0 ms
+        return new Expr($"(df_lapse_cmp({l.Code}, {r.Code}) {op} 0)", "bool");
+      }
+      if (op is "+" or "-") {
+        return new Expr($"df_lapse_add({l.Code}, {r.Code}, {(op == "+" ? 1 : -1)})", "lapse");
+      }
+    }
     if (op is "==" or "!=") {
       string equal = EqualsCode(l, r, at);
       return new Expr(op == "==" ? equal : $"(!{equal})", "bool");
@@ -152,9 +160,6 @@ public sealed partial class CodeGen {
       throw Error($"cannot apply '{op}' to {l.Type} and {r.Type}", at);
     }
     if (op is "<" or "<=" or ">" or ">=") {
-      if (l.Type == "lapse") {
-        throw Error("lapses of different units cannot be ordered yet", at);
-      }
       return new Expr($"({l.Code} {op} {r.Code})", "bool");   // a null date, time or clock sorts first
     }
     if (op == "-" && l.Type == "date") {

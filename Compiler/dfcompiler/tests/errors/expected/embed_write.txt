@@ -1,0 +1,1 @@
+embed_write.df(4): error: 'data' is a read-only reference: its items cannot be assigned

@@ -278,6 +278,9 @@ sealed partial class SourceLoader {
               : $"public static fun {className} dfiCtor({ctor.Groups["params"].Value})";
             symbols[nsBase + line + 1] = (ctor.Groups["sym"].Value, ctor.Groups["err"].Success);
             ctorLines.Add(nsBase + line + 1);
+            if (ctor.Groups["reads"].Success) {
+              readParams[nsBase + line + 1] = ctor.Groups["reads"].Value.Trim()["reads".Length..].Trim();   // the arrays it only reads
+            }
             continue;
           }
           var method = DfiFunLine.Match(text);
@@ -467,7 +470,7 @@ sealed partial class SourceLoader {
 
   // public Name(<params>) -> <symbol> [error]: a constructor
   static readonly System.Text.RegularExpressions.Regex DfiCtorLine =
-    new(@"^public\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\((?<params>.*)\)\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?\s*$");
+    new(@"^public\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)\((?<params>.*)\)\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?(?<reads>\s+reads\s+[0-9,]+)?\s*$");
 
   // public static [const] <type> <name> -> <symbol>: a static field of a class
   static readonly System.Text.RegularExpressions.Regex DfiStaticFieldLine =
@@ -483,7 +486,7 @@ sealed partial class SourceLoader {
 
   // public [static] fun <results> <name>(<params>) -> <symbol> [error]   |   unrestricted fun ...
   static readonly System.Text.RegularExpressions.Regex DfiFunLine =
-    new(@"^(?<decl>(public|unrestricted)\s.*\bfun\b.*\))\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?(?<unsafe>\s+taskunsafe)?(?<getter>\s+getter)?(?<reads>\s+reads\s+[0-9,]+)?\s*$");
+    new(@"^(?<decl>(public|unrestricted|internal)\s.*\bfun\b.*\))\s*->\s*(?<sym>[A-Za-z_][A-Za-z0-9_]*)(?<err>\s+error)?(?<unsafe>\s+taskunsafe)?(?<getter>\s+getter)?(?<reads>\s+reads\s+[0-9,]+)?\s*$");
 
   // cvar <type> <name> -> <symbol> [rw]: a C variable of a built binding (spec 22)
   static readonly System.Text.RegularExpressions.Regex DfiCVarLine =

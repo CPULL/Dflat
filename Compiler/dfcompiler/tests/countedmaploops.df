@@ -1,0 +1,16 @@
+// the loop variable over the values of a map<K, @T> is a usage of each object (spec 12.7): usersCount, a counted receiver
+import Root
+class Dog(string n) { public string name = n }
+fun keep(@Dog d) { Console.log($"keep {d.name} {d.usersCount}") }
+map<string, @Dog> m = ["a": Dog("a"), "b": Dog("b")]
+@Dog held = m["b"]
+for (string k, var d) in m { Console.log($"{k} {d.name} {d.usersCount}") }
+for (string k, @Dog d) in m { keep(d) }
+for string k, @Dog d in m { @Dog c = d
+ Console.log(c.usersCount) }
+for @Dog d in m.values { Console.log($"{d.name} {d.usersCount}") }
+for var d in m.values { keep(d) }
+hmap<i32, @Dog> h = [1: Dog("h")]
+for (i32 k, @Dog d) in h { Console.log($"{k} {d.name} {d.usersCount}") }
+for @Dog d in h.values { Console.log(d.usersCount) }
+Console.log(held.usersCount)

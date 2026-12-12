@@ -1,4 +1,4 @@
-// a mutex as a field is not built yet: a compile error at its declaration, also when it is never used (spec 20.13)
+// a mutex is never a field: a compile error at its declaration, also when it is never used (spec 20.13)
 import Root
 import Root.Tasks
 class Bank {

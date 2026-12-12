@@ -1,0 +1,1 @@
+main.df(6): error: string(->h) frees the C text with the freeing function of its handle, and Plain has none: a fun with [~Plain name] (spec 4.4.6, 22.5)

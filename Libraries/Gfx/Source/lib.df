@@ -4,6 +4,7 @@
 // The sprites and the labels are textured quads of one Vulkan pipeline, batched by texture (shaders: SPIR-V in core/shaders.df).
 // The objects are plain objects owned by the program (specs-gfx-core.md 1.5, 2026-11-30): no counted objects in the API.
 // Built so far: gfx.core (context, windows with the resize modes, 2D viewports, textures from raw pixels, the frame cycle of 2.9),
-// gfx.g2d (Sprite, SpriteSheet and MultiSprite, Label with alignment and wrapping, the draw order), fonts from TTF data, gfx.input (actions and their queries). Not yet: cameras, canvas,
-// 3D, UI, the action events (8.7), linearBlending (only the default sRGB-space blending of 2D).
+// gfx.g2d (Sprite, MultiSprite on an Atlas with a pivot per frame and frame names, Label with kerning, fontSize, bold, width and height, the alignments (align with Justify, alignV) and wrapping, the draw order), fonts from TTF data with names, as SDF atlases and the embedded default font Roboto, gfx.input (actions and their queries, the wheel,
+// the typed text), gfx.ui (first step: ViewportUI.setDOM with a UIPage, a .ui text in XAML embedded in the program, the nodes div and label as NodeUI (Registrable: program classes too) with ids, properties, getChild and getParent, styles with fontSize, fontFace, bold, color, width, height, padding, margin, gap and the alignments, immediate style values on a node, style parents and the inheritance of the font, color and text alignment along the nodes). Not yet: cameras, canvas, 3D,
+// the UI layout and styles, the action events (8.7).
 namespace gfx

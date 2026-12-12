@@ -1,0 +1,1 @@
+task_property_increment.df(11): error: a property of a task is read or written alone: for more, write a method of the task (spec 20.1)

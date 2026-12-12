@@ -105,7 +105,8 @@ public sealed partial class CodeGen {
   // string(addr) borrows a C text (UTF-8 ended by a 0) and never frees it; string(->addr) takes it and frees it with free() when the string
   // ends or changes; string(addr!) copies it at once and never frees it (spec 4.4.6, 15.9). The result is a string?: a null addr gives null,
   // and string s = string(p) takes "" for it. ->x empties the variable or field x (it no longer owns the text); ->f() takes the result.
-  // A StringEncoding (UTF8 by default) can follow: any encoding but UTF8 reads the text in that encoding and copies it (taken: freed at once)
+  // A StringEncoding (UTF8 by default) can follow: any encoding but UTF8 reads the text in that encoding and copies it (taken: freed at once).
+  // string(->h) on a handle made of addr takes the text and frees it with the freeing function of the handle (spec 4.4.6, 22.5)
   Expr StringFromAddr(List<Node> args, Scope scope, Node at) {
     const string forms = "string(addr) borrows a C text, string(->addr) takes it, string(addr!) copies it; a StringEncoding can follow (spec 4.4.6)";
     if (args.Count is < 1 or > 2 || args[0].Kind == "Named" || args.Count == 2 && args[1].Kind == "Named" && args[1].Text != "encoding") {
@@ -119,7 +120,22 @@ public sealed partial class CodeGen {
     if (IsPointer(value.Type) && PointedType(value.Type) is "char" or "u8" or "i8" && !owned) {
       value = new Expr($"((void*)({value.Code}).cur)", "addr");   // a C text a native gave as *char (spec 22): its address
     }
-    if (value.Type is not ("addr" or "null")) {
+    string freer = "NULL";   // the text is freed with free()
+    string? handleMove = null;
+    if (handles.TryGetValue(value.Type, out var handle)) {
+      string name = DisplayName(handle.Name);
+      if (!owned) {
+        throw Error($"a C text in a handle is taken with string(->h), which frees it with the freeing function of {name} (spec 4.4.6)", at);
+      }
+      if (handle.Base != "addr") {
+        throw Error($"string(->h) takes a handle made of addr, the address of a C text: {name} is made of {handle.Base} (spec 4.4.6)", at);
+      }
+      if (handle.Free == null) {
+        throw Error($"string(->h) frees the C text with the freeing function of its handle, and {name} has none: a fun with [~{name} name] (spec 4.4.6, 22.5)", at);
+      }
+      freer = HandleTextFreer(handle);
+      handleMove = operand.Kind is "Name" or "Member" ? HandleMoveOut(operand, value.Type, scope, at) : value.Code;
+    } else if (value.Type is not ("addr" or "null")) {
       throw Error($"string(...) takes an addr, not {value.Type}: {forms}", at);
     }
     string? encoding = null;
@@ -134,8 +150,8 @@ public sealed partial class CodeGen {
     if (value.Type == "null") {
       return new Expr("((df_opt_string){0})", "string?", true);
     }
-    string code = value.Code;
-    if (owned && operand.Kind is "Name" or "Member" or "Index") {
+    string code = handleMove != null ? $"((void*)({handleMove}))" : value.Code;
+    if (handleMove == null && owned && operand.Kind is "Name" or "Member" or "Index") {
       var target = LValue(operand, scope);
       if (target.IsConst) {
         throw Error("a const cannot be moved", operand);
@@ -146,9 +162,20 @@ public sealed partial class CodeGen {
     }
     if (encoding != null || copied) {
       NeedChunk("text");   // df_str_from_c_enc (RuntimeText.cs)
-      return new Expr($"df_str_from_c_enc({code}, (int32_t)({encoding ?? "0"}), {(owned ? 1 : copied ? 2 : 0)})", "string?", true);
+      return new Expr($"df_str_from_c_enc({code}, (int32_t)({encoding ?? "0"}), {(owned ? 1 : copied ? 2 : 0)}, {freer})", "string?", true);
     }
-    return new Expr($"df_str_from_c_opt({code}, {(owned ? "true" : "false")})", "string?", true);   // a null addr is null (spec 7.1)
+    return new Expr($"df_str_from_c_opt({code}, {(owned ? "true" : "false")}, {freer})", "string?", true);   // a null addr is null (spec 7.1)
+  }
+
+  readonly HashSet<string> handleTextFreers = new();   // the df_hfree_ functions already written
+
+  // the C function a string calls to free a C text it took from a handle: it calls the freeing function of the handle (spec 4.4.6, 22.5)
+  string HandleTextFreer(HandleInfo handle) {
+    string fn = "df_hfree_" + new string(handle.Name.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray());
+    if (handleTextFreers.Add(fn)) {
+      callbackWrappers.Append($"static void {fn}(void* p) {{\n  (void){handle.Free!.CName}(({CType(handle.Name)})p);\n}}\n");
+    }
+    return fn;
   }
 
   readonly HashSet<string> conventionsDefined = new();   // the DF_CC_ macros already written

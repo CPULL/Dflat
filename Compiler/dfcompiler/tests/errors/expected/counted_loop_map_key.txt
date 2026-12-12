@@ -1,0 +1,1 @@
+counted_loop_map_key.df(6): error: the keys of a map are not counted: @ goes on the value, for (k, @T v) in m (spec 12.7)

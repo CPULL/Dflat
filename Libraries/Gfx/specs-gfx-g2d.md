@@ -108,15 +108,10 @@ public class Sprite : Node2D {
   public Texture texture { W: ... }            // the texture it draws: kept alive on the native side while used (1.5)
 }
 
-public class SpriteSheet {                     // the images of a sprite: a texture and its frames, made by GfxCtx.loadSheet
-  public readonly Texture texture              // owned by the sheet
-  public readonly u32 frameCount
-  public fun Rect frame(u32 i)                 // in pixels of the texture
-}
-
-public class MultiSprite : Node2D {            // shows one frame of its sheet
-  public SpriteSheet sheet { W: ... }          // kept alive on the native side while used (1.5)
+public class MultiSprite : Node2D {            // shows one entry (a frame) of its atlas (core 2.6)
+  public Atlas atlas { W: ... }                // kept alive on the native side while used (1.5)
   public u32 frame
+  public fun bool frameNamed(string name)      // shows the entry with that name; false (frame unchanged): no entry has it
 }
 ```
 ```
@@ -131,31 +126,40 @@ for i = 0..maze.len {
 ```
 - The fields come from `Node2D` (`pos`, `rotation`, `scale`, `pivot`, `zindex`, `tint`, `visible`) and are properties: a write is given to the native sprite at once, a read gives the value back
 - Open: reading `texture` back (the program owns the texture objects, so the native side cannot give one back)
-- Sprite is only the plain sprite: one texture. A sprite with several images is a `MultiSprite`, which shows one frame of a `SpriteSheet`; many MultiSprites can share one sheet
-- `loadSheet(texture, frameWidth, frameHeight, spacing, margin)` cuts the texture in a grid: the frames are numbered left to right, then top to bottom; `margin` is the empty border around the texture, `spacing` the gap between frames. `loadSheet(texture, frames)` takes rectangles of any size and place
-- A MultiSprite is as large as its frame, in pixels; a `frame` past the last draws nothing
+- Sprite is only the plain sprite: one texture. A sprite with several images is a `MultiSprite`, which shows one frame of an `Atlas` (core 2.6); many MultiSprites can share one atlas
+- A MultiSprite is as large as the box of its frame, in pixels; `scale` resizes it. A `frame` past the last draws nothing
+- The pivot of a MultiSprite is the pivot of its frame plus the `pivot` of the node (0, 0 by default): the frame gives the anchor of each image, the node can move it for all of them
 - No animation here: the program sets `frame`
 - A background is just a sprite, shapes are drawn in a canvas and shown by a sprite
 
 ### 3.3 2D Labels
 ```
-public enum TextAlign { Left, Center, Right }
+public enum TextAlign { Left, Center, Right, Justify }
+public enum TextAlignV { Top, Center, Bottom }
 
 public class Label : Node2D {
   public string text
   public Font font { W: ... }                  // kept alive on the native side while used (1.5)
+  public r32 fontSize                          // 0: the size of the font
+  public r32 bold                              // 1: the weight of the font; 0.1 to 3
+  public r32 width                             // 0: the widest line decides
+  public r32 height                            // 0: the height the text needs
   public TextAlign align                       // Left
-  public r32 width                             // 0: no wrapping
-  public readonly (r32 width, r32 height) size   // the box of the text as it is laid out
+  public TextAlignV alignV                     // Top
+  public readonly (r32 width, r32 height) size   // the box of the label
 }
 ```
-- A label is its own Node2D; the color is the `tint`
+- A label is its own Node2D; the color is the `tint`. gfx.2d works without gfx.ui: when a label is part of the UI, the UI decides its size and how it is drawn
 - `pos` is the top-left of the box of the label; `\n` starts a new line; a character the font does not have is drawn as `?` (left out when the font has no `?`)
-- With `width` above 0 the lines wrap: a line breaks at the last space that fits, and that space is not drawn; a word wider than `width` breaks between characters. With `width` 0 only `\n` breaks
-- Each line is aligned inside `width`, or inside the widest line when `width` is 0
-- `size` is in the units of the label, before `scale`: its width is `width` when set, otherwise the widest line; its height is the lines times ascent + descent, with the line gap between them. There is no height limit: the text grows downward
-- Font size is defined by the font; `scale` can tweak it (scaling an atlas blurs or pixelates at large factors)
-- Open: vertical alignment and a height limit (clip, or an ellipsis), kerning
+- `fontSize` scales the glyphs by `fontSize` / the size of the font (0 keeps the size of the font); `scale` applies on top of it. The atlas of a font is an SDF (core 2.7): the characters stay sharp at any size
+- `bold` (decided 2026-12-12) is the weight: `1` is the font as it is, below 1 thinner, above 1 heavier, from `0.1` to `3` (a value outside is taken to the nearest end). It is the level the shader cuts the distance of the SDF at; the advances of the characters do not change
+- With `width` above 0 the lines wrap: a line breaks at the last space that fits, and that space is not drawn; a word wider than `width` breaks between characters. Each line is aligned inside `width`
+- With `width` 0 only `\n` breaks a line: the widest line gives the width, and every line is aligned inside it
+- `Justify` stretches the spaces of each line to fill the width; the last line, and a line that ends with `\n`, stay `Left`
+- With `height` above 0 the block of lines is placed inside it by `alignV`. With `height` 0 the height is what the lines need (the lines times ascent + descent, with the line gap between them), and `alignV` changes nothing
+- A text taller than `height` goes over it: nothing is clipped. With `alignV` `Center` or `Bottom` it goes over at both ends or at the top
+- `size` is in the units of the label, before `scale`: (`width`, or the widest line; `height`, or the height of the lines)
+- Kerning (core 2.7): the advance of a character is changed by `kerning` with the next character of the line
 
 ### 3.6 Draw order (zindex)
 - `zindex` is absolute: it is not relative to the parent, so a child can be drawn below its parent
@@ -163,4 +167,3 @@ public class Label : Node2D {
 
 # Open items
 - Canvas class and its parameters, the readback, batching
-- Sprite sheets: a pivot per frame (trimmed atlases), frame names

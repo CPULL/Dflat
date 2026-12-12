@@ -495,6 +495,9 @@ public sealed partial class CodeGen {
     if (!declared.Contains("Comparable") && Mentions(program, node => node.Text == "Comparable")) {
       source.Append("trait Comparable<T> {\n  public fun int compareTo(T value)\n}\n");   // spec 11.2.1: Comparable alone is Comparable<the class>
     }
+    if (!declared.Contains("Registrable") && Mentions(program, node => node.Text == "Registrable")) {
+      source.Append("trait Registrable { }\n");   // spec 11.2.1: a trait that extends it has a registry (Registries.cs)
+    }
     if (!declared.Contains("SilentException") && Mentions(program, node => node.Text == "SilentException")) {
       source.Append("trait SilentException { }\n");
     }

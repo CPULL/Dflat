@@ -1,0 +1,3 @@
+import Root
+struct Point { i32 x, i32 y }
+Point p = embed "../embed_data.bin"

@@ -57,6 +57,10 @@ public fun i32 advance, i32 leftSideBearing glyphHMetrics(StbttFontInfo info, i3
     stbtt_GetGlyphHMetrics(*info, glyph, =advance, =leftSideBearing)
   }
 
+// in units of the font: the change of the advance of glyph1 when glyph2 follows it (kerning; 0 for most pairs)
+native i32 stbtt_GetGlyphKernAdvance(*StbttFontInfo info, i32 glyph1, i32 glyph2)
+public fun i32 kern glyphKernAdvance(StbttFontInfo info, i32 glyph1, i32 glyph2) -> kern = stbtt_GetGlyphKernAdvance(*info, glyph1, glyph2)
+
 // the box of the glyph rendered at scale, in pixels from the pen on the baseline (y down)
 native stbtt_GetGlyphBitmapBox(*StbttFontInfo info, i32 glyph, r32 scaleX, r32 scaleY, &*i32 x0, &*i32 y0, &*i32 x1, &*i32 y1)
 public fun i32 x0, i32 y0, i32 x1, i32 y1 glyphBitmapBox(StbttFontInfo info, i32 glyph, r32 scale) -> {
@@ -69,6 +73,32 @@ native stbtt_MakeGlyphBitmap(*StbttFontInfo info, &*u8 output, i32 width, i32 he
 public fun makeGlyphBitmap(StbttFontInfo info, &arr<byte> pixels, uns offset, i32 width, i32 height, i32 stride, r32 scale, i32 glyph) -> {
     if width > 0 && height > 0 && stride >= width && offset + (uns)(height - 1) * (uns)stride + (uns)width <= pixels.len {
       stbtt_MakeGlyphBitmap(*info, &*pixels[offset], width, height, stride, scale, scale, glyph)
+    }
+  }
+
+// the glyph rendered at scale as a signed distance field: one byte per pixel, onedge at the edge of the glyph, pixelDistScale more for each
+// pixel inside (less outside), with padding pixels around it; xoff, yoff place its top-left from the pen on the baseline (y down). An
+// empty glyph (a space) gives no pixels and a size of 0, 0
+native *u8 stbtt_GetGlyphSDF(*StbttFontInfo info, r32 scale, i32 glyph, i32 padding, u8 onedge, r32 pixelDistScale, &*i32 width, &*i32 height, &*i32 xoff, &*i32 yoff)
+native stbtt_FreeSDF(*u8 bitmap, addr userdata)
+public unsafe fun arr<byte> pixels, i32 width, i32 height, i32 xoff, i32 yoff glyphSDF(StbttFontInfo info, r32 scale, i32 glyph, i32 padding, u8 onedge, r32 pixelDistScale) -> {
+    width = 0
+    height = 0
+    xoff = 0
+    yoff = 0
+    *u8 made = stbtt_GetGlyphSDF(*info, scale, glyph, padding, onedge, pixelDistScale, pointer.to(&width), pointer.to(&height), pointer.to(&xoff), pointer.to(&yoff))
+    if made == null || width <= 0 || height <= 0 {
+      width = 0
+      height = 0
+      pixels = arr<byte>[0]
+    } else {
+      pixels = arr<byte>[(uns)width * (uns)height]
+      for i in 0..pixels.len {
+        pixels[i] = made[i]
+      }
+    }
+    if made != null {
+      stbtt_FreeSDF(made, null)
     }
   }
 

@@ -1,0 +1,36 @@
+// properties through the handle of a task (spec 20.1): a read is waited for, a write is posted; both run inside the task, at a checkpoint
+import Root
+import Root.Tasks
+
+class Pacer {
+  bool alive = true
+  i32 steps = 0
+  public i32 delay { R: { field } W: { field = value } } = 5
+  public string label { R: { $"[{field}]" } W: { field = value.toUpper() } } = "start"
+  public i32 done { R: { steps } }
+  fun i32 taskRun() {
+    while alive {
+      wait delay
+      steps++
+      if steps >= 1000 then alive = false
+    }
+    return steps
+  }
+  public fun stop() {
+    alive = false
+  }
+}
+
+Task<Pacer> t = Task(Pacer, timeout: 5000).start()
+i32 d = wait t.delay timeout 1000
+Console.log($"delay {d}")
+t.delay = 1
+t.label = "running"
+Console.log(wait t.label timeout 1000)
+i32 back = wait t.delay timeout 1000
+Console.log($"delay {back}")
+var seen = wait t.done timeout 1000
+Console.log(seen >= 0)
+t.stop()
+var total = wait t timeout 5000
+Console.log(total > 0)

@@ -1,0 +1,11 @@
+f(1, 0) u8
+f(1.0, 0) r32
+f(0, 1.5) r32
+f(300, 0) r32
+f(-1, 0) r32
+f(x, x) u8
+f(y, y) r32
+Col.from(1, 0, 0, 1) bytes
+Col.from(1.0, 0, 0, 1) reals
+Col.from(0, 42, 77, 255) bytes
+---- exit code 0 ----

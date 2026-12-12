@@ -1,0 +1,11 @@
+// properties through the handle of a task (spec 20.1)
+import Root.Tasks
+
+class Pacer {
+  public i32 delay { R: { field } W: { field = value } } = 5
+  public readonly i32 limit { R: { field } W: { field = value } } = 9
+  fun taskRun() { wait 10 }
+}
+
+Task<Pacer> t = Task(Pacer, timeout: 1000).start()
+i32 d = t.delay

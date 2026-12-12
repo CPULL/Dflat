@@ -1,0 +1,1 @@
+embed_noctor.df(6): error: embed "<file>" goes to Page: it needs a public constructor Page(arr<byte>) (spec 16.3)

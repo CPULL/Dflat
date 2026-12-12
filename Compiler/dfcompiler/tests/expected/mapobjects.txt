@@ -17,6 +17,10 @@ Rex users 2 [max: Dog { name: Max }, rex: Dog { name: Rex }]
 Max users 2
 max: Max
 rex: Rex
+max @: Max
+rex @: Rex
+max no parentheses: Max
+rex no parentheses: Rex
 users 1
 10 [1: 10]
 Max ends

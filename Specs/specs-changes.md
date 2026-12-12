@@ -853,6 +853,9 @@
 
 ## Changes in 0.0.42
 
+- 11.2.1 `Registrable`: a class whose traits go up to it is added to the registry `<Trait>Registry` made by the compiler (`NodeUIRegistry`), for every class of the program and its libraries; names found ignoring case, the namespace written when two have the same name; the trait declares static methods without a body, defined by every class and called by the registry when it starts; the registry and those methods are only for the library that declares the trait
+- 13.3.2.1 Methods as values: `*Class.method` (`*method` inside the class) is the method as a function, with the object as first parameter (`&` when the method changes it); in a registered class it converts to the trait as first parameter
+- 3.4 `lapse + lapse` and `lapse − lapse` written out (units of the result); lapses of any units compare by their length, null first, a clock overflow last
 - 12, 12.7, 13.1, 13.2 Markers only where something is declared: a call writes its arguments bare and they take the mode of the parameter (`rename(rex)`, `keep(shared)`, `watch(shared)`, was `rename(&rex)`, `keep(@shared)`, `watch(%shared)`); `->` is still written; another marker at the call is optional, must match the parameter and the argument (compile error otherwise) and changes nothing; overloads that differ only by the markers of their parameters are a compile error
 - 12.7 A plain object starts counting by a move into a counted receiver (`@Dog d = ->plain`, was `@plain`); `@Dog d = plain` is a compile error; a counted value into a counted receiver is a new usage (`@Dog b = a`, `pack.add(a)`); a new object needs no marker (`@Dog d = Dog()`, `&@Player p = Player() timeout 100`); `var x = @T()` removed (`var x = f()` with an `@T` result stays)
 - 12.7 A weak reference is made by a weak receiver from a counted or weak value (`%Dog w = first`, was `%first`); from a plain object, a new object or a move it is a compile error
@@ -902,3 +905,14 @@
 - 12.7 a plain loop variable over a collection of counted objects (`for Dog d in pack`) is a compile error, as for the parameters of the lambdas: `@Dog d` or `var d`
 - 20.12 a read of a static field that threads write which would outlive its lock gets a copy: a declaration at the top level of the program, and a function that returns a lent result of such a field
 - 11.3.6.1 reading a set value as the type of its member: an object is lent (as in `k is T x`), `!` takes a clone; a string or a tuple is copied
+- 4.4.6 `string(->h)` on a handle made of `addr` (22.5): the string takes the C text and frees it with the freeing function of the handle
+- 3.1 the value type of an enum is an integer type: enums with struct or object values are removed (the `Colors` example is replaced)
+- 12.7 the loop over a `map<K, @T>` takes `@T` on the value: `for (string k, @Dog d) in m`, the same as `var d`
+- 20.1 a property of a task through its handle: a read is waited for, a write is posted; `+=`, `++`, `??=` and the other read-and-write forms are a compile error
+- 20.13 a mutex is declared at the top level or in a function: a mutex field of a class, a trait or a struct, static too, is a compile error
+- 6.2.1 a field that holds an address (`addr`, a handle made of `addr`, a pointer, a function value) is unstable in the default hash of a class; a handle made of an integer gives the hash of its number
+- 13.2 an integer literal matches the integer overloads before the real ones (`f(1, 0)` picks `f(u8, u8)` over `f(r32, r32)`); a literal that does not fit the integer type leaves that overload out
+- 16.3 `embed "<file>"` (new): an expression that gives the content of a file, read when the program is compiled, as a read-only `arr` of the type it goes to; zero padding to the last item
+- 11.1.2 `uicall` (new): a method the UI markup of gfx can call by its name; the compiler builds the table of the `uicall` methods of the class
+- 15.8 a library can hold two versions, without and with multitasking, in one `.dfpack` (`multitasking=both` in its `.dsprj`); the program links the one that matches it; 19.1 the preprocessor variable `multitasking` (new)
+- 16.3 `embed` into a class `T`: the compiler calls the public constructor `T(arr<byte>)` with the bytes of the file (`UIPage page = embed "page.ui"`); without one, or into a struct, it is a compile error

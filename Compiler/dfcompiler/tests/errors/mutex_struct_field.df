@@ -1,0 +1,6 @@
+// a mutex is never a field: also not in a struct (spec 20.13)
+import Root
+import Root.Tasks
+struct Account {
+  mutex i32 balance = 0 timeout 500
+}

@@ -3373,6 +3373,10 @@ public sealed partial class CodeGen {
     // a function of a value: "text".Trim(), c.IsDigit(), d.addDays(1), numbers.has(3)
     if (callee.Kind == "Member" && IsValueReceiver(callee.Children[0], scope)) {
       var receiver = ExprOf(callee.Children[0], scope);
+      if (IsStruct(receiver.Type)) {
+        // f.twice().get(), Colors.Red.toHtml(): a struct that only its type shows (spec 11.1.5.2)
+        return (Expr)StructMethodCall(callee, args, scope, n, null, receiver)!;
+      }
       if (IsCountedType(receiver.Type)) {
         string countedClass = CountedBase(receiver.Type);
         if (callee.Children[0].Kind != "Call" || LibraryCode) {
@@ -3608,7 +3612,9 @@ public sealed partial class CodeGen {
       bool reachable = named != null && (named.Visibility != Vis.Private
         || (currentClass != null && (currentClass == named.Owner || IsSubclass(currentClass.Name, named.Owner.Name))));
       if (!reachable && LookupMethods(owner, "get_" + n.Text).Count > 0) {
-        return ObjectCall(obj, "get_" + n.Text, new List<Node>(), scope, n) ?? throw Error("no property", n);
+        var got = ObjectCall(obj, "get_" + n.Text, new List<Node>(), scope, n) ?? throw Error("no property", n);
+        // f.name: a function gives a string of its own (a field it returns is copied), so the reader owns it (StrNodeFresh)
+        return got.Type == "string" ? got with { Code = GivenGetterMark + got.Code, Fresh = true } : got;
       }
       if (TraitView(obj, n.Text!, n) is Expr view) {
         return view;

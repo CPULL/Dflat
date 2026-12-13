@@ -1,0 +1,19 @@
+DFLIB {
+ compiler: 0.0.351alpha
+ library: squares
+ namespace: squares
+ runtime: ptrack
+ stdlib: 
+ requires: shapes
+}
+namespace squares
+import shapes.core
+class Square : Shape -> df_cls_squares__Square {
+  layout-win-x64: { const df_class* cls; uint32_t m_side; }
+  public fun ->Measure area() -> f_squares_Square_area
+  public fun string name() -> f_squares_Square_name
+  public Square(u32 s) -> f_squares_Square
+}
+ids -> df_libids_squares
+atLibStart -> df_libstart_squares
+atEnd -> df_libend_squares

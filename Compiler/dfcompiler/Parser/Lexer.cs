@@ -59,7 +59,7 @@ public sealed class Lexer {
   static readonly HashSet<string> Keywords = new() {
     "fun", "class", "trait", "enum", "alias", "as", "namespace", "import",
     "public", "internal", "atrium", "const", "static", "asparent", "unrestricted",
-    "if", "then", "else", "while", "for", "in", "step", "switch", "default",
+    "if", "then", "else", "while", "for", "in", "switch", "default",
     "jump", "break", "continue", "return", "throw", "catch", "atEnd", "enforce",
     "is", "true", "false", "null"
   };

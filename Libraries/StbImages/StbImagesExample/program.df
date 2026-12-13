@@ -1,0 +1,85 @@
+// The stbimages library (../spec-stbimages-lib.md): a picture made in code is written as PNG and JPEG in memory, saved, read back and
+// checked; then the two exceptions. stb_image and stb_image_write by Sean Barrett (https://github.com/nothings/stb) do the work.
+namespace stbimagesexample
+
+import Root
+import Root.IO
+import lib gfx
+import gfx.core
+import lib stbimages
+import stb.images
+
+// a 64 x 48 picture: red grows to the right, green grows down, the alpha fades out to the right
+fun ->Image makePicture() {
+  Image picture = Image(64, 48)
+  u32 y = 0
+  while y < picture.height {
+    u32 x = 0
+    while x < picture.width {
+      uns at = ((uns)y * picture.width + x) * 4
+      picture.pixels[at] = (byte)(x * 4)
+      picture.pixels[at + 1] = (byte)(y * 5)
+      picture.pixels[at + 2] = 128
+      picture.pixels[at + 3] = (byte)(255 - x * 2)
+      x += 1
+    }
+    y += 1
+  }
+  return ->picture
+}
+
+// how many bytes differ between two pixel arrays, and the largest difference
+fun uns, u32 compare(arr<byte> a, arr<byte> b) {
+  uns differ = 0
+  u32 largest = 0
+  uns i = 0
+  while i < a.len && i < b.len {
+    u32 d = (u32)a[i] - b[i]
+    if b[i] > a[i] then d = (u32)b[i] - a[i]
+    if d > 0 then differ += 1
+    if d > largest then largest = d
+    i += 1
+  }
+  return differ, largest
+}
+
+ImageCodec codec = StbImageCodec()
+Image picture = makePicture()
+Console.log($"picture: {picture.width} x {picture.height}, {picture.pixels.len} bytes of pixels")
+
+// PNG: lossless, the alpha is kept
+arr<byte> png = codec.encodePng(picture)
+File("picture.png").writeAll(png)
+Image fromPng = codec.decode(File("picture.png").readAll())
+uns pngDiffer, u32 pngLargest = compare(picture.pixels, fromPng.pixels)
+Console.log($"PNG: {png.len} bytes, read back {fromPng.width} x {fromPng.height}, {pngDiffer} bytes differ")
+
+// JPEG: lossy, no alpha (it reads back as 255)
+arr<byte> jpg = codec.encodeJpg(picture, 85)
+File("picture.jpg").writeAll(jpg)
+Image fromJpg = codec.decode(File("picture.jpg").readAll())
+Console.log($"JPEG: {jpg.len} bytes, read back {fromJpg.width} x {fromJpg.height}, alpha of the first pixel {fromJpg.pixels[3]}")
+
+// premultiplied for a texture of gfx: the color times the alpha
+Image forTexture = codec.decode(png)
+forTexture.premultiply()
+Console.log($"premultiplied, the last pixel of the first row: red {picture.pixels[63 * 4]} alpha {picture.pixels[63 * 4 + 3]} -> red {forTexture.pixels[63 * 4]}")
+
+// data that is not an image
+fun string readBad(ImageCodec c) {
+  arr<byte> junk = [1, 2, 3, 4, 5, 6, 7, 8]
+  Image bad = c.decode(junk)
+  return $"read {bad.width} x {bad.height}"
+  catch ImageDecodeException e { return e.message }
+}
+Console.log(readBad(codec))
+
+// pixels of the wrong length
+fun string writeBad(ImageCodec c) {
+  arr<byte> few = arr<byte>[10]
+  Image wrong = Image(4, 4, ->few)
+  arr<byte> file = c.encodePng(wrong)
+  return $"wrote {file.len} bytes"
+  catch ImageEncodeException e { return e.message }
+}
+Console.log(writeBad(codec))

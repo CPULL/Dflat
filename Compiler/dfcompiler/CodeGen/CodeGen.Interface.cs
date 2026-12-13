@@ -42,6 +42,10 @@ public sealed partial class CodeGen {
   // the lines a build adds to the DFLIB block (spec 15.8, 22): requires:, and for a binding its binpath and LibName lines
   public static List<string> InterfaceHeaderLines { get; } = new();
 
+  // the classes the interface writes only because a field it writes has them (not public, named by no public declaration): written
+  // internal, so the program holds them through those fields and never names them (spec 1.6.1, 15.8)
+  readonly HashSet<string> fieldOnlyClasses = new();
+
   // the public items of a library: the functions outside the classes, the classes (public, or named by a public declaration) with
   // their public methods, the public globals and the public variables
   (List<FunSig> TopFuns, List<ClassInfo> Classes, List<FunSig> Methods, List<GlobalInfo> Globals, List<(string Name, string Type, string Library)> Vars)
@@ -68,8 +72,29 @@ public sealed partial class CodeGen {
     }
     publicGlobals.ForEach(global => Names(global.Type));
     publicVars.ForEach(variable => Names(variable.Type));
-    var classes = classOrder.Where(cls => !cls.IsTrait && Mine(cls.Node.Line) && !IsStdlibClass(cls)
-      && (ModsOf(cls.Node).Contains("public") || named.Contains(cls.Name))).ToList();
+    // the classes of the fields the interface writes (a public field of a class, any field of a trait): a class of the program that
+    // implements the trait holds them, so the program needs their record and layout, even when they are not public (spec 15.8)
+    var namedByDeclarations = named.ToHashSet();   // the classes the program names through the public declarations: written as before
+    List<ClassInfo> classes;
+    while (true) {
+      classes = classOrder.Where(cls => !cls.IsTrait && Mine(cls.Node.Line) && !IsStdlibClass(cls)
+        && (ModsOf(cls.Node).Contains("public") || named.Contains(cls.Name))).ToList();
+      var used = classes.SelectMany(AllTraits).ToHashSet();
+      var traits = traitOrder.Where(trait => Mine(trait.Node.Line) && !IsStdlibClass(trait)
+        && (ModsOf(trait.Node).Contains("public") || used.Contains(trait))).ToList();
+      int before = named.Count;
+      foreach (var cls in classes) {
+        cls.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden && field.Owner == cls).ToList().ForEach(field => Names(field.Type));
+      }
+      foreach (var trait in traits) {
+        trait.Fields.Where(field => !field.Hidden && !field.IsStatic).ToList().ForEach(field => Names(field.Type));
+      }
+      if (named.Count == before) {
+        break;
+      }
+    }
+    fieldOnlyClasses.Clear();
+    fieldOnlyClasses.UnionWith(classes.Where(cls => !ModsOf(cls.Node).Contains("public") && !namedByDeclarations.Contains(cls.Name)).Select(cls => cls.Name));
     // the traits the classes implement are named by them: they are written too (spec 15.8)
     foreach (var cls in classes) {
       foreach (var trait in AllTraits(cls)) {
@@ -257,7 +282,9 @@ public sealed partial class CodeGen {
     foreach (var cls in classes) {
       var cb = new StringBuilder();
       string parents = string.Join(", ", new[] { cls.Parent?.Name ?? (cls.IsException ? "Exception" : null) }.Concat(cls.Traits.Select(trait => trait.Name)).Where(name => name != null).Select(name => DisplayName(name!)));
-      cb.Append($"class {DeclaredName(cls.Name)}{(parents == "" ? "" : " : " + parents)} -> {cls.Descriptor} {{\n");
+      // a class named only by a field the interface writes: internal, the program does not name it (spec 1.6.1, 15.8)
+      string hiddenClass = fieldOnlyClasses.Contains(cls.Name) ? "internal " : "";
+      cb.Append($"{hiddenClass}class {DeclaredName(cls.Name)}{(parents == "" ? "" : " : " + parents)} -> {cls.Descriptor} {{\n");
       cb.Append($"  layout-{TargetName}: {{ {Layout(cls, cCode)} }}\n");
       // the fields the class declares (the ones of its traits are written with the traits)
       cb.Append(FieldLines(cls.Fields.Where(field => field.Visibility == Vis.Public && !field.Hidden && field.Owner == cls), "  "));
@@ -338,6 +365,16 @@ public sealed partial class CodeGen {
     }
     // the root namespace first, then the others in the order they come
     var groups = new[] { ns }.Concat(entries.Select(entry => entry.Ns)).Distinct().ToList();
+    // the namespaces of the other Dflat libraries whose declarations it names (class StbImageCodec : ImageCodec, of gfx.core): imported,
+    // so the program that reads the interface finds them (the library requires them; a binding is read by the library alone)
+    var outside = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+    foreach (var entry in entries) {
+      foreach (Match match in Regex.Matches(entry.Text, @"[A-Za-z_][A-Za-z0-9_]*")) {
+        if (SourceMap.DeclNamespace(match.Value) is string other && SourceMap.InDflatLibrary(other) && !groups.Contains(other, StringComparer.OrdinalIgnoreCase)) {
+          outside.Add(other);
+        }
+      }
+    }
     foreach (string group in groups) {
       sb.Append($"namespace {group}\n");
       // the declarations name the types of the standard library as the library wrote them, bare (class TCPStream : Stream)
@@ -349,6 +386,9 @@ public sealed partial class CodeGen {
       }
       foreach (string other in groups.Where(other => other != group)) {
         sb.Append($"import {other}\n");   // the declarations of a namespace can name the ones of the others (gfx.core names gfx.g2d.Sprite)
+      }
+      foreach (string other in outside) {
+        sb.Append($"import {other}\n");
       }
       foreach (var entry in entries.Where(entry => entry.Ns == group)) {
         sb.Append(SourceMap.ShowNames(entry.Text));   // a name declared in two namespaces of the library is written qualified (gfx.g2d.Label)

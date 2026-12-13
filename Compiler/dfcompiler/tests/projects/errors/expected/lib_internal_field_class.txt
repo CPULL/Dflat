@@ -1,0 +1,1 @@
+main.df(5): error: 'Data' of the namespace 'hid' is internal: only its namespace and the sub-namespaces see it (mark it public to use it from the namespace 'app')

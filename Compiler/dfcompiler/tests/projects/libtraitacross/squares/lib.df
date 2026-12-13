@@ -1,0 +1,12 @@
+// a library whose class implements the trait of another library: its interface names Shape and Measure of shapes.core (spec 15.8)
+namespace squares
+import Root
+import lib shapes
+import shapes.core
+
+public class Square : Shape {
+  u32 side
+  public Square(u32 s) { side = s }
+  replace fun ->Measure area() { return Measure(side * side) }
+  replace fun string name() { return "square" }
+}

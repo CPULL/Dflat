@@ -54,6 +54,11 @@ static df_exception* df_exec_failure(df_string program, df_string workDir) {
   return failure;
 }
 
+/* a RunResult ends: the exception of its failure ends with it */
+static void df_exec_release(df_exception* failure) {
+  df_exc_release(failure);
+}
+
 typedef struct { char* p; uint64_t len; uint64_t cap; } df_exec_buf;
 
 static void df_exec_add(df_exec_buf* b, const void* data, uint64_t n) {
@@ -192,9 +197,13 @@ static DWORD WINAPI df_exec_write_all(LPVOID context) {
 
 /* starts the program; false (and df_exec_err) when it cannot start */
 static bool df_exec_start(df_string program, df_arr_string args, df_string workDir, STARTUPINFOW* start, PROCESS_INFORMATION* info) {
-  wchar_t* line = df_exec_command_line(df_exec_os_path(program), args);
-  df_sv osFolder = df_view(df_exec_os_path(workDir));
+  df_string osProgram = df_exec_os_path(program);
+  df_string osWorkDir = df_exec_os_path(workDir);
+  wchar_t* line = df_exec_command_line(osProgram, args);
+  df_sv osFolder = df_view(osWorkDir);
   wchar_t* folder = df_str_len(workDir) ? df_exec_wide(osFolder.p, osFolder.len) : NULL;
+  df_str_free(osProgram);
+  df_str_free(osWorkDir);
   BOOL started = CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, folder, start, info);
   DWORD e = GetLastError();
   free(line);
@@ -306,6 +315,7 @@ static df_string df_exec_get_env(df_string text) {
       char* text = (char*)df_alloc((uint64_t)(bytes > 0 ? bytes : 1));
       if (bytes > 0) WideCharToMultiByte(CP_UTF8, 0, buffer, (int)got, text, bytes, NULL, NULL);
       value = df_str_make(text, (uint64_t)(bytes > 0 ? bytes : 0));
+      free(text);   /* copied into value */
     }
     free(buffer);
   }

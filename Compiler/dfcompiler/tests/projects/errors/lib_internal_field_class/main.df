@@ -1,0 +1,5 @@
+// the interface writes the class of a trait field marked internal: the program cannot name it (spec 1.6.1, 15.8)
+namespace app
+import lib hid
+
+Data d = Data(3)

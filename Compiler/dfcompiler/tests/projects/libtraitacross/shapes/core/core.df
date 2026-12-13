@@ -1,0 +1,12 @@
+namespace shapes.core
+import Root
+
+public class Measure {
+  public readonly u32 value
+  public Measure(u32 v) { value = v }
+}
+
+public trait Shape {
+  unrestricted fun ->Measure area()
+  unrestricted fun string name()
+}

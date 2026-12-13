@@ -1,0 +1,5 @@
+name=UIImages
+source=main.df
+libdirs=../../Source
+libdirs=../../Libs
+libdirs=../../../StbImages

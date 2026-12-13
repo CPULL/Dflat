@@ -1,0 +1,22 @@
+// The page of UIImages (specs-gfx-ui.md 6.9, Images): <img src=id/> shows an image the program gave to UIImages.define (main.df).
+// - no width and height: the contentbox is the size of the image (128 x 128 px);
+// - only width (or only height): the other side follows the proportions of the image;
+// - both: the image is stretched to the box; padding, border and background around it as on any node;
+// - an src that no UIImages.define gave: a warning (UIWarningException), the img draws nothing.
+<div id=page style=page>
+  <label text="UIImages.define + <img src=...> (Space: logo becomes the picture made in code, and back)" style=title/>
+  <img id=natural src=logo/>
+  <img src=logo width=64px/>
+  <img src=logo height=40px/>
+  <img src=logo width=420px height=72px style=framed/>
+  <img src=made/>
+  <img src=nothing width=50px height=50px style=framed/>
+  <label text="The last box names an image nobody defined: it keeps its size and draws nothing." style=note/>
+</div>
+
+<styles>
+page { padding: 24px; gap: 12px; backgroundColor: #1B2430; width: 100%; height: 100% }
+title { fontSize: 28px; color: #E8EEF5 }
+framed { padding: 8px; borderSize: 3px; borderColor: gold; backgroundColor: #33475B; cornerRadius: 10px }
+note { fontSize: 20px; color: #9CF }
+</styles>

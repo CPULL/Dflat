@@ -1014,6 +1014,33 @@ atrium class GfxNative {
       destroyTexture(core)
     }
   }
+  // a texture that only the nodes of the library draw (the background and the border of a gfx.ui node, UI 6.5): premultiplied sRGB
+  // pixels; no Texture object names it, so it goes with the last node that draws it
+  atrium static fun i32 newNodeTexture(->arr<byte> pixels, u32 width, u32 height) {
+    i32 id = newCore()
+    TextureState state = TextureState(id, width, height)
+    state.linear = true
+    state.handles = 0
+    state.orphan = true
+    state.pixels = ->pixels
+    textures[id] = ->state
+    unsafe { Gpu.upload(textures[id]) }
+    return id
+  }
+  // a texture gfx.ui keeps for an image of UIImages (UI 6.9): premultiplied sRGB pixels, held as a Texture object holds one, so it stays
+  // while no node draws it; keptTextureEnded lets it go, with its last user
+  atrium static fun i32 newKeptTexture(->arr<byte> pixels, u32 width, u32 height) {
+    i32 id = newCore()
+    TextureState state = TextureState(id, width, height)
+    state.linear = true
+    state.pixels = ->pixels
+    textures[id] = ->state
+    unsafe { Gpu.upload(textures[id]) }
+    return id
+  }
+  atrium static fun keptTextureEnded(i32 core) {
+    textureEnded(core)
+  }
   internal static fun destroyTexture(i32 core) {
     Gpu.release(textures[core])           // its image on the GPU goes too
     textures.removeAt(core)
@@ -1180,6 +1207,7 @@ atrium class GfxNative {
   }
   // the texture of the default font of the context (2.7): gfx.ui draws with it without a Font object
   atrium static i32 defaultFont = -1
+  atrium static fun() beforeDraw = null              // set by gfx.ui: lays out the UI viewports changed since the last update (UI 6.3)
   // the textures of the fonts by their name, lower case (2.7): the fontFace of the UI styles (UI 6.9); -1 when no font has the name
   internal static map<string, i32> fontNames = map<string, i32>()
   atrium static fun i32 fontNamed(string name) {
@@ -3150,6 +3178,7 @@ public class GfxCtx {
     Input.beginFrame()
     glfwPollEvents()
     closeWindows()
+    if GfxNative.beforeDraw != null { GfxNative.beforeDraw() }
     bool first = true
     for k in GfxNative.windows.keys {
       if first {

@@ -28,28 +28,33 @@
     "onLanguage:dflat"
   ],
   "contributes": {
-    "languages": [
-      {
-        "id": "dflat",
-        "aliases": [
-          "Dflat",
-          "dflat",
-          "D♭"
-        ],
-        "extensions": [
-          ".df"
-        ],
-        "configuration": "./language-configuration.json"
-      }
-    ],
-    "grammars": [
-      {
-        "language": "dflat",
-        "scopeName": "source.df",
-        "path": "./syntaxes/dflat.tmLanguage.json"
-      }
-    ],
-    "breakpoints": [
+			"languages": [
+				{
+					"id": "dflat",
+					"aliases": ["Dflat", "dflat", "D♭"],
+					"extensions": [".df"],
+					"configuration": "./language-configuration.json"
+				},
+				{
+					"id": "dfui",
+					"aliases": ["Dflat UI", "dfui"],
+					"extensions": [".ui"],
+					"configuration": "./language-configuration.json"
+				}
+			],
+			"grammars": [
+				{
+					"language": "dflat",
+					"scopeName": "source.df",
+					"path": "./syntaxes/dflat.tmLanguage.json"
+				},
+				{
+					"language": "dfui",
+					"scopeName": "source.dfui",
+					"path": "./syntaxes/dfui.tmLanguage.json"
+				}
+			],
+			"breakpoints": [
       {
         "language": "dflat"
       }

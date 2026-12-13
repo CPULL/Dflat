@@ -130,7 +130,9 @@ public sealed partial class CodeGen {
         }
       }
     }
-    string raise = $"{{ {CType(name)} {temp} = {created.Code}; "
+    // the temporaries of the statement (the message "x " + i) end once the object holds its copy: the jump skips the statement's own drop
+    string dropTemps = fn!.UsesTmp ? "df_tmp_drop(df_tm); " : "";
+    string raise = $"{{ {CType(name)} {temp} = {created.Code}; {dropTemps}"
       + $"free({temp}->function); {temp}->function = df_cstr_truncated({fn!.NameConst}, strlen({fn.NameConst}), 1024); df_exc_trace((df_exception*){temp}); {silentRelease}"
       + $"df_err = (df_exception*){temp}; df_err_thrown = true; goto {Handler}; }}";
     sb.Append(condition == "" ? $"{pad}{raise}\n" : $"{pad}if ({condition}) {raise}\n");

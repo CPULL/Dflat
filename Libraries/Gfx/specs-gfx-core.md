@@ -277,7 +277,7 @@ Possibilities and open points:
 - Linear only when the program asks for it: `linearBlending` on a viewport (2.4) makes it work in linear space: the sRGB textures are read as linear, the colors given to its shaders are converted to linear (5.6), the hardware converts the output back to sRGB when it writes, and the blending happens in linear space, as lighting needs
 - How: the images of a window have two views, a plain (UNORM) one for the sRGB viewports and an sRGB one for the linear viewports (Vulkan `VK_KHR_swapchain_mutable_format`). A device without the extension draws the linear viewports in sRGB space (fail to default)
 - Decided (2026-12-12): blending uses premultiplied alpha: a color is stored already multiplied by its alpha (r×a, g×a, b×a), and the blend is `result = source + destination × (1 − source.alpha)` (no dark fringes on soft, scaled or filtered edges). Textures are stored premultiplied. `Color` values in a program are straight (a 50% red tint is written as 50% red): gfx premultiplies them
-- gfx does not read image files (PNG, JPEG...): a texture is made from raw pixels, premultiplied (`loadTexture(data, format, width, height)`). Reading image files is outside gfx, in a library or a tool of its own (see the examples of gfx)
+- gfx does not decode image files (PNG, JPEG...) itself: a texture is made from raw pixels, premultiplied (`loadTexture(data, format, width, height)`). gfx defines the interface of the decoders and encoders, the trait `ImageCodec` (2.5.1); a library of its own does the work (`stbimages`, `Libraries/StbImages/spec-stbimages-lib.md`)
 
 ```
 public enum PixelFormat { Rgba8Srgb, Bgra8Srgb, Rgba8, Bgra8, Gray8, Bc7, Etc2, Default }
@@ -290,6 +290,40 @@ public class Texture {
   public FilteringMode filtering
   public readonly bool writable
 }
+```
+
+### 2.5.1 Images and image codecs
+- Decided (2026-12-13): gfx.core owns the interface for reading and writing image files: the class `Image` (the pixels in memory) and the trait `ImageCodec` (decode and encode). gfx itself has no codec and does not depend on one: a library implements the trait (`stbimages`, class `StbImageCodec`), and another library can replace it with the same interface. The program chooses the codec and decodes the images; gfx.ui takes them already decoded (`UIImages.define`, [UI](specs-gfx-ui.md) 6.9)
+- Everything works on memory buffers (`arr<byte>`): reading the file and writing it are the program's (`File.readAll`, `File.writeAll`)
+- A codec changes no state: the methods of the trait are `unrestricted`, so a codec given as a parameter (a read-only reference) can decode and encode
+- The pixels of an `Image` are RGBA8, 4 bytes a pixel, rows from top to bottom, no padding: `pixels.len` is `width * height * 4`. They are straight (not premultiplied) and in sRGB, as the files store them
+- `premultiply()` multiplies the color of each pixel by its alpha, in place, for a texture (2.5): `loadTexture(image.pixels, PixelFormat.Rgba8Srgb, image.width, image.height)` after it. It does not remember that it was done: calling it twice multiplies twice
+- `decode` reads PNG and JPEG (a codec may read more formats). Data it cannot read (empty, truncated, another format, a feature the codec does not support) raises `ImageDecodeException`, with the reason given by the codec in its message
+- `encodePng` and `encodeJpg` give the whole file in memory. JPEG has no alpha: `encodeJpg` drops it. `quality` goes from 1 to 100; a value outside is clamped. An image the codec cannot write (0 width or height, `pixels` of the wrong length) raises `ImageEncodeException`
+- `ImageDecodeException` and `ImageEncodeException` are exceptions of gfx (library exceptions, no ID of the standard list), not silent
+
+```
+public class Image {
+  public readonly u32 width
+  public readonly u32 height
+  public arr<byte> pixels                                  // RGBA8, width * height * 4 bytes
+
+  public Image(u32 width, u32 height)                      // every pixel transparent black
+  public Image(u32 width, u32 height, ->arr<byte> pixels)  // takes the pixels as they are
+  public fun premultiply()
+}
+
+public trait ImageCodec {
+  unrestricted fun ->Image decode(arr<byte> data)          // PNG or JPEG
+  unrestricted fun ->arr<byte> encodePng(Image image)
+  unrestricted fun ->arr<byte> encodeJpg(Image image, u8 quality = 90)
+}
+
+// the program chooses the codec
+ImageCodec codec = stb.images.StbImageCodec()
+Image picture = codec.decode(File("me.png").readAll())
+picture.premultiply()
+Texture face = ctx.loadTexture(picture.pixels, PixelFormat.Rgba8Srgb, picture.width, picture.height)
 ```
 
 ### 2.6 Atlases

@@ -1,0 +1,58 @@
+// gfx.core (specs-gfx-core.md 2.5.1): the interface for reading and writing image files. gfx owns the class Image (the pixels in memory)
+// and the trait ImageCodec (decode and encode); it has no codec of its own and depends on none. A library implements the trait (stbimages,
+// class stb.images.StbImageCodec) and another can replace it; the program chooses the codec and gives it to the parts of gfx that need one.
+namespace gfx.core
+import Root
+
+/// Raised by ImageCodec.decode when the data is not an image the codec can read (empty, truncated, another format, a feature it does not support); the message gives the reason of the codec.
+public class ImageDecodeException : Exception { }
+/// Raised by ImageCodec.encodePng and encodeJpg when the image cannot be written: a width or a height of 0, or pixels of the wrong length.
+public class ImageEncodeException : Exception { }
+
+/// An image in memory: width x height pixels, RGBA8 (4 bytes a pixel), rows from top to bottom with no padding, so pixels.len is width * height * 4. The pixels are straight (not premultiplied) and in sRGB, as the image files store them.
+public class Image {
+  /// Width of the image in pixels.
+  public readonly u32 width
+  /// Height of the image in pixels.
+  public readonly u32 height
+  /// The pixels, RGBA8, rows from top to bottom: the pixel (x, y) starts at (y * width + x) * 4.
+  public arr<byte> pixels
+
+  /// An image of w x h pixels, every pixel transparent black.
+  public Image(u32 w, u32 h) {
+    width = w
+    height = h
+    pixels = arr<byte>[(uns)w * (uns)h * 4]
+  }
+
+  /// An image of w x h pixels that takes data as its pixels, as they are (RGBA8, rows from top to bottom). A length other than w * h * 4 is refused when the image is encoded (ImageEncodeException).
+  public Image(u32 w, u32 h, ->arr<byte> data) {
+    width = w
+    height = h
+    pixels = ->data
+  }
+
+  /// Multiplies the color of each pixel by its alpha, in place, for a texture of gfx (premultiplied, 2.5): call it before loadTexture(image.pixels, PixelFormat.Rgba8Srgb, image.width, image.height). It does not remember that it was done: calling it twice multiplies twice.
+  public fun premultiply() {
+    uns i = 0
+    while i + 3 < pixels.len {
+      u32 alpha = pixels[i + 3]
+      if alpha != 255 {
+        pixels[i] = (byte)(((u32)pixels[i] * alpha + 127) / 255)
+        pixels[i + 1] = (byte)(((u32)pixels[i + 1] * alpha + 127) / 255)
+        pixels[i + 2] = (byte)(((u32)pixels[i + 2] * alpha + 127) / 255)
+      }
+      i += 4
+    }
+  }
+}
+
+/// Reads and writes image files in memory buffers; its methods change no state, so they are unrestricted (a read-only reference can call them). gfx has no codec of its own: a library implements this trait (stbimages: stb.images.StbImageCodec) and the program chooses which one to use. Reading and writing the files are the program's (File.readAll, File.writeAll).
+public trait ImageCodec {
+  /// The image in data, a whole PNG or JPEG file (a codec may read more formats); raises ImageDecodeException with the reason of the codec when it cannot read it.
+  unrestricted fun ->Image decode(arr<byte> data)
+  /// The image as a whole PNG file, with its alpha; raises ImageEncodeException when the image cannot be written.
+  unrestricted fun ->arr<byte> encodePng(Image image)
+  /// The image as a whole JPEG file: JPEG has no alpha, so it is dropped. quality goes from 1 (smallest) to 100 (best); a value outside is clamped. Raises ImageEncodeException when the image cannot be written.
+  unrestricted fun ->arr<byte> encodeJpg(Image image, u8 quality = 90)
+}

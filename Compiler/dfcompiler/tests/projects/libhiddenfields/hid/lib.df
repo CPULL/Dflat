@@ -1,0 +1,26 @@
+// a public trait and a public class whose fields have a class that is not public (internal, atrium): the interface writes those classes
+// marked internal, with their layout, so a program builds the library class and its own classes that implement the trait, and still
+// cannot name them (spec 1.6.1, 15.8)
+namespace hid
+import Root
+
+internal class Data {
+  internal i32 n = 0
+  internal Data(i32 v) { n = v }
+}
+
+atrium class Shared {
+  atrium i32 count = 0
+}
+
+public trait Node {
+  Data data = Data(4)
+  Shared shared = Shared()
+  public fun i32 value() { return data.n + shared.count }
+  public fun bump() { data.n += 1; shared.count += 10 }
+}
+
+public class Leaf : Node {
+  Data mine = Data(100)
+  public fun i32 own() { return mine.n }
+}

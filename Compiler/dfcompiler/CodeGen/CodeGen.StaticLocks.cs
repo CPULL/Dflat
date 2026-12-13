@@ -305,11 +305,15 @@ static void df_sunlock(void) {
     return e with { Code = $"({{ df_slock(); {escape} {CType(e.Type)} {temp} = {e.Code}; df_sunlock(); {temp}; }})" };
   }
 
+  // the C of LockedStaticRead for a string: a copy the reader owns (StrNodeFresh)
+  const string LockedStaticCopyStart = "({ df_slock(); df_string ";
+  static bool IsLockedStaticCopy(string code) => code.StartsWith(LockedStaticCopyStart) && code.Contains("= df_str_dup(");
+
   // a read of a locked static: its value, copied under the lock (a string: a copy of its text, which the reader owns)
   Expr LockedStaticRead(FieldInfo field) {
     string temp = NewTemp();
     if (field.Type == "string") {
-      return new Expr($"({{ df_slock(); df_string {temp} = df_str_dup({field.CName}); df_sunlock(); {temp}; }})", "string", true);
+      return new Expr($"{LockedStaticCopyStart}{temp} = df_str_dup({field.CName}); df_sunlock(); {temp}; }})", "string", true);
     }
     return new Expr($"({{ df_slock(); {CType(field.Type)} {temp} = {field.CName}; df_sunlock(); {temp}; }})", field.Type);
   }
@@ -354,8 +358,13 @@ static void df_sunlock(void) {
       insideStaticsLock = false;
       handlerOverride = saved;
     }
+    // a new text: the static took a copy of it (or a concatenation), so the temporary ends here, also when an exception leaves
+    string freeTemp = value.Type == "string" && value.Fresh && !IsStaticStr(value.Code) ? $"df_str_free({temp}); " : "";
     sb.Append(pad).Append("  df_sunlock();\n");
-    sb.Append(pad).Append($"  if (0) {{\n{pad}    {release}:\n{pad}    df_sunlock();\n{pad}    goto {outer};\n{pad}  }}\n");
+    if (freeTemp != "") {
+      sb.Append(pad).Append($"  {freeTemp}\n");
+    }
+    sb.Append(pad).Append($"  if (0) {{\n{pad}    {release}:\n{pad}    df_sunlock();\n{pad}    {freeTemp}goto {outer};\n{pad}  }}\n");
     sb.Append(pad).Append("}\n");
     return true;
   }

@@ -1238,7 +1238,7 @@ public class Parser {
     } else {
       Token eq = expectOp("=")
       node.add(wrap("From", eq.line, parseExpr()))
-      if isKw("step") {
+      if isIdent("step") {   // a contextual word: only after the range of a for (spec 10.3)
         i32 stepLine = next().line
         node.add(wrap("Step", stepLine, parseSimple(false)))
       }

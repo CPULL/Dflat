@@ -1,0 +1,36 @@
+// The C side of the stbimages library (../spec-stbimages-lib.md) through stbcodec.c: stb_image and stb_image_write, PNG and JPEG
+// only, in memory buffers. Only ../Code/lib.df uses these calls: the program uses stb.images.StbImageCodec.
+Name: stbcodec
+Namespace: stb.images
+Description: stb_image 2.34 and stb_image_write 1.19: PNG and JPEG read and written in memory (the C side of stbimages)
+Version: 2.34
+Credits: stb_image and stb_image_write by Sean Barrett and their contributors, public domain or MIT (https://github.com/nothings/stb)
+Convention: cdecl
+binpath: .
+LibName, win-*, static: stbcodec.lib
+LibName, linux-*, static: libstbcodec.a
+
+// the size of the image in data, from its header; ok 0 when it is not an image stb reads (the reason in sc_reason)
+native i32 sc_info(*u8 data, i64 len, &*i32 w, &*i32 h)
+/// Internal to the stbimages library: the width and height of the image in data, from its header; ok is 0 when stb cannot read it.
+public fun i32 ok, i32 w, i32 h imageSize(arr<byte> data) -> ok = sc_info(pointer.to(data), (i64)data.len, =w, =h)
+
+// the pixels of the image in data, RGBA8, into out (exactly w * h * 4 bytes); ok 0 on a failure (the reason in sc_reason)
+native i32 sc_decode(*u8 data, i64 len, &*u8 out, i64 outLen)
+/// Internal to the stbimages library: the pixels of the image in data, RGBA8, into out (exactly width * height * 4 bytes); ok is 0 on a failure.
+public fun i32 ok decodeInto(arr<byte> data, &arr<byte> out) -> ok = sc_decode(pointer.to(data), (i64)data.len, pointer.to(&out), (i64)out.len)
+
+// the reason of the last failure of the thread: a text stb keeps, copied
+native *char sc_reason()
+/// Internal to the stbimages library: the reason of the last failure of stb in this thread.
+public unsafe fun string r failureReason() -> r = string(sc_reason()!)
+
+// encodes the pixels as a PNG (kind 0) or a JPEG (kind 1) and keeps the file for sc_take; its length, or -1 (the reason in sc_reason)
+native i64 sc_encode(*u8 pixels, i32 w, i32 h, i32 kind, i32 quality)
+/// Internal to the stbimages library: encodes the RGBA8 pixels as a PNG (kind 0) or a JPEG (kind 1) and keeps the file for takeEncoded; its length, or -1.
+public fun i64 n encodeHeld(arr<byte> pixels, i32 w, i32 h, i32 kind, i32 quality) -> n = sc_encode(pointer.to(pixels), w, h, kind, quality)
+
+// copies the file of the last sc_encode of the thread into out, which has its length
+native sc_take(&*u8 out)
+/// Internal to the stbimages library: copies the file of the last encodeHeld of this thread into out, which has its length.
+public fun takeEncoded(&arr<byte> out) -> sc_take(pointer.to(&out))

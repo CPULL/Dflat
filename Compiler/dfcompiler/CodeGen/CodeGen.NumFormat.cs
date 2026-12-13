@@ -38,7 +38,7 @@ public sealed partial class CodeGen {
         return Format(value);
       }
       return WithTemp(value, temp => $"({temp}.has ? {Format(new Expr(temp + ".val", type))} : df_fmt_null({spec}))");
-    }), "string");
+    }), "string", true);   // every df_fmt_ gives a new string: the caller owns it
   }
 
   static string FromCodePoints(List<int> codePoints) {

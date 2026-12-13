@@ -829,6 +829,7 @@ static df_string df_date_format(int64_t ms, df_string fmtText) {
     df_sv ov = df_view(out);
     df_sb_bytes(&padded, ov.p, ov.len);
     for (uint64_t k = left; k < gap; k++) df_sb_bytes(&padded, " ", 1);
+    df_str_free(out);
     out = df_sb_done(&padded);
   }
   return out;

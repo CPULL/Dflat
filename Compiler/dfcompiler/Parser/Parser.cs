@@ -1204,7 +1204,7 @@ public sealed class Parser {
     } else {
       var eq = ExpectOp("=");
       node.Add(new Node("From", eq).Add(ParseExpr()));
-      if (IsKw("step")) {
+      if (Peek.Kind == TokenKind.Ident && Peek.Text == "step") {   // a contextual word: only after the range of a for (spec 10.3)
         var st = Next();
         node.Add(new Node("Step", st).Add(ParseSimple(false)));
       }

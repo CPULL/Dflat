@@ -153,6 +153,9 @@ sealed partial class SourceLoader {
     library.Runtime.AddRange(List(header.GetValueOrDefault("runtime")));
     library.Stdlib.AddRange(List(header.GetValueOrDefault("stdlib")));
     CompiledLibraries.Add(library);
+    if (!binding) {
+      SourceMap.AddDflatLibraryRoot(ns);
+    }
     roots.Add(new SourceRoot(library.Folder, ns, "the library " + name) { LibName = name, Compiled = true, Binding = binding });
     CheckOverlaps();
 
@@ -316,7 +319,7 @@ sealed partial class SourceLoader {
         if (classHeader.Success) {
           className = classHeader.Groups["name"].Value;
           classLine = nsBase + line + 1;
-          kept[line] = $"public class {className}{classHeader.Groups["bases"].Value} {{";
+          kept[line] = $"{(classHeader.Groups["internal"].Success ? "internal" : "public")} class {className}{classHeader.Groups["bases"].Value} {{";
           records[classLine] = (classHeader.Groups["record"].Value, null);
           continue;
         }
@@ -450,7 +453,11 @@ sealed partial class SourceLoader {
         compiledFiles[part] = parts = new List<SourceFile>();
       }
       if (!parts.Any(known => known.Path == full + "#" + part)) {
-        parts.Add(new SourceFile(full + "#" + part, tree, nsIndex) { Namespace = part });
+        var partFile = new SourceFile(full + "#" + part, tree, nsIndex) { Namespace = part };
+        foreach (var required in requires) {
+          partFile.ImportedLibs.Add(required.Name);   // its declarations name those of the libraries it requires (class X : gfx.core.ImageCodec)
+        }
+        parts.Add(partFile);
       }
     }
   }
@@ -464,9 +471,9 @@ sealed partial class SourceLoader {
   static readonly System.Text.RegularExpressions.Regex DfiTraitLine =
     new(@"^trait\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)(?<bases>(\s*:\s*[^-{]+?)?)\s*->\s*(?<record>[A-Za-z_][A-Za-z0-9_]*)\s*\{$");
 
-  // class Name [: Parent, Trait] -> <record> {
+  // [internal] class Name [: Parent, Trait] -> <record> {   (internal: a class the program holds through a field, never names)
   static readonly System.Text.RegularExpressions.Regex DfiClassLine =
-    new(@"^class\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)(?<bases>(\s*:\s*[^-{]+?)?)\s*->\s*(?<record>[A-Za-z_][A-Za-z0-9_]*)\s*\{$");
+    new(@"^(?<internal>internal\s+)?class\s+(?<name>[A-Za-z_][A-Za-z0-9_]*)(?<bases>(\s*:\s*[^-{]+?)?)\s*->\s*(?<record>[A-Za-z_][A-Za-z0-9_]*)\s*\{$");
 
   // public Name(<params>) -> <symbol> [error]: a constructor
   static readonly System.Text.RegularExpressions.Regex DfiCtorLine =

@@ -1,0 +1,3 @@
+// the library that owns a trait, in a namespace below its root (as gfx.core owns ImageCodec)
+namespace shapes
+import Root

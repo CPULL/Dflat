@@ -186,7 +186,7 @@ public class File(string path) {
   public fun ->arr<File> getAllFiles(bool recursive = false, Root.IO.FileSystemObjectsType itemType = Root.IO.FileSystemObjectsType.Files, string match = "*") {
     File.getAllFiles(full, recursive, itemType, match)
   }
-  public fun arr<u8> readAll() {
+  public fun ->arr<u8> readAll() {
     arr<u8> bytes = Root.IO.Native.ReadAll(full)
     File.check(full)
     return bytes

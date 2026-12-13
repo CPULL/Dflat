@@ -35,6 +35,9 @@
           "include": "#contextual"
         },
         {
+          "include": "#declaration_names"
+        },
+        {
           "include": "#struct_tags"
         },
         {
@@ -50,6 +53,9 @@
           "include": "#keywords_types"
         },
         {
+          "include": "#shader_types"
+        },
+        {
           "include": "#keywords_modifiers"
         },
         {
@@ -60,6 +66,18 @@
         },
         {
           "include": "#keywords_builtins"
+        },
+        {
+          "include": "#gfx_enums"
+        },
+        {
+          "include": "#gfx_classes"
+        },
+        {
+          "include": "#gfx_methods"
+        },
+        {
+          "include": "#function_calls"
         },
         {
           "include": "#markers"
@@ -331,7 +349,7 @@
       "name": "keyword.control.df"
     },
     "keywords_declaration": {
-      "match": "\\b(fun|class|trait|enum|struct|bitfield8|bitfield16|bitfield32|bitfield64|alias|as|namespace|import|var|global|extern|mutex|semaphore|placeholder)\\b",
+      "match": "\\b(fun|shader|class|trait|enum|struct|bitfield8|bitfield16|bitfield32|bitfield64|alias|as|namespace|import|var|global|extern|mutex|semaphore|placeholder)\\b",
       "name": "keyword.other.declaration.df"
     },
     "keywords_types": {
@@ -362,6 +380,123 @@
     "operators": {
       "name": "keyword.operator.df",
       "match": "->|\\.\\.\\.|\\.\\.=|\\.\\.|\\?\\{|\\?\\?=|\\?\\?|\\?\\.|\\^\\^|&&|\\|\\||>>=|<<=|>>|<<|\\+\\+|--|[-+*/%&|^=!<>]=|~|@|[-+*/%&|^!=<>?:;.,]"
+    },
+    "declaration_names": {
+      "comment": "the name being declared",
+      "patterns": [
+        {
+          "match": "\\b(class|trait|enum|shader)\\s+(?:(u8|u16|u32|u64)\\s+)?([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.declaration.df"
+            },
+            "2": {
+              "name": "storage.type.df"
+            },
+            "3": {
+              "name": "entity.name.type.df"
+            }
+          }
+        },
+        {
+          "match": "\\b(struct|bitfield8|bitfield16|bitfield32|bitfield64)(?:\\s*(<)([^>]*)(>))?\\s+([A-Za-z_]\\w*)",
+          "captures": {
+            "1": {
+              "name": "keyword.other.declaration.df"
+            },
+            "2": {
+              "name": "keyword.operator.df"
+            },
+            "3": {
+              "patterns": [
+                {
+                  "name": "storage.modifier.df",
+                  "match": "\\b(fixed|compact|tracked|simd)\\b"
+                }
+              ]
+            },
+            "4": {
+              "name": "keyword.operator.df"
+            },
+            "5": {
+              "name": "entity.name.type.df"
+            }
+          }
+        },
+        {
+          "match": "\\b(fun)\\s+(?:([^\\s(]+)\\s+)?([A-Za-z_]\\w*)(?=\\s*\\()",
+          "captures": {
+            "1": {
+              "name": "keyword.other.declaration.df"
+            },
+            "2": {
+              "patterns": [
+                {
+                  "include": "#code"
+                }
+              ]
+            },
+            "3": {
+              "name": "entity.name.function.df"
+            }
+          }
+        }
+      ]
+    },
+    "shader_types": {
+      "comment": "shader types and their settings: sampler2d<nearest, clamp>, image2d<rgba8> (gfx core 5.4)",
+      "patterns": [
+        {
+          "match": "\\b(sampler2d|image2d)\\s*(<)([^>]*)(>)",
+          "captures": {
+            "1": {
+              "name": "storage.type.df"
+            },
+            "2": {
+              "name": "keyword.operator.df"
+            },
+            "3": {
+              "name": "storage.modifier.df"
+            },
+            "4": {
+              "name": "keyword.operator.df"
+            }
+          }
+        },
+        {
+          "name": "storage.type.df",
+          "match": "\\b(vec2|vec3|vec4|mat4|sampler2d|image2d)\\b"
+        }
+      ]
+    },
+    "gfx_enums": {
+      "comment": "gfx enums; a member is colored only after the enum name",
+      "match": "\\b(ContentFillDirection|BackgroundImageMode|WindowEventType|WheelDirection|ActionTrigger|ContentAlignH|ContentAlignV|FilteringMode|StyleProperty|JoypadButton|BorderStyle|ContentMode|InputDevice|MouseButton|PixelFormat|ActionType|JoypadAxis|Projection|ResizeMode|TextAlignV|UINodeType|Visibility|Placement|TextAlign|Overflow|TextWrap|FovAxis|Cursor|UIUnit|Key)\\b(?:(\\.)([A-Za-z_]\\w*))?",
+      "captures": {
+        "1": {
+          "name": "support.type.enum.df"
+        },
+        "2": {
+          "name": "keyword.operator.df"
+        },
+        "3": {
+          "name": "constant.other.enummember.df"
+        }
+      }
+    },
+    "gfx_classes": {
+      "comment": "gfx classes, traits and structs",
+      "name": "support.class.df",
+      "match": "\\b(InputActionData|NodeUIRegistry|ShaderHolder|InputAction|MultiSprite|Registrable|WindowEvent|AtlasEntry|InputEvent|Quaternion|UIProperty|Viewport2D|Viewport3D|ViewportUI|Material|Viewport|GfxNode|Matrix4|Texture|UIStyle|Camera|Canvas|Colors|GfxCtx|Node2D|Node3D|NodeUI|Screen|Sender|Shader|Sprite|Stroke|UINode|UIPage|Window|Atlas|Color|Event|Input|Label|Font|Vec2|Vec3|Vec4|Div)\\b"
+    },
+    "gfx_methods": {
+      "comment": "public methods of the gfx libraries",
+      "name": "support.function.df",
+      "match": "\\b(mousePositionNormalized|getAnalogActionValue|getVectorActionValue|createRenderTexture|isActionJustPressed|registerProperties|transformDirection|createViewport2D|createViewport3D|createViewportUI|isActionReleased|quadraticCurveTo|fromTranslation|isActionPressed|addActionEvent|addMultiSprite|closeRequested|fromQuaternion|transformPoint|bezierCurveTo|fromAxisAngle|fromTransform|mousePosition|strokeEllipse|toLinearBytes|createWindow|defineAction|joypadButton|orthographic|removeAction|strokeCircle|fillEllipse|loadTexture|perspective|fillCircle|frameNamed|fromLinear|getScreens|getTexture|joypadAxis|mouseWheel|replaceDOM|strokePath|strokeRect|addSprite|clearClip|closePath|conjugate|drawImage|fromBytes|fromEuler|fromScale|loadAtlas|mouseMove|normalize|pushState|setParent|startPath|translate|transpose|typedText|useCamera|addLabel|distance|fillRect|findFont|fromHtml|getChild|keepOpen|loadFont|multiply|popState|toLinear|toMatrix|advance|entryOf|indexOf|inverse|kerning|measure|setClip|toBytes|toEuler|getDOM|length|lineTo|lookAt|moveTo|remove|rotate|setDOM|toHtml|update|arcTo|clear|close|cross|entry|mouse|point|scale|slerp|fill|lerp|line|move|rect|text|add|arc|dot|key)(?=\\s*\\()"
+    },
+    "function_calls": {
+      "name": "entity.name.function.call.df",
+      "match": "\\b([A-Za-z_]\\w*)(?=\\s*\\()"
     }
   }
 }

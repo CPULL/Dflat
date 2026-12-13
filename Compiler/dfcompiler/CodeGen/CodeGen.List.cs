@@ -834,7 +834,7 @@ public sealed partial class CodeGen {
       if (kind == "arr") {
         sb.Append($"{ArrCType(elem)} {result} = {{ {block}, {length} }}; ");
       } else {
-        sb.Append($"{CType(target)} {result} = {VecNewEmpty(target)}; {result}->{VecField(target, "items")} = ({ArrCType(elem)}){{ {block}, {length} }}; {result}->{VecField(target, "count")} = {length}; ");
+        sb.Append($"{CType(target)} {result} = {VecNewEmpty(target)}; free({result}->{VecField(target, "items")}.p); {result}->{VecField(target, "items")} = ({ArrCType(elem)}){{ {block}, {length} }}; {result}->{VecField(target, "count")} = {length}; ");
       }
       sb.Append($"{s}->{VecField(original.Type, "count")} = 0; df_drop((void*){s}); {result}; }})");
     } else if (kind == "list") {
@@ -850,7 +850,7 @@ public sealed partial class CodeGen {
       sb.Append($"{result}; }})");
     } else if (IsArr(original.Type)) {
       // arr to vec: the block of the array becomes the block of the vec
-      sb.Append($"{CType(target)} {result} = {VecNewEmpty(target)}; {result}->{VecField(target, "items")} = {s}; {result}->{VecField(target, "count")} = {s}.len; {result}; }})");
+      sb.Append($"{CType(target)} {result} = {VecNewEmpty(target)}; free({result}->{VecField(target, "items")}.p); {result}->{VecField(target, "items")} = {s}; {result}->{VecField(target, "count")} = {s}.len; {result}; }})");
     } else {
       // vec to arr: the block is shrunk to the length and becomes the block of the array
       string items = $"{s}->{VecField(original.Type, "items")}";

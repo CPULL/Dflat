@@ -1,0 +1,27 @@
+DFLIB {
+ compiler: 0.0.351alpha
+ library: stbcodec
+ namespace: stb.images
+ runtime: ptrack,text
+ stdlib: 
+ source: dfbind
+ convention: cdecl
+ version: 2.34
+ binpath: .
+ LibName, win-*, static: stbcodec.lib
+ LibName, linux-*, static: libstbcodec.a
+ hidden-native: sc_decode
+ hidden-native: sc_encode
+ hidden-native: sc_info
+ hidden-native: sc_reason
+ hidden-native: sc_take
+}
+namespace stb.images
+public fun i32, i32, i32 imageSize(arr<u8> data) -> f_stbcodec_imageSize reads 0
+public fun i32 decodeInto(arr<u8> data, &arr<u8> out) -> f_stbcodec_decodeInto reads 0
+public unsafe fun ->string failureReason() -> f_stbcodec_failureReason
+public fun i64 encodeHeld(arr<u8> pixels, i32 w, i32 h, i32 kind, i32 quality) -> f_stbcodec_encodeHeld reads 0
+public fun takeEncoded(&arr<u8> out) -> f_stbcodec_takeEncoded
+ids -> df_libids_stbcodec
+atLibStart -> df_libstart_stbcodec
+atEnd -> df_libend_stbcodec

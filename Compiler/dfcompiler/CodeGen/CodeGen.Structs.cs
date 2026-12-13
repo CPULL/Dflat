@@ -592,12 +592,13 @@ public sealed partial class CodeGen {
   }
 
   // s.len(), this.len(), ps[1].grow(), Vec3(1.0, 2.0, 3.0).len(): null when the receiver is not a struct
-  Expr? StructMethodCall(Node callee, List<Node> args, Scope scope, Node at, List<Node>? typeArgs = null) {
+  // known: the receiver already compiled (f.twice().get(), Colors.Red.toHtml(): a struct found from the type of a value)
+  Expr? StructMethodCall(Node callee, List<Node> args, Scope scope, Node at, List<Node>? typeArgs = null, Expr? known = null) {
     var receiverNode = callee.Children[0];
-    if (!MayBeStructReceiver(receiverNode, scope)) {
+    if (known == null && !MayBeStructReceiver(receiverNode, scope)) {
       return null;
     }
-    var receiver = ExprOf(receiverNode, scope);
+    var receiver = known ?? ExprOf(receiverNode, scope);
     if (!IsStruct(receiver.Type)) {
       return null;
     }

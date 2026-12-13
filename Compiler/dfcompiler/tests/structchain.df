@@ -1,0 +1,44 @@
+// A method on the result of a struct method, of a static const, of an operator (spec 11.1.5.2)
+import Root
+
+struct F {
+  i32 v
+  public fun F twice() { return F(v * 2) }
+  public fun i32 get() { return v }
+}
+
+struct N {
+  string name
+  public fun N loud() { return N(name + "!") }
+  public fun string text() { return name }
+}
+
+struct<simd> V {
+  r32 x,
+  r32 y
+  public unrestricted fun V half() { return V(x / 2.0, y / 2.0) }
+  public unrestricted fun r32 total() { return x + y }
+  public static fun r32 gap(V a, V b) { return (a - b).half().total() }
+}
+
+class C {
+  public static const F Red = F(5)
+  public static fun F make() { return F(7) }
+}
+
+fun F made() { return F(9) }
+
+fun main() {
+  F f = F(3)
+  Console.log(f.twice().get())
+  Console.log(f.twice().twice().get())
+  Console.log(C.Red.get())
+  Console.log(C.Red.twice().get())
+  Console.log(V.gap(V(10.0, 6.0), V(4.0, 2.0)))
+  Console.log((V(1.0, 2.0) + V(3.0, 4.0)).half().total())
+  Console.log(C.make().twice().get())
+  Console.log(made().twice().get())
+  N n = N("hi")
+  Console.log(n.loud().loud().text())
+  for i = 0..2 { Console.log(n.loud().text()) }
+}

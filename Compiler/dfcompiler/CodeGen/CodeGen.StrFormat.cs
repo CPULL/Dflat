@@ -17,7 +17,7 @@ public sealed partial class CodeGen {
       }
     }
     NeedChunk("strfmt");
-    return new Expr($"df_str_format({value.Code}, {specCode})", "string");
+    return new Expr($"df_str_format({value.Code}, {specCode})", "string", true);
   }
 
   // the same grammar as df_sf_parse in the runtime: null when the spec is valid, otherwise the reason

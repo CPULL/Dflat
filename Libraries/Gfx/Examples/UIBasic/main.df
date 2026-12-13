@@ -1,6 +1,7 @@
 // The first UI program (specs-gfx-ui.md 6): a window with a UI viewport whose nodes come from page.ui, embedded in the program
-// (embed, Dflat spec 16.3) and read by setDOM: labels and divs with the styles and units built so far (fontSize, fontFace, bold, width, height, the alignments, immediate style values, inheritance, color, padding, margin, gap; page.ui lists them), one below
-// the other. The nodes are found with getChild, by index and by id. At the end it prints the average work of a frame (the lapse of ctx.update(), 2.9). Escape or the close button ends it.
+// (embed, Dflat spec 16.3) and read by setDOM: labels and divs with the styles and units built so far (fontSize, fontFace, bold, width, height, the alignments, immediate style values, inheritance, color, padding, margin, gap, backgroundColor, borders, cornerRadius; page.ui lists them), one below
+// the other. The nodes are found with getChild, by index and by id. Three styles are made in code (UIStyle, specs-gfx-ui.md 6.4): Space
+// unlinks the one of the div cycled and links the next; the page is laid out again at the next ctx.update(). At the end it prints the average work of a frame (the lapse of ctx.update(), 2.9). Escape or the close button ends it.
 namespace app
 import Root
 import lib gfx
@@ -36,11 +37,32 @@ Console.log($"by id: big is child {big.type} '{big.id}'")
 Console.log($"missing id: {page.getChild("none") == null}, index out of range: {page.getChild(99) == null}, parent of page: {page.getParent() == null}")
 
 Input.defineAction("quit", ActionType.Press).add(InputEvent.key(Key.Escape))
+Input.defineAction("next", ActionType.Press).add(InputEvent.key(Key.Space))
+
+// three styles made in code: one with its properties, two with set (the text of a <styles> block, inside the braces)
+UIStyle calm = UIStyle("calm")
+calm.backgroundColor = Colors.SteelBlue
+calm.width = UILength(number: 40, unit: UIUnit.ParentSizePercent)
+calm.padding = UILength(number: 10, unit: UIUnit.Pixels)
+calm.cornerRadius = UILength(number: 8, unit: UIUnit.Pixels)
+UIStyle loud = UIStyle("loud")
+loud.set("backgroundColor: #8B1E3F; borderSize: 4px; borderColor: gold; cornerRadius: 24px; padding: 24px; width: 70%; fontSize: 40px; bold: 2")
+UIStyle quiet = UIStyle()
+quiet.set("borderSize: 2px; borderColor: #9CF; padding: 6px; fontSize: 20px; color: #9CF")
+page.getChild("cycled").addStyle(calm)
+u32 current = 0
 i64 frames = 0
 r64 workMs = 0
 while true {
   workMs += ctx.update().totalNanoseconds / 1000000.0
   frames++
   if ctx.closeRequested(win) || Input.isActionJustPressed("quit") || frames == limit { break }
+  if Input.isActionJustPressed("next") {
+    &NodeUI cycled = ui.getChild("page").getChild("cycled")
+    if current == 0 { cycled.removeStyle(calm) } else if current == 1 { cycled.removeStyle(loud) } else { cycled.removeStyle(quiet) }
+    current = (current + 1) % 3
+    if current == 0 { cycled.addStyle(calm) } else if current == 1 { cycled.addStyle(loud) } else { cycled.addStyle(quiet) }
+    Console.log($"style {current}")
+  }
 }
 Console.log($"frames {frames}, work per frame {workMs / (r64)frames:D03} ms")

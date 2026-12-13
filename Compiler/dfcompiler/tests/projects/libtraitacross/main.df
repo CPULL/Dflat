@@ -1,0 +1,15 @@
+// a program uses a class of one library through the trait of another (spec 15.8): the interface of squares imports shapes.core
+namespace app
+import Root
+import lib shapes
+import shapes.core
+import lib squares
+
+fun string describe(Shape s) {
+  Measure m = s.area()
+  return $"{s.name()} {m.value}"
+}
+
+Shape one = Square(3)
+Console.log(describe(one))
+Console.log(describe(Square(5)))

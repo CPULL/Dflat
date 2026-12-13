@@ -153,6 +153,7 @@ public sealed partial class CodeGen {
     Native("Errors", "string", "df_exec_errors");
     Native("TimedOut", "bool", "df_exec_timedout");
     Native("Failure", "Exception", "df_exec_failure", "string", "string");
+    Native("Release", "void", "df_exec_release", "Exception");
   }
 
   // functions of a library namespace that are static functions of a library class written in Dflat: Root.IO.getFullPath is

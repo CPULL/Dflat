@@ -1,0 +1,16 @@
+// a class of the program implements a library trait whose fields have non-public classes of the library (spec 15.8)
+namespace app
+import Root
+import lib hid
+
+class Mine : Node {
+  public string tag = "mine"
+}
+
+Leaf l = Leaf()
+l.bump()
+Console.log($"{l.value()} {l.own()}")
+Mine m = Mine()
+m.bump()
+m.bump()
+Console.log($"{m.value()} {m.tag}")

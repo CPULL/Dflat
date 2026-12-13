@@ -267,6 +267,10 @@ public sealed partial class CodeGen {
     var got = (obj.Code == "" ? MethodCall(ObjInfo(obj.Type), GetterName(property.Name), null, false, new List<Node>(), scope, at)
         : ObjectCall(obj, GetterName(property.Name), new List<Node>(), scope, at))
       ?? throw Error($"internal error: no getter for '{property.Name}'", at);
+    if (got.Type == "string") {
+      // R: is a function: it gives a string of its own (a field it returns is copied), so the reader owns it (StrNodeFresh)
+      return got with { Code = GivenGetterMark + got.Code, Fresh = true };
+    }
     if (!property.IsCounted || wantUsage || !IsCountedType(got.Type)) {
       return got;
     }
@@ -276,6 +280,9 @@ public sealed partial class CodeGen {
     string read = IsCountedValueType(inner) ? CellRead(usage, inner) : $"DF_RC_OBJ({CType(inner)}, {usage})";
     return new Expr($"({{ df_rc* {usage} = {got.Code}; df_tmpf({usage}, df_rc_release_tmp); {read}; }})", inner);
   }
+
+  // the C comment in front of a string read through a getter (f.name, a property with R:): StrNodeFresh keeps it new
+  const string GivenGetterMark = "/* R: gives */ ";
 
   // make().name, make().bark(): the usage a call gives is kept for the statement and released at its end; the value is what it holds
   Expr CountedResultUse(Expr counted) {

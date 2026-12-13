@@ -3,11 +3,24 @@
 // when setDOM runs. Every node is a NodeUI, a Registrable trait (Dflat spec 11.2.1): each class that implements it, here (Div, Label),
 // in the program or in a library, is a node type of the .ui files with its name, found in NodeUIRegistry; its properties come from its
 // registerProperties (the attributes of the text go to their setters). The nodes are kept in one table by key and navigated with
-// getChild and getParent (6.9). Not yet: the * syntax, the other style properties, the layout, events, uicall handlers, getDOM.
+// getChild and getParent (6.9). backgroundColor, the borders and cornerRadius paint a sprite under the content of a node (UINodes.startPaint,
+// finishPaint). Styles can be made in code (UIStyle) and linked to nodes (addStyle, removeStyle): a change lays out the viewport again at the
+// next ctx.update() (UINodes.relayoutDirty, called by gfx.core). Images: UIImages.define gives a decoded Image an id, and <img src=id/>
+// (class Img) draws it; backgroundImage draws one in the box of a node (backgroundImageMode). Not yet: the * syntax, the other style properties, the partial layout,
+// events, uicall handlers, getDOM.
 namespace gfx.ui
 import Root
 import gfx.core
 import gfx.g2d
+
+// what gfx.ui keeps of a UI viewport (6.9): the keys of the nodes of its top level, the ids of its nodes, the styles of the <styles> block
+// of its page by name; dirty when a node must be laid out again at the next update (6.3)
+internal class UIView {
+  internal vec<u64> top = vec<u64>()
+  internal set<string> ids = []
+  internal map<string, u64> names = map<string, u64>()
+  internal bool dirty
+}
 
 // the nodes of every UI viewport, by key (6.9): a node keeps the keys of its parent and of its children, and the tree is navigated
 // through this table, as the 2D nodes of gfx.core; a ViewportUI removes its nodes when its page is replaced and when it ends
@@ -21,12 +34,81 @@ internal class UINodes {
     return key
   }
 
-  // the node and its children leave the table and end (a label ends its gfx.2d Label)
+  internal static map<u64, UIView> views = map<u64, UIView>()
+  internal static map<u64, UIStyleData> computedStyles = map<u64, UIStyleData>()   // the computed style of each node, by key, from its last layout (6.4)
+
+  // the node and its children leave the table and end (a label ends its gfx.2d Label); they unlink their styles
   internal static fun removeTree(u64 key) {
     if !all.hasKey(key) { return }
     vec<u64> kids = all[key].kids!
     for k in kids { removeTree(k) }
+    vec<u64> linked = all[key].styleKeys!
+    for sk in linked { UIStyles.unlink(sk, key) }
+    u64 local = all[key].local
+    if local != 0 && UIStyles.all.hasKey(local) { UIStyles.all.removeAt(local) }
+    if computedStyles.hasKey(key) { computedStyles.removeAt(key) }
     all.removeAt(key)
+  }
+
+  // the nodes of a viewport go, and the styles of its page when nothing else keeps them
+  internal static fun clearView(u64 viewport) {
+    if !views.hasKey(viewport) { return }
+    vec<u64> top = views[viewport].top!
+    for k in top { removeTree(k) }
+    vec<u64> owned = vec<u64>()
+    for (n, sk) in views[viewport].names { owned.add(sk) }
+    for sk in owned {
+      if UIStyles.all.hasKey(sk) {
+        UIStyles.all[sk].owner = 0
+        UIStyles.drop(sk)
+      }
+    }
+    views[viewport] = UIView()
+  }
+
+  // ---- layout (6.3): a viewport with a changed node is laid out again whole at the next ctx.update(); its labels and sprites are kept
+  internal static fun markDirty(u64 viewport) {
+    if views.hasKey(viewport) { views[viewport].dirty = true }
+  }
+  internal static fun relayoutDirty() {
+    vec<u64> dirty = vec<u64>()
+    for (v, view) in views {
+      if view.dirty { dirty.add(v) }
+    }
+    for v in dirty { layoutView(v) }
+  }
+  internal static fun layoutView(u64 viewport) {
+    if !views.hasKey(viewport) { return }
+    views[viewport].dirty = false
+    rebuild = false
+    placeTop(viewport)
+    if rebuild {
+      // a node got a background only now: everything is made again, in the order of the tree, so each box is under its content
+      vec<u64> top = views[viewport].top!
+      for k in top { forgetTree(k) }
+      rebuild = false
+      placeTop(viewport)
+    }
+  }
+  // the nodes of the top level, placed as the children of a div in the viewport; they inherit nothing: the defaults (6.4)
+  static fun placeTop(u64 viewport) {
+    r32 vw, r32 vh = GfxNative.viewportSize(viewport)
+    UIStyleData defaults = UIStyleData("")
+    vec<u64> top = views[viewport].top!
+    map<string, u64> names = views[viewport].names!
+    r32 used = 0
+    for k in top {
+      if !all.hasKey(k) { continue }
+      r32 w, r32 h = place(all[k], viewport, names, defaults, 0, used, vw, vh)
+      used += h
+    }
+  }
+  // what draws the node and its children ends: the next layout makes it again
+  static fun forgetTree(u64 key) {
+    if !all.hasKey(key) { return }
+    all[key].forget()
+    vec<u64> kids = all[key].kids!
+    for k in kids { forgetTree(k) }
   }
 
   // the node of a key among the given keys, by index or by id; null when there is none
@@ -44,10 +126,11 @@ internal class UINodes {
   // makes what draws the node and its children in the viewport, at x, y, in a parent whose content is parentW x parentH; gives the
   // width and the height of the node. The nodes of gfx.ui are placed here; a node class of the program draws nothing yet
   // inherited: the inheritable values of the parent node (6.4)
-  internal static fun r32, r32 place(&NodeUI node, u64 viewport, map<string, UIStyle> styles, UIStyle inherited, r32 x, r32 y, r32 parentW,
+  internal static fun r32, r32 place(&NodeUI node, u64 viewport, map<string, u64> styles, UIStyleData inherited, r32 x, r32 y, r32 parentW,
     r32 parentH) {
     if node is Div div { return div.place(viewport, styles, inherited, x, y, parentW, parentH) }
     if node is Label label { return label.place(viewport, styles, inherited, x, y, parentW, parentH) }
+    if node is Img img { return img.place(viewport, styles, inherited, x, y, parentW, parentH) }
     return 0, 0
   }
 
@@ -239,13 +322,302 @@ internal class UINodes {
     return colorNames[key], true
   }
 
+  // ---- the background and the border of a node (6.5): a sprite under its content, drawn into a texture of its borderbox
+
+  // the sides of the border of a computed style, in virtual pixels: top, right, bottom, left; a % is of the width of the parent (6.7)
+  internal static fun r32, r32, r32, r32 bordersOf(UIStyleData style, u64 viewport, r32 parentW, r32 parentH) {
+    return sideOf(style.borderTop, style, true, viewport, parentW, parentH), sideOf(style.borderRight, style, true, viewport, parentW, parentH),
+      sideOf(style.borderBottom, style, true, viewport, parentW, parentH), sideOf(style.borderLeft, style, true, viewport, parentW, parentH)
+  }
+
+  // the node paints something: a background, or a border with a size above 0
+  internal static fun bool paints(UIStyleData style) {
+    return style.hasBackground || style.backgroundImage.len > 0 || style.borderTop.number > 0 || style.borderRight.number > 0 || style.borderBottom.number > 0 ||
+      style.borderLeft.number > 0
+  }
+
+  // the sprite of the node is made before its content (its text, its children), so it is drawn under it (gfx.2d draw order, 3.6); its
+  // texture comes with finishPaint, when the size is known. A node laid out again keeps its sprite; one that gets a sprite only now would
+  // be drawn over its content: the viewport is then drawn again from the start (rebuild)
+  internal static bool rebuild = false
+  internal static fun ->gfx.g2d.Sprite newPaint(u64 viewport, bool placed) {
+    if placed { rebuild = true }
+    return gfx.g2d.Sprite(GfxNative.newNode(NodeKind.Sprite, viewport, 0, -1))
+  }
+
+  // the texture of the sprite of the node: its borderbox w x h at x, y, the background under the border, the corners rounded. A plain
+  // box (no border, no corner) is a texture of one pixel stretched to the box
+  // look: what the texture was drawn from; the same look keeps the texture
+  internal static fun finishPaint(&gfx.g2d.Sprite paint, &string look, UIStyleData style, u64 viewport, r32 x, r32 y, r32 w, r32 h, r32 parentW,
+    r32 parentH) {
+    if paint == null { return }
+    paint.visible = w > 0 && h > 0
+    if w <= 0 || h <= 0 { return }
+    r32 bt, r32 br, r32 bb, r32 bl = bordersOf(style, viewport, parentW, parentH)
+    r32 rtl = sideOf(style.radiusTopLeft, style, true, viewport, parentW, parentH)
+    r32 rtr = sideOf(style.radiusTopRight, style, true, viewport, parentW, parentH)
+    r32 rbr = sideOf(style.radiusBottomRight, style, true, viewport, parentW, parentH)
+    r32 rbl = sideOf(style.radiusBottomLeft, style, true, viewport, parentW, parentH)
+    Color text = Color(1, 1, 1, 1)
+    if style.hasColor { text = style.color }
+    Color bg = Color(0, 0, 0, 0)
+    if style.hasBackground { bg = style.background }
+    Color ct = text
+    Color cr = text
+    Color cb = text
+    Color cl = text
+    if style.hasBorderTopColor { ct = style.borderTopColor }
+    if style.hasBorderRightColor { cr = style.borderRightColor }
+    if style.hasBorderBottomColor { cb = style.borderBottomColor }
+    if style.hasBorderLeftColor { cl = style.borderLeftColor }
+    // the background image (6.9, Images): drawn into the texture, over the background color and under the border
+    string pic = style.backgroundImage
+    bool hasPic = pic.len > 0 && UIImages.all.hasKey(pic)
+    u64 serial = 0
+    if hasPic { serial = UIImages.all[pic].serial }
+    BackgroundImageMode mode = BackgroundImageMode.None
+    if style.hasBackgroundImageMode { mode = style.backgroundImageMode }
+    TextAlign ta, TextAlignV tv, ContentAlignH ah, ContentAlignV av = alignOf(style)
+    string now = $"{w} {h} {bg} {bt} {br} {bb} {bl} {ct} {cr} {cb} {cl} {rtl} {rtr} {rbr} {rbl} {pic} {serial} {mode} {ah} {av}"
+    if now == look {
+      paint.pos = (x, y)
+      return
+    }
+    look = now
+    u32 tw = 1
+    u32 th = 1
+    arr<byte> pixels = arr<byte>[4]
+    if bt <= 0 && br <= 0 && bb <= 0 && bl <= 0 && rtl <= 0 && rtr <= 0 && rbr <= 0 && rbl <= 0 && !hasPic {
+      putPixel(&pixels, 0, bg, 1)
+    } else {
+      tw = (u32)Math.ceil(w)
+      th = (u32)Math.ceil(h)
+      if hasPic {
+        pixels = boxPixels(tw, th, bg, bt, br, bb, bl, ct, cr, cb, cl, rtl, rtr, rbr, rbl, UIImages.all[pic].pixels, UIImages.all[pic].width,
+          UIImages.all[pic].height, mode, ah, av)
+      } else {
+        arr<byte> nothing = arr<byte>[0]
+        pixels = boxPixels(tw, th, bg, bt, br, bb, bl, ct, cr, cb, cl, rtl, rtr, rbr, rbl, nothing, 0, 0, mode, ah, av)
+      }
+    }
+    GfxNative.setTexture(paint.id, GfxNative.newNodeTexture(->pixels, tw, th))
+    paint.pos = (x, y)
+    paint.scale = (w / (r32)tw, h / (r32)th)
+  }
+
+  // a color with a coverage into the pixel at index (premultiplied RGBA bytes, sRGB as the color)
+  static fun putPixel(&arr<byte> pixels, uns index, Color c, r32 coverage) {
+    r32 a = Math32.clamp(c.a * coverage, 0, 1)
+    pixels[index] = (byte)Math32.round(Math32.clamp(c.r, 0, 1) * a * 255)
+    pixels[index + 1] = (byte)Math32.round(Math32.clamp(c.g, 0, 1) * a * 255)
+    pixels[index + 2] = (byte)Math32.round(Math32.clamp(c.b, 0, 1) * a * 255)
+    pixels[index + 3] = (byte)Math32.round(a * 255)
+  }
+
+  // the signed distance from px, py to a box from x0, y0 to x1, y1 with a radius for each corner (below 0: inside)
+  static fun r32 roundBox(r32 px, r32 py, r32 x0, r32 y0, r32 x1, r32 y1, r32 rtl, r32 rtr, r32 rbr, r32 rbl) {
+    r32 cx = (x0 + x1) / 2
+    r32 cy = (y0 + y1) / 2
+    r32 hw = (x1 - x0) / 2
+    r32 hh = (y1 - y0) / 2
+    r32 r = rbr
+    if px < cx && py < cy { r = rtl }
+    else if px >= cx && py < cy { r = rtr }
+    else if px < cx { r = rbl }
+    r = Math32.min(r, Math32.min(hw, hh))
+    r32 qx = Math32.abs(px - cx) - (hw - r)
+    r32 qy = Math32.abs(py - cy) - (hh - r)
+    r32 ox = Math32.max(qx, 0)
+    r32 oy = Math32.max(qy, 0)
+    return Math32.sqrt(ox * ox + oy * oy) + Math32.min(Math32.max(qx, qy), 0) - r
+  }
+
+  // the place of a background image of sw x sh in a box of fw x fh (6.9, Images): its size by the mode, its top-left corner by the alignment
+  // (Distributed as Left and Top)
+  static fun r32, r32, r32, r32 imageRect(r32 fw, r32 fh, r32 sw, r32 sh, BackgroundImageMode mode, ContentAlignH ah, ContentAlignV av) {
+    r32 iw = sw
+    r32 ih = sh
+    if mode == BackgroundImageMode.Stretch {
+      iw = fw
+      ih = fh
+    } else if mode == BackgroundImageMode.ScaleFitHeight {
+      ih = fh
+      iw = sw * fh / sh
+    } else if mode == BackgroundImageMode.ScaleFitWidth {
+      iw = fw
+      ih = sh * fw / sw
+    } else if mode == BackgroundImageMode.ScaleToFit {
+      r32 s = Math32.min(fw / sw, fh / sh)
+      iw = sw * s
+      ih = sh * s
+    } else if mode == BackgroundImageMode.ScaleToFill {
+      r32 s = Math32.max(fw / sw, fh / sh)
+      iw = sw * s
+      ih = sh * s
+    }
+    r32 ox = 0
+    r32 oy = 0
+    if ah == ContentAlignH.Center { ox = (fw - iw) / 2 }
+    else if ah == ContentAlignH.Right { ox = fw - iw }
+    if av == ContentAlignV.Center { oy = (fh - ih) / 2 }
+    else if av == ContentAlignV.Bottom { oy = fh - ih }
+    return ox, oy, iw, ih
+  }
+
+  // one pixel of a premultiplied image, its index taken around (wrap) or held at the edge
+  static fun uns texel(u32 w, u32 h, i32 px, i32 py, bool wrap) {
+    i32 iw = (i32)w
+    i32 ih = (i32)h
+    i32 x = px
+    i32 y = py
+    if wrap {
+      x = ((x % iw) + iw) % iw
+      y = ((y % ih) + ih) % ih
+    } else {
+      if x < 0 { x = 0 }
+      if x > iw - 1 { x = iw - 1 }
+      if y < 0 { y = 0 }
+      if y > ih - 1 { y = ih - 1 }
+    }
+    return ((uns)y * w + (uns)x) * 4
+  }
+
+  // the color of a premultiplied image at u, v (in its pixels), the four pixels around it blended (bilinear): r, g, b, a from 0 to 1
+  static fun r32, r32, r32, r32 sample(arr<byte> image, u32 w, u32 h, r32 u, r32 v, bool wrap) {
+    r32 fx = u - 0.5
+    r32 fy = v - 0.5
+    r32 x0 = Math32.floor(fx)
+    r32 y0 = Math32.floor(fy)
+    r32 tx = fx - x0
+    r32 ty = fy - y0
+    i32 ix = (i32)x0
+    i32 iy = (i32)y0
+    uns a = texel(w, h, ix, iy, wrap)
+    uns b = texel(w, h, ix + 1, iy, wrap)
+    uns c = texel(w, h, ix, iy + 1, wrap)
+    uns d = texel(w, h, ix + 1, iy + 1, wrap)
+    r32 wa = (1 - tx) * (1 - ty)
+    r32 wb = tx * (1 - ty)
+    r32 wc = (1 - tx) * ty
+    r32 wd = tx * ty
+    r32 r = ((r32)image[a] * wa + (r32)image[b] * wb + (r32)image[c] * wc + (r32)image[d] * wd) / 255
+    r32 g = ((r32)image[a + 1] * wa + (r32)image[b + 1] * wb + (r32)image[c + 1] * wc + (r32)image[d + 1] * wd) / 255
+    r32 bl = ((r32)image[a + 2] * wa + (r32)image[b + 2] * wb + (r32)image[c + 2] * wc + (r32)image[d + 2] * wd) / 255
+    r32 al = ((r32)image[a + 3] * wa + (r32)image[b + 3] * wb + (r32)image[c + 3] * wc + (r32)image[d + 3] * wd) / 255
+    return r, g, bl, al
+  }
+
+  // the pixels of a box of w x h: the background over the whole borderbox, the background image over it (image: premultiplied pixels of
+  // iw x ih, none when iw is 0), the border over them, each side in its color; the edges anti-aliased by the coverage of each pixel, the
+  // image clipped by them. Far from the edges and the corners a pixel is the background (and the image) alone
+  static fun ->arr<byte> boxPixels(u32 w, u32 h, Color bg, r32 bt, r32 br, r32 bb, r32 bl, Color ct, Color cr, Color cb, Color cl, r32 rtl, r32 rtr,
+    r32 rbr, r32 rbl, arr<byte> image, u32 imageW, u32 imageH, BackgroundImageMode mode, ContentAlignH ah, ContentAlignV av) {
+    arr<byte> pixels = arr<byte>[(uns)w * h * 4]
+    r32 fw = (r32)w
+    r32 fh = (r32)h
+    bool pictured = imageW > 0 && imageH > 0
+    bool tiled = mode == BackgroundImageMode.Tiled
+    r32 sw = (r32)imageW
+    r32 sh = (r32)imageH
+    r32 ox, r32 oy, r32 pw, r32 ph = imageRect(fw, fh, Math32.max(sw, 1), Math32.max(sh, 1), mode, ah, av)
+    if pw <= 0 || ph <= 0 { pictured = false }
+    // the inner box (inside the border) has the radii less the border next to each corner
+    r32 ix0 = bl
+    r32 iy0 = bt
+    r32 ix1 = fw - br
+    r32 iy1 = fh - bb
+    bool inner = ix1 > ix0 && iy1 > iy0
+    r32 itl = Math32.max(0, rtl - Math32.max(bl, bt))
+    r32 itr = Math32.max(0, rtr - Math32.max(br, bt))
+    r32 ibr = Math32.max(0, rbr - Math32.max(br, bb))
+    r32 ibl = Math32.max(0, rbl - Math32.max(bl, bb))
+    r32 edge = Math32.max(Math32.max(Math32.max(rtl, rtr), Math32.max(rbr, rbl)), Math32.max(Math32.max(bt, br), Math32.max(bb, bl))) + 2
+    arr<byte> plain = arr<byte>[4]
+    putPixel(&plain, 0, bg, 1)
+    for u32 py = 0..h {
+      for u32 px = 0..w {
+        uns at = ((uns)py * w + px) * 4
+        r32 x = (r32)px + 0.5
+        r32 y = (r32)py + 0.5
+        bool middle = x > edge && x < fw - edge && y > edge && y < fh - edge
+        if middle && !pictured {
+          pixels[at] = plain[0]
+          pixels[at + 1] = plain[1]
+          pixels[at + 2] = plain[2]
+          pixels[at + 3] = plain[3]
+          continue
+        }
+        r32 outside = 1
+        r32 ring = 0
+        Color side = ct
+        if !middle {
+          outside = Math32.clamp(0.5 - roundBox(x, y, 0, 0, fw, fh, rtl, rtr, rbr, rbl), 0, 1)
+          r32 inside = 0
+          if inner { inside = Math32.clamp(0.5 - roundBox(x, y, ix0, iy0, ix1, iy1, itl, itr, ibr, ibl), 0, 1) }
+          ring = Math32.max(0, outside - inside)
+          // the side of the border: the one whose edge is nearest, measured in its own size
+          r32 best = y / Math32.max(bt, 0.001)
+          r32 d = (fw - x) / Math32.max(br, 0.001)
+          if d < best {
+            best = d
+            side = cr
+          }
+          d = (fh - y) / Math32.max(bb, 0.001)
+          if d < best {
+            best = d
+            side = cb
+          }
+          d = x / Math32.max(bl, 0.001)
+          if d < best { side = cl }
+        }
+        // the background (premultiplied) with its coverage, the image over it with the same coverage, then the border over them
+        r32 ba = Math32.clamp(bg.a, 0, 1) * outside
+        r32 under = bg.r * ba
+        r32 ug = bg.g * ba
+        r32 ub = bg.b * ba
+        r32 ua = ba
+        if pictured && outside > 0 {
+          r32 u = (x - ox) * sw / pw
+          r32 v = (y - oy) * sh / ph
+          if tiled || u >= 0 && u < sw && v >= 0 && v < sh {
+            r32 ir, r32 ig, r32 ib, r32 ia = sample(image, imageW, imageH, u, v, tiled)
+            r32 k = ia * outside
+            under = ir * outside + under * (1 - k)
+            ug = ig * outside + ug * (1 - k)
+            ub = ib * outside + ub * (1 - k)
+            ua = k + ua * (1 - k)
+          }
+        }
+        r32 sa = Math32.clamp(side.a, 0, 1) * ring
+        r32 r = side.r * sa + under * (1 - sa)
+        r32 g = side.g * sa + ug * (1 - sa)
+        r32 b = side.b * sa + ub * (1 - sa)
+        r32 a = sa + ua * (1 - sa)
+        pixels[at] = (byte)Math32.round(Math32.clamp(r, 0, 1) * 255)
+        pixels[at + 1] = (byte)Math32.round(Math32.clamp(g, 0, 1) * 255)
+        pixels[at + 2] = (byte)Math32.round(Math32.clamp(b, 0, 1) * 255)
+        pixels[at + 3] = (byte)Math32.round(Math32.clamp(a, 0, 1) * 255)
+      }
+    }
+    return pixels
+  }
+
   // moves a placed node and what it draws by dx, dy (the alignment of the children of a div, 6.2)
   internal static fun shift(&NodeUI node, r32 dx, r32 dy) {
     if dx == 0 && dy == 0 { return }
+    if node.paint != null {
+      node.paint.pos.x += dx
+      node.paint.pos.y += dy
+    }
     if node is Label label {
       if label.drawn != null {
         label.drawn.pos.x += dx
         label.drawn.pos.y += dy
+      }
+    } else if node is Img img {
+      if img.picture != null {
+        img.picture.pos.x += dx
+        img.picture.pos.y += dy
       }
     } else if node is Div div {
       for k in div.kids {
@@ -255,7 +627,7 @@ internal class UINodes {
   }
 
   // the alignments of a computed style (6.9): textAlign, textAlignV, contentAlignH, contentAlignV (Left, Top when not set)
-  internal static fun TextAlign, TextAlignV, ContentAlignH, ContentAlignV alignOf(UIStyle style) {
+  internal static fun TextAlign, TextAlignV, ContentAlignH, ContentAlignV alignOf(UIStyleData style) {
     TextAlign text = TextAlign.Left
     TextAlignV textV = TextAlignV.Top
     ContentAlignH content = ContentAlignH.Left
@@ -269,7 +641,7 @@ internal class UINodes {
 
   // a style with every property of from that is set written over the ones of into (6.4: the last that sets a property wins);
   // inheritable only: only the properties that pass down the node tree (fontFace, fontSize, bold, textAlign, textAlignV, color)
-  internal static fun merge(&UIStyle into, UIStyle from, bool inheritable) {
+  internal static fun merge(&UIStyleData into, UIStyleData from, bool inheritable) {
     if from.font >= 0 { into.font = from.font }
     if from.fontSize > 0 { into.fontSize = from.fontSize }
     if from.bold > 0 { into.bold = from.bold }
@@ -305,45 +677,81 @@ internal class UINodes {
       into.hasContentAlignV = true
       into.contentAlignV = from.contentAlignV
     }
+    if from.hasBackground {
+      into.hasBackground = true
+      into.background = from.background
+    }
+    if from.backgroundImage.len > 0 { into.backgroundImage = from.backgroundImage }
+    if from.hasBackgroundImageMode {
+      into.hasBackgroundImageMode = true
+      into.backgroundImageMode = from.backgroundImageMode
+    }
+    if from.borderTop.unit != UIUnit.None { into.borderTop = from.borderTop }
+    if from.borderRight.unit != UIUnit.None { into.borderRight = from.borderRight }
+    if from.borderBottom.unit != UIUnit.None { into.borderBottom = from.borderBottom }
+    if from.borderLeft.unit != UIUnit.None { into.borderLeft = from.borderLeft }
+    if from.hasBorderTopColor {
+      into.hasBorderTopColor = true
+      into.borderTopColor = from.borderTopColor
+    }
+    if from.hasBorderRightColor {
+      into.hasBorderRightColor = true
+      into.borderRightColor = from.borderRightColor
+    }
+    if from.hasBorderBottomColor {
+      into.hasBorderBottomColor = true
+      into.borderBottomColor = from.borderBottomColor
+    }
+    if from.hasBorderLeftColor {
+      into.hasBorderLeftColor = true
+      into.borderLeftColor = from.borderLeftColor
+    }
+    if from.radiusTopLeft.unit != UIUnit.None { into.radiusTopLeft = from.radiusTopLeft }
+    if from.radiusTopRight.unit != UIUnit.None { into.radiusTopRight = from.radiusTopRight }
+    if from.radiusBottomRight.unit != UIUnit.None { into.radiusBottomRight = from.radiusBottomRight }
+    if from.radiusBottomLeft.unit != UIUnit.None { into.radiusBottomLeft = from.radiusBottomLeft }
   }
 
   // a style with its parent chain (6.4): the properties of the parents, then its own over them. A parent that is not there, or a loop,
   // stops the chain (the reader warned about it)
-  internal static fun ->UIStyle collapse(string name, map<string, UIStyle> styles) {
-    UIStyle result = UIStyle(name)
-    vec<string> chain = vec<string>()
+  // the parents are found by name among the styles of the viewport of the node (a style made in code has no parent)
+  internal static fun ->UIStyleData collapse(u64 key, map<string, u64> styles) {
+    UIStyleData result = UIStyleData("")
+    if !UIStyles.all.hasKey(key) { return result }
+    vec<u64> chain = vec<u64>()
+    chain.add(key)
     set<string> seen = []
-    string at = name
-    while at.len > 0 && styles.hasKey(at) && !seen.has(at) {
+    string at = UIStyles.all[key].base
+    while at.len > 0 && styles.hasKey(at) && !seen.has(at) && UIStyles.all.hasKey(styles[at]) {
       seen.add(at)
-      chain.add(at)
-      at = styles[at].base
+      chain.add(styles[at])
+      at = UIStyles.all[styles[at]].base
     }
     for i in 0..chain.len {
-      merge(&result, styles[chain[chain.len - 1 - i]], false)
+      merge(&result, UIStyles.all[chain[chain.len - 1 - i]], false)
     }
     return result
   }
 
   // the style of a node (6.4): what it inherits from its parent node, then its styles in order (each with its parent chain), then its
-  // immediate values (named #<key>, last); passed is what its children inherit: without the immediate values (6.9)
-  internal static fun ->UIStyle, ->UIStyle computed(NodeUI node, map<string, UIStyle> styles, UIStyle inherited) {
-    UIStyle passed = UIStyle("")
+  // immediate values (last); passed is what its children inherit: without the immediate values (6.9)
+  internal static fun ->UIStyleData, ->UIStyleData computed(NodeUI node, map<string, u64> styles, UIStyleData inherited) {
+    UIStyleData passed = UIStyleData("")
     merge(&passed, inherited, true)
-    UIStyle own = UIStyle("")
+    UIStyleData own = UIStyleData("")
     merge(&own, inherited, true)
-    for name in node.styles {
-      if !styles.hasKey(name) { continue }
-      UIStyle one = collapse(name, styles)
+    for key in node.styleKeys {
+      UIStyleData one = collapse(key, styles)
       merge(&own, one, false)
-      if !name.startsWith("#") { merge(&passed, one, true) }
+      merge(&passed, one, true)
     }
+    if node.local != 0 && UIStyles.all.hasKey(node.local) { merge(&own, UIStyles.all[node.local], false) }
     return own, passed
   }
 
   // the font of a computed style: the texture of the font (the default font when none is set), the font size (0: the size of the
   // font) and the weight (1 when none is set)
-  internal static fun i32, r32, r32 fontOf(UIStyle style) {
+  internal static fun i32, r32, r32 fontOf(UIStyleData style) {
     i32 core = GfxNative.defaultFont
     r32 bold = 1
     if style.font >= 0 { core = style.font }
@@ -353,20 +761,20 @@ internal class UINodes {
 
   // the width (horizontal) or the height of a node from its computed style (6.5, 6.7), in virtual pixels; -1 when it is not set or is
   // os (the size its content needs). av is taken as % until the layout shares the space between the children (X47)
-  internal static fun r32 lengthOf(UIStyle style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
+  internal static fun r32 lengthOf(UIStyleData style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
     UILength l = style.height
     if horizontal { l = style.width }
     return resolve(l, style, horizontal, viewport, parentW, parentH)
   }
 
   // a side of the padding or of the margin (6.5): 0 when not set (or os); % on the axis of the side
-  internal static fun r32 sideOf(UILength l, UIStyle style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
+  internal static fun r32 sideOf(UILength l, UIStyleData style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
     return Math32.max(0, resolve(l, style, horizontal, viewport, parentW, parentH))
   }
 
   // a length of 6.7 in virtual pixels on an axis; -1 when it is not set or is os. A % of a parent size not known yet is of the space
   // the parent has available (parentW, parentH are that space then)
-  internal static fun r32 resolve(UILength l, UIStyle style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
+  internal static fun r32 resolve(UILength l, UIStyleData style, bool horizontal, u64 viewport, r32 parentW, r32 parentH) {
     r32 vw, r32 vh = GfxNative.viewportSize(viewport)
     r32 own = parentH
     if horizontal { own = parentW }
@@ -398,11 +806,13 @@ public enum UIValue { String, Number, Length, Color, Bool, Font }
 public enum ContentAlignH { Left, Center, Right, Distributed }
 /// How a div places its children along the stack, in the height of its contentbox (specs-gfx-ui.md 6.2, 6.7): the children as a group; Distributed shares the free height equally between them.
 public enum ContentAlignV { Top, Center, Bottom, Distributed }
+/// How the background image of a node is drawn in its borderbox (specs-gfx-ui.md 6.9, Images): None as it is, not scaled; Tiled repeated over the whole box; Stretch scaled to the box, the aspect ratio ignored; ScaleFitHeight its height scaled to the box; ScaleFitWidth its width scaled to the box; ScaleToFit scaled until the height or the width fits; ScaleToFill scaled until both cover the box. The aspect ratio is kept, Stretch apart. Placed by contentAlignH and contentAlignV (Distributed as Left and Top), clipped to the box.
+public enum BackgroundImageMode { None, Tiled, Stretch, ScaleFitHeight, ScaleFitWidth, ScaleToFit, ScaleToFill }
 
 public enum UIUnit { None, Pixels, ViewportWidthPercent, ViewportHeightPercent, AvailableSpacePercent, ParentSizePercent, CharSize, OwnSize }
 
-// a length of a style (6.7): its number and its unit; axis 'w' or 'h' for w% and h%, else ' '. unit None: not set
-internal struct UILength { r32 number, UIUnit unit, char axis = ' ' }
+/// A length of a style (specs-gfx-ui.md 6.7): a number and its unit (UILength(number: 50, unit: UIUnit.ParentSizePercent) is 50%); axis 'w' or 'h' for w% and h% (ParentSizePercent on that axis), ' ' for the axis of the property. Unit None: not set.
+public struct UILength { r32 number, UIUnit unit, char axis = ' ' }
 
 /// A value of a property of a node, of any kind: its kind, its unit, and the field of its kind (number for Number and Length, text for String and Font, color, flag for Bool).
 public struct UIData { UIValue kind, UIUnit unit, r64 number, string text, Color color, bool flag }
@@ -429,13 +839,45 @@ public trait NodeUI : Registrable {
   internal u64 up                       // the key of the parent; 0 for a node of the top level
   internal vec<u64> kids
   internal map<string, string> attributes
-  internal vec<string> styles
+  internal vec<u64> styleKeys            // its styles, in order (the last wins): keys of UIStyles (6.4)
+  internal u64 local                     // its immediate style values (6.9): a key of UIStyles, owned by the node; 0 when it has none
+  internal u64 viewport                  // the viewport it is in (0 until setDOM puts it there)
+  internal bool placed                   // laid out at least once: what draws it exists
+  internal gfx.g2d.Sprite paint = null   // its background and its border (6.5); null when it paints nothing. Ends with the node
+  internal string look = ""              // what the texture of paint was drawn from
 
   NodeUI() {
     key = UINodes.newKey()
     kids = vec<u64>()
     attributes = map<string, string>()
-    styles = vec<string>()
+    styleKeys = vec<u64>()
+  }
+
+  // what draws it ends (UINodes.forgetTree)
+  internal fun forget() {
+    paint = null
+    look = ""
+    placed = false
+    forgetText()
+  }
+  // a node class that draws a text lets it go (Label replaces it)
+  internal fun forgetText() { }
+
+  /// Links a style to this node, after its other styles: its properties win over theirs (specs-gfx-ui.md 6.4); a style already linked moves to the end. The node is laid out again at the next ctx.update().
+  public fun addStyle(UIStyle style) {
+    if !UIStyles.all.hasKey(style.key) { return }
+    styleKeys.remove(style.key)
+    styleKeys.add(style.key)
+    UIStyles.all[style.key].users.add(key)
+    UINodes.markDirty(viewport)
+  }
+  /// Unlinks a style from this node; false when the node does not have it. The node is laid out again at the next ctx.update().
+  public fun bool removeStyle(UIStyle style) {
+    if !styleKeys.has(style.key) { return false }
+    styleKeys.remove(style.key)
+    UIStyles.unlink(style.key, key)
+    UINodes.markDirty(viewport)
+    return true
   }
 
   /// The properties of the class usable in a .ui file, by name; called once by the registry.
@@ -481,8 +923,8 @@ public class Div : NodeUI {
   // one below the other with the gap between them, then moved by contentAlignH (each child on its own) and contentAlignV (the group,
   // 6.2). Without a width (or os) the children are given the space the parent has available and the div is as wide as its widest
   // child; without a height it is as tall as its children. Gives its marginbox
-  internal fun r32, r32 place(u64 viewport, map<string, UIStyle> styles, UIStyle inherited, r32 x, r32 y, r32 parentW, r32 parentH) {
-    UIStyle own, UIStyle passed = UINodes.computed(this, styles, inherited)
+  internal fun r32, r32 place(u64 viewport, map<string, u64> styles, UIStyleData inherited, r32 x, r32 y, r32 parentW, r32 parentH) {
+    UIStyleData own, UIStyleData passed = UINodes.computed(this, styles, inherited)
     r32 w = UINodes.lengthOf(own, true, viewport, parentW, parentH)
     r32 h = UINodes.lengthOf(own, false, viewport, parentW, parentH)
     r32 pt = UINodes.sideOf(own.padTop, own, false, viewport, parentW, parentH)
@@ -493,6 +935,14 @@ public class Div : NodeUI {
     r32 mr = UINodes.sideOf(own.marRight, own, true, viewport, parentW, parentH)
     r32 mb = UINodes.sideOf(own.marBottom, own, false, viewport, parentW, parentH)
     r32 ml = UINodes.sideOf(own.marLeft, own, true, viewport, parentW, parentH)
+    // the border is inside the borderbox with the padding (6.5): the content goes inside both
+    r32 bt, r32 br, r32 bb, r32 bl = UINodes.bordersOf(own, viewport, parentW, parentH)
+    pt += bt
+    pr += br
+    pb += bb
+    pl += bl
+    if !UINodes.paints(own) { paint = null }
+    else if paint == null { paint = UINodes.newPaint(viewport, placed) }
     TextAlign ta, TextAlignV tv, ContentAlignH alignH, ContentAlignV alignV = UINodes.alignOf(own)
     r32 innerW = Math32.max(0, parentW - ml - mr - pl - pr)
     r32 innerH = Math32.max(0, parentH - mt - mb - pt - pb)
@@ -501,15 +951,15 @@ public class Div : NodeUI {
     r32 gap = UINodes.sideOf(own.gap, own, false, viewport, innerW, innerH)
     r32 cx = x + ml + pl
     r32 cy = y + mt + pt
-    vec<u64> placed = vec<u64>()
+    vec<u64> kidsPlaced = vec<u64>()
     vec<r32> widths = vec<r32>()
     r32 used = 0
     r32 widest = 0
     for k in kids {
       if !UINodes.all.hasKey(k) { continue }
-      if placed.len > 0 { used += gap }
+      if kidsPlaced.len > 0 { used += gap }
       r32 cw, r32 ch = UINodes.place(UINodes.all[k], viewport, styles, passed, cx, cy + used, innerW, innerH)
-      placed.add(k)
+      kidsPlaced.add(k)
       widths.add(cw)
       used += ch
       if cw > widest { widest = cw }
@@ -524,18 +974,21 @@ public class Div : NodeUI {
     if alignV == ContentAlignV.Center { start = free / 2 }
     else if alignV == ContentAlignV.Bottom { start = free }
     else if alignV == ContentAlignV.Distributed && free > 0 {
-      if placed.len == 1 { start = free / 2 } else { between = free / (r32)(placed.len - 1) }
+      if kidsPlaced.len == 1 { start = free / 2 } else { between = free / (r32)(kidsPlaced.len - 1) }
     }
-    for i in 0..placed.len {
+    for i in 0..kidsPlaced.len {
       r32 dx = 0
       if alignH == ContentAlignH.Center { dx = (contentW - widths[i]) / 2 }
       else if alignH == ContentAlignH.Right { dx = contentW - widths[i] }
-      UINodes.shift(UINodes.all[placed[i]], dx, start + between * (r32)i)
+      UINodes.shift(UINodes.all[kidsPlaced[i]], dx, start + between * (r32)i)
     }
     r32 borderW = contentW + pl + pr
     r32 borderH = contentH + pt + pb
     if w >= 0 { borderW = w }
     if h >= 0 { borderH = h }
+    UINodes.finishPaint(&paint, &look, own, viewport, x + ml, y + mt, borderW, borderH, parentW, parentH)
+    placed = true
+    UINodes.computedStyles[key] = ->own
     return borderW + ml + mr, borderH + mt + mb
   }
 }
@@ -543,6 +996,9 @@ public class Div : NodeUI {
 /// The label node of a .ui text: a text drawn with a gfx.2d Label, in the font size of its styles (specs-gfx-ui.md 6.9).
 public class Label : NodeUI {
   internal gfx.g2d.Label drawn = null   // ends with the node
+  replace fun forgetText() {
+    drawn = null
+  }
   /// The text of the label (the text attribute).
   public string text = ""
 
@@ -574,8 +1030,8 @@ public class Label : NodeUI {
   // color (the tint of the gfx.2d Label, white when none is set). Its width and height are its borderbox (6.5): the text wraps, is
   // aligned and placed in the contentbox, inside the padding; without them (or with os) the size the text needs, with the padding.
   // Gives its marginbox
-  internal fun r32, r32 place(u64 viewport, map<string, UIStyle> styles, UIStyle inherited, r32 x, r32 y, r32 parentW, r32 parentH) {
-    UIStyle own, UIStyle passed = UINodes.computed(this, styles, inherited)
+  internal fun r32, r32 place(u64 viewport, map<string, u64> styles, UIStyleData inherited, r32 x, r32 y, r32 parentW, r32 parentH) {
+    UIStyleData own, UIStyleData passed = UINodes.computed(this, styles, inherited)
     i32 core, r32 size, r32 bold = UINodes.fontOf(own)
     r32 w = UINodes.lengthOf(own, true, viewport, parentW, parentH)
     r32 h = UINodes.lengthOf(own, false, viewport, parentW, parentH)
@@ -587,21 +1043,200 @@ public class Label : NodeUI {
     r32 mr = UINodes.sideOf(own.marRight, own, true, viewport, parentW, parentH)
     r32 mb = UINodes.sideOf(own.marBottom, own, false, viewport, parentW, parentH)
     r32 ml = UINodes.sideOf(own.marLeft, own, true, viewport, parentW, parentH)
-    drawn = gfx.g2d.Label(GfxNative.newLabelOn(viewport, 0, core, text))
+    // the border is inside the borderbox with the padding (6.5): the content goes inside both
+    r32 bt, r32 br, r32 bb, r32 bl = UINodes.bordersOf(own, viewport, parentW, parentH)
+    pt += bt
+    pr += br
+    pb += bb
+    pl += bl
+    if !UINodes.paints(own) { paint = null }
+    else if paint == null { paint = UINodes.newPaint(viewport, placed) }
+    if drawn == null {
+      drawn = gfx.g2d.Label(GfxNative.newLabelOn(viewport, 0, core, text))
+    } else {
+      GfxNative.setTexture(drawn.id, core)
+      drawn.text = text
+    }
     drawn.pos = (x + ml + pl, y + mt + pt)
     drawn.fontSize = size
     drawn.bold = bold
+    drawn.tint = Color(1, 1, 1, 1)
     if own.hasColor { drawn.tint = own.color }
     TextAlign alignH, TextAlignV alignV, ContentAlignH ch, ContentAlignV cv = UINodes.alignOf(own)
     drawn.align = alignH
     drawn.alignV = alignV
+    drawn.width = 0
+    drawn.height = 0
     if w > 0 { drawn.width = Math32.max(1, w - pl - pr) }
     if h > 0 { drawn.height = Math32.max(1, h - pt - pb) }
     r32 borderW = drawn.size.width + pl + pr
     r32 borderH = drawn.size.height + pt + pb
     if w >= 0 { borderW = w }
     if h >= 0 { borderH = h }
+    UINodes.finishPaint(&paint, &look, own, viewport, x + ml, y + mt, borderW, borderH, parentW, parentH)
+    placed = true
+    UINodes.computedStyles[key] = ->own
     return borderW + ml + mr, borderH + mt + mb
+  }
+}
+
+/// The img node of a .ui text: an image given to UIImages.define, named by its src attribute (specs-gfx-ui.md 6.9, Images). Without width and height its contentbox is the size of the image; with one, the other follows the proportions of the image; with both, the image is stretched to the box. An src that no UIImages.define gave draws nothing.
+public class Img : NodeUI {
+  internal gfx.g2d.Sprite picture = null   // the image over the contentbox; ends with the node
+  internal i32 shown = -1                  // the texture picture draws
+  replace fun forgetText() {
+    picture = null
+    shown = -1
+  }
+  /// The id of the image (the src attribute): a name given to UIImages.define, case ignored.
+  public string src = ""
+
+  /// Sets src from a value of kind String.
+  public fun setSrc(UIData value) {
+    src = value.text
+  }
+  /// src as a value of kind String.
+  unrestricted fun UIData getSrc() {
+    return UIData(kind: UIValue.String, text: src)
+  }
+
+  /// The property src (a String).
+  public static fun map<string, UIProperty> registerProperties() {
+    map<string, UIProperty> all = map<string, UIProperty>()
+    UIProperty p = UIProperty()
+    p.type = UIValue.String
+    p.setter = *setSrc
+    p.getter = *getSrc
+    all["src"] = ->p
+    return all
+  }
+  /// No events yet.
+  public static fun vec<string> registerEvents() {
+    return vec<string>()
+  }
+
+  // its width and height are its borderbox (6.5), the padding and the border inside; the image fills the contentbox. Gives its marginbox
+  internal fun r32, r32 place(u64 viewport, map<string, u64> styles, UIStyleData inherited, r32 x, r32 y, r32 parentW, r32 parentH) {
+    UIStyleData own, UIStyleData passed = UINodes.computed(this, styles, inherited)
+    r32 w = UINodes.lengthOf(own, true, viewport, parentW, parentH)
+    r32 h = UINodes.lengthOf(own, false, viewport, parentW, parentH)
+    r32 pt = UINodes.sideOf(own.padTop, own, false, viewport, parentW, parentH)
+    r32 pr = UINodes.sideOf(own.padRight, own, true, viewport, parentW, parentH)
+    r32 pb = UINodes.sideOf(own.padBottom, own, false, viewport, parentW, parentH)
+    r32 pl = UINodes.sideOf(own.padLeft, own, true, viewport, parentW, parentH)
+    r32 mt = UINodes.sideOf(own.marTop, own, false, viewport, parentW, parentH)
+    r32 mr = UINodes.sideOf(own.marRight, own, true, viewport, parentW, parentH)
+    r32 mb = UINodes.sideOf(own.marBottom, own, false, viewport, parentW, parentH)
+    r32 ml = UINodes.sideOf(own.marLeft, own, true, viewport, parentW, parentH)
+    r32 bt, r32 br, r32 bb, r32 bl = UINodes.bordersOf(own, viewport, parentW, parentH)
+    pt += bt
+    pr += br
+    pb += bb
+    pl += bl
+    if !UINodes.paints(own) { paint = null }
+    else if paint == null { paint = UINodes.newPaint(viewport, placed) }
+    i32 core, u32 iw, u32 ih = UIImages.find(src)
+    r32 fw = (r32)iw
+    r32 fh = (r32)ih
+    // the contentbox: the size of the image, or the box asked (one side given: the other keeps the proportions)
+    r32 cw = fw
+    r32 ch = fh
+    if w >= 0 && h >= 0 {
+      cw = Math32.max(0, w - pl - pr)
+      ch = Math32.max(0, h - pt - pb)
+    } else if w >= 0 {
+      cw = Math32.max(0, w - pl - pr)
+      ch = 0
+      if fw > 0 { ch = cw * fh / fw }
+    } else if h >= 0 {
+      ch = Math32.max(0, h - pt - pb)
+      cw = 0
+      if fh > 0 { cw = ch * fw / fh }
+    }
+    if core < 0 {
+      picture = null
+      shown = -1
+    } else {
+      if picture == null {
+        if placed { UINodes.rebuild = true }   // made after the nodes that follow it: the viewport is drawn again from the start
+        picture = gfx.g2d.Sprite(GfxNative.newNode(NodeKind.Sprite, viewport, 0, -1))
+      }
+      if shown != core {
+        GfxNative.setTexture(picture.id, core)
+        shown = core
+      }
+      picture.pos = (x + ml + pl, y + mt + pt)
+      picture.scale = (cw / fw, ch / fh)
+      picture.visible = cw > 0 && ch > 0
+    }
+    r32 borderW = cw + pl + pr
+    r32 borderH = ch + pt + pb
+    if w >= 0 { borderW = w }
+    if h >= 0 { borderH = h }
+    UINodes.finishPaint(&paint, &look, own, viewport, x + ml, y + mt, borderW, borderH, parentW, parentH)
+    placed = true
+    UINodes.computedStyles[key] = ->own
+    return borderW + ml + mr, borderH + mt + mb
+  }
+}
+
+// an image of UIImages: its texture (kept by gfx.ui), its size in pixels, its premultiplied pixels (drawn into the boxes that have it as
+// backgroundImage) and the number of its define (a box drawn from an older one is drawn again)
+internal class UIImageData(i32 core, u32 width, u32 height) {
+  internal i32 core
+  internal u32 width
+  internal u32 height
+  internal arr<byte> pixels
+  internal u64 serial
+}
+
+/// Raised by UIImages.define for an image that is not valid: a width or a height of 0, or pixels that are not width * height * 4 bytes (specs-gfx-ui.md 6.9, Images). The id keeps what it had.
+public class UIImageNotValidException : Exception { }
+
+/// The images of gfx.ui (specs-gfx-ui.md 6.9, Images), by id, shared by every UI viewport: <img src=id/> and backgroundImage name them. gfx.ui takes the images already decoded (an ImageCodec of gfx.core decodes the files, specs-gfx-core.md 2.5.1).
+public class UIImages {
+  internal static map<string, UIImageData> all = map<string, UIImageData>()
+  internal static u64 serial = 0
+
+  /// Gives an image to gfx.ui under id (case ignored): gfx.ui premultiplies a copy and makes its texture; the image of the program is not changed and can end. Defining an id again replaces its image: the nodes that show it are laid out and drawn again at the next ctx.update(). An image with a width or a height of 0, or pixels of a length other than width * height * 4, raises UIImageNotValidException and the id keeps what it had.
+  public static fun define(string id, Image image) {
+    if image.width == 0 || image.height == 0 || image.pixels.len != (uns)image.width * (uns)image.height * 4 {
+      throw UIImageNotValidException($"UIImages.define: the image '{id}' is not valid: {image.width} x {image.height} with {image.pixels.len} bytes of pixels ({(uns)image.width * (uns)image.height * 4} needed, width and height above 0)")
+    }
+    Image copy = Image(image.width, image.height, image.pixels!)
+    copy.premultiply()
+    arr<byte> kept = copy.pixels!
+    i32 core = GfxNative.newKeptTexture(->copy.pixels, image.width, image.height)
+    string name = id.toLower()
+    if all.hasKey(name) { GfxNative.keptTextureEnded(all[name].core) }   // it goes when no node draws it any more
+    UIImageData data = UIImageData(core, image.width, image.height)
+    data.pixels = ->kept
+    serial++
+    data.serial = serial
+    all[name] = ->data
+    // the nodes that show it, as <img> or as backgroundImage, are laid out again (6.3)
+    for (k, node) in UINodes.all {
+      bool uses = false
+      if node is Img img {
+        if img.src.toLower() == name { uses = true }
+      }
+      if UINodes.computedStyles.hasKey(k) {
+        if UINodes.computedStyles[k].backgroundImage == name { uses = true }
+      }
+      if uses { UINodes.markDirty(node.viewport) }
+    }
+  }
+
+  /// True when an image has this id (case ignored).
+  public static fun bool has(string id) {
+    return all.hasKey(id.toLower())
+  }
+
+  // the texture and the size of the image of an id; -1, 0, 0 when there is none
+  internal static fun i32, u32, u32 find(string id) {
+    string name = id.toLower()
+    if !all.hasKey(name) { return -1, 0, 0 }
+    return all[name].core, all[name].width, all[name].height
   }
 }
 
@@ -617,9 +1252,12 @@ public class UIPage {
 /// Silent exception raised by ViewportUI.setDOM when the .ui text has a warning (a value ignored...): the page is loaded; the message is the first warning, with its line.
 public class UIWarningException : Exception, SilentException { }
 
-// a style of a <styles> block (6.4): its name and the properties built so far (0: not set)
-internal class UIStyle(string name) {
+// the data of a style (6.4), kept in UIStyles by key: its name and the properties built so far (0: not set)
+internal class UIStyleData(string name) {
   internal string name
+  internal set<u64> users = []           // the keys of the nodes that link it
+  internal u32 handles                   // the UIStyle objects that name it
+  internal u64 owner                     // the viewport whose <styles> block made it; 0 for none
   internal r32 fontSize = 0
   internal r32 bold = 0                  // 0: not set
   internal i32 font = -1                 // fontFace: the texture of the font; -1: not set
@@ -646,6 +1284,435 @@ internal class UIStyle(string name) {
   internal ContentAlignH contentAlignH
   internal bool hasContentAlignV
   internal ContentAlignV contentAlignV
+  internal bool hasBackground            // backgroundColor (6.7), not inherited
+  internal Color background
+  internal string backgroundImage = ""   // backgroundImage (6.9, Images): the id of an image of UIImages, lower case; "": not set
+  internal bool hasBackgroundImageMode   // backgroundImageMode; not set: None
+  internal BackgroundImageMode backgroundImageMode
+  internal UILength borderTop = UILength(number: 0, unit: UIUnit.None)   // borderSize (6.5), each side; unit None: not set
+  internal UILength borderRight = UILength(number: 0, unit: UIUnit.None)
+  internal UILength borderBottom = UILength(number: 0, unit: UIUnit.None)
+  internal UILength borderLeft = UILength(number: 0, unit: UIUnit.None)
+  internal bool hasBorderTopColor        // borderColor, each side; not set: the color of the text of the node
+  internal Color borderTopColor
+  internal bool hasBorderRightColor
+  internal Color borderRightColor
+  internal bool hasBorderBottomColor
+  internal Color borderBottomColor
+  internal bool hasBorderLeftColor
+  internal Color borderLeftColor
+  internal UILength radiusTopLeft = UILength(number: 0, unit: UIUnit.None)       // cornerRadius, each corner
+  internal UILength radiusTopRight = UILength(number: 0, unit: UIUnit.None)
+  internal UILength radiusBottomRight = UILength(number: 0, unit: UIUnit.None)
+  internal UILength radiusBottomLeft = UILength(number: 0, unit: UIUnit.None)
+}
+
+// the styles (6.4): their data by key, as the nodes (not counted). A style made in code lives while a UIStyle object names it or a node
+// links it; a style of a <styles> block also while its viewport keeps the page
+internal class UIStyles {
+  internal static map<u64, UIStyleData> all = map<u64, UIStyleData>()
+  internal static u64 next = 1
+
+  internal static fun u64 add(->UIStyleData style) {
+    u64 key = next
+    next++
+    all[key] = ->style
+    return key
+  }
+  // the style goes when nothing keeps it
+  internal static fun drop(u64 key) {
+    if !all.hasKey(key) { return }
+    if all[key].handles == 0 && all[key].users.len == 0 && all[key].owner == 0 { all.removeAt(key) }
+  }
+  internal static fun unlink(u64 key, u64 node) {
+    if !all.hasKey(key) { return }
+    all[key].users.remove(node)
+    drop(key)
+  }
+  // a property of the style changed: the nodes that link it are laid out again at the next ctx.update() (6.3)
+  internal static fun touch(u64 key) {
+    if !all.hasKey(key) { return }
+    for node in all[key].users {
+      if UINodes.all.hasKey(node) { UINodes.markDirty(UINodes.all[node].viewport) }
+    }
+  }
+}
+
+/// A style of gfx.ui (specs-gfx-ui.md 6.4): made in code with UIStyle() or UIStyle(name), or one of the <styles> block of a page (ViewportUI.findStyle). Linked to nodes with NodeUI.addStyle; a change of a property lays out again the nodes that link it, at the next ctx.update(). The object names the style: the style stays while a node links it.
+public class UIStyle {
+  internal u64 key
+
+  /// A new style without a name and without properties.
+  public UIStyle() {
+    key = UIStyles.add(UIStyleData(""))
+    UIStyles.all[key].handles = 1
+  }
+  /// A new style with a name and without properties (the name is not needed to use it from code).
+  public UIStyle(string name) {
+    key = UIStyles.add(UIStyleData(name))
+    UIStyles.all[key].handles = 1
+  }
+  // one more object for a style that exists (ViewportUI.findStyle)
+  internal UIStyle(u64 existing, bool shared) {
+    key = existing
+    UIStyles.all[key].handles++
+  }
+
+  /// The name of the style; empty when it has none.
+  public string name { R: { return UIStyles.all[key].name } }
+
+  /// Reads properties written as in a <styles> block, inside the braces: "width: 50%; fontSize: 24px". Each property read replaces its value; a mistake raises the silent UIWarningException (the other properties are kept).
+  public fun set(string text) {
+    vec<char> chars = vec<char>()
+    for c in text { chars.add(c) }
+    UIReader reader = UIReader(->chars)
+    reader.styleBody(&UIStyles.all[key], "", false)
+    UIStyles.touch(key)
+    if reader.firstWarning.len > 0 { throw UIWarningException(reader.firstWarning) }
+  }
+
+  /// fontSize: the size of the font in px (0: not set).
+  public r32 fontSize {
+    R: { return UIStyles.all[key].fontSize }
+    W: {
+      UIStyles.all[key].fontSize = value
+      UIStyles.touch(key)
+    }
+  }
+  /// bold: the weight of the font, 0.1 to 3, 1 normal (0: not set).
+  public r32 bold {
+    R: { return UIStyles.all[key].bold }
+    W: {
+      UIStyles.all[key].bold = value
+      UIStyles.touch(key)
+    }
+  }
+  /// fontFace: the name of a font given to loadFont (case insensitive); a name no font has keeps the default font (write-only).
+  public string fontFace {
+    W: {
+      i32 core = GfxNative.fontNamed(value)
+      if core >= 0 { UIStyles.all[key].font = core }
+      UIStyles.touch(key)
+    }
+  }
+  /// color: the color of the text, inherited by the children.
+  public Color color {
+    R: { return UIStyles.all[key].color }
+    W: {
+      UIStyles.all[key].color = value
+      UIStyles.all[key].hasColor = true
+      UIStyles.touch(key)
+    }
+  }
+  /// backgroundColor: the fill of the box of the node, under its content.
+  public Color backgroundColor {
+    R: { return UIStyles.all[key].background }
+    W: {
+      UIStyles.all[key].background = value
+      UIStyles.all[key].hasBackground = true
+      UIStyles.touch(key)
+    }
+  }
+  /// backgroundImage: the id of an image given to UIImages.define (case ignored), drawn in the borderbox of the node over backgroundColor; "": none.
+  public string backgroundImage {
+    R: { return UIStyles.all[key].backgroundImage }
+    W: {
+      UIStyles.all[key].backgroundImage = value.toLower()
+      UIStyles.touch(key)
+    }
+  }
+  /// backgroundImageMode: how the background image is drawn in the box (None when not set).
+  public BackgroundImageMode backgroundImageMode {
+    R: { return UIStyles.all[key].backgroundImageMode }
+    W: {
+      UIStyles.all[key].backgroundImageMode = value
+      UIStyles.all[key].hasBackgroundImageMode = true
+      UIStyles.touch(key)
+    }
+  }
+  /// width: the borderbox (with the padding and the border); unit None: not set.
+  public UILength width {
+    R: { return UIStyles.all[key].width }
+    W: {
+      UIStyles.all[key].width = value
+      UIStyles.touch(key)
+    }
+  }
+  /// height: the borderbox (with the padding and the border); unit None: not set.
+  public UILength height {
+    R: { return UIStyles.all[key].height }
+    W: {
+      UIStyles.all[key].height = value
+      UIStyles.touch(key)
+    }
+  }
+  /// padding: the same length on the four sides (write-only).
+  public UILength padding {
+    W: {
+      UIStyles.all[key].padTop = value
+      UIStyles.all[key].padRight = value
+      UIStyles.all[key].padBottom = value
+      UIStyles.all[key].padLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// paddingTop: one side of the padding.
+  public UILength paddingTop {
+    R: { return UIStyles.all[key].padTop }
+    W: {
+      UIStyles.all[key].padTop = value
+      UIStyles.touch(key)
+    }
+  }
+  /// paddingRight: one side of the padding.
+  public UILength paddingRight {
+    R: { return UIStyles.all[key].padRight }
+    W: {
+      UIStyles.all[key].padRight = value
+      UIStyles.touch(key)
+    }
+  }
+  /// paddingBottom: one side of the padding.
+  public UILength paddingBottom {
+    R: { return UIStyles.all[key].padBottom }
+    W: {
+      UIStyles.all[key].padBottom = value
+      UIStyles.touch(key)
+    }
+  }
+  /// paddingLeft: one side of the padding.
+  public UILength paddingLeft {
+    R: { return UIStyles.all[key].padLeft }
+    W: {
+      UIStyles.all[key].padLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// margin: the same length on the four sides (write-only).
+  public UILength margin {
+    W: {
+      UIStyles.all[key].marTop = value
+      UIStyles.all[key].marRight = value
+      UIStyles.all[key].marBottom = value
+      UIStyles.all[key].marLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// marginTop: one side of the margin.
+  public UILength marginTop {
+    R: { return UIStyles.all[key].marTop }
+    W: {
+      UIStyles.all[key].marTop = value
+      UIStyles.touch(key)
+    }
+  }
+  /// marginRight: one side of the margin.
+  public UILength marginRight {
+    R: { return UIStyles.all[key].marRight }
+    W: {
+      UIStyles.all[key].marRight = value
+      UIStyles.touch(key)
+    }
+  }
+  /// marginBottom: one side of the margin.
+  public UILength marginBottom {
+    R: { return UIStyles.all[key].marBottom }
+    W: {
+      UIStyles.all[key].marBottom = value
+      UIStyles.touch(key)
+    }
+  }
+  /// marginLeft: one side of the margin.
+  public UILength marginLeft {
+    R: { return UIStyles.all[key].marLeft }
+    W: {
+      UIStyles.all[key].marLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// gap: the space between the children of a div.
+  public UILength gap {
+    R: { return UIStyles.all[key].gap }
+    W: {
+      UIStyles.all[key].gap = value
+      UIStyles.touch(key)
+    }
+  }
+  /// borderSize: the same size on the four sides of the border (write-only).
+  public UILength borderSize {
+    W: {
+      UIStyles.all[key].borderTop = value
+      UIStyles.all[key].borderRight = value
+      UIStyles.all[key].borderBottom = value
+      UIStyles.all[key].borderLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// borderTopSize: one side of the border.
+  public UILength borderTopSize {
+    R: { return UIStyles.all[key].borderTop }
+    W: {
+      UIStyles.all[key].borderTop = value
+      UIStyles.touch(key)
+    }
+  }
+  /// borderRightSize: one side of the border.
+  public UILength borderRightSize {
+    R: { return UIStyles.all[key].borderRight }
+    W: {
+      UIStyles.all[key].borderRight = value
+      UIStyles.touch(key)
+    }
+  }
+  /// borderBottomSize: one side of the border.
+  public UILength borderBottomSize {
+    R: { return UIStyles.all[key].borderBottom }
+    W: {
+      UIStyles.all[key].borderBottom = value
+      UIStyles.touch(key)
+    }
+  }
+  /// borderLeftSize: one side of the border.
+  public UILength borderLeftSize {
+    R: { return UIStyles.all[key].borderLeft }
+    W: {
+      UIStyles.all[key].borderLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// borderColor: the same color on the four sides of the border (write-only).
+  public Color borderColor {
+    W: {
+      UIStyles.all[key].borderTopColor = value
+      UIStyles.all[key].borderRightColor = value
+      UIStyles.all[key].borderBottomColor = value
+      UIStyles.all[key].borderLeftColor = value
+      UIStyles.all[key].hasBorderTopColor = true
+      UIStyles.all[key].hasBorderRightColor = true
+      UIStyles.all[key].hasBorderBottomColor = true
+      UIStyles.all[key].hasBorderLeftColor = true
+      UIStyles.touch(key)
+    }
+  }
+  /// borderTopColor: the color of one side of the border.
+  public Color borderTopColor {
+    R: { return UIStyles.all[key].borderTopColor }
+    W: {
+      UIStyles.all[key].borderTopColor = value
+      UIStyles.all[key].hasBorderTopColor = true
+      UIStyles.touch(key)
+    }
+  }
+  /// borderRightColor: the color of one side of the border.
+  public Color borderRightColor {
+    R: { return UIStyles.all[key].borderRightColor }
+    W: {
+      UIStyles.all[key].borderRightColor = value
+      UIStyles.all[key].hasBorderRightColor = true
+      UIStyles.touch(key)
+    }
+  }
+  /// borderBottomColor: the color of one side of the border.
+  public Color borderBottomColor {
+    R: { return UIStyles.all[key].borderBottomColor }
+    W: {
+      UIStyles.all[key].borderBottomColor = value
+      UIStyles.all[key].hasBorderBottomColor = true
+      UIStyles.touch(key)
+    }
+  }
+  /// borderLeftColor: the color of one side of the border.
+  public Color borderLeftColor {
+    R: { return UIStyles.all[key].borderLeftColor }
+    W: {
+      UIStyles.all[key].borderLeftColor = value
+      UIStyles.all[key].hasBorderLeftColor = true
+      UIStyles.touch(key)
+    }
+  }
+  /// cornerRadius: the same radius on the four corners (write-only).
+  public UILength cornerRadius {
+    W: {
+      UIStyles.all[key].radiusTopLeft = value
+      UIStyles.all[key].radiusTopRight = value
+      UIStyles.all[key].radiusBottomRight = value
+      UIStyles.all[key].radiusBottomLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// cornerRadiusTopLeft: the radius of one corner.
+  public UILength cornerRadiusTopLeft {
+    R: { return UIStyles.all[key].radiusTopLeft }
+    W: {
+      UIStyles.all[key].radiusTopLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// cornerRadiusTopRight: the radius of one corner.
+  public UILength cornerRadiusTopRight {
+    R: { return UIStyles.all[key].radiusTopRight }
+    W: {
+      UIStyles.all[key].radiusTopRight = value
+      UIStyles.touch(key)
+    }
+  }
+  /// cornerRadiusBottomRight: the radius of one corner.
+  public UILength cornerRadiusBottomRight {
+    R: { return UIStyles.all[key].radiusBottomRight }
+    W: {
+      UIStyles.all[key].radiusBottomRight = value
+      UIStyles.touch(key)
+    }
+  }
+  /// cornerRadiusBottomLeft: the radius of one corner.
+  public UILength cornerRadiusBottomLeft {
+    R: { return UIStyles.all[key].radiusBottomLeft }
+    W: {
+      UIStyles.all[key].radiusBottomLeft = value
+      UIStyles.touch(key)
+    }
+  }
+  /// textAlign: the lines of a label in its width.
+  public TextAlign textAlign {
+    R: { return UIStyles.all[key].textAlign }
+    W: {
+      UIStyles.all[key].textAlign = value
+      UIStyles.all[key].hasTextAlign = true
+      UIStyles.touch(key)
+    }
+  }
+  /// textAlignV: the lines of a label in its height.
+  public TextAlignV textAlignV {
+    R: { return UIStyles.all[key].textAlignV }
+    W: {
+      UIStyles.all[key].textAlignV = value
+      UIStyles.all[key].hasTextAlignV = true
+      UIStyles.touch(key)
+    }
+  }
+  /// contentAlignH: the children of a div across the stack.
+  public ContentAlignH contentAlignH {
+    R: { return UIStyles.all[key].contentAlignH }
+    W: {
+      UIStyles.all[key].contentAlignH = value
+      UIStyles.all[key].hasContentAlignH = true
+      UIStyles.touch(key)
+    }
+  }
+  /// contentAlignV: the children of a div along the stack.
+  public ContentAlignV contentAlignV {
+    R: { return UIStyles.all[key].contentAlignV }
+    W: {
+      UIStyles.all[key].contentAlignV = value
+      UIStyles.all[key].hasContentAlignV = true
+      UIStyles.touch(key)
+    }
+  }
+} atEnd {
+  if UIStyles.all.hasKey(key) {
+    UIStyles.all[key].handles--
+    UIStyles.drop(key)
+  }
 }
 
 // the reader of a .ui text in the XAML syntax (6.9): nodes <type attribute=value ...> children </type> or <type .../>, values quoted
@@ -658,10 +1725,10 @@ internal class UIReader {
   internal string firstWarning = ""      // the first warning of the text, with its line (UIWarningException)
   internal map<u64, NodeUI> made = map<u64, NodeUI>()   // the nodes read, by key: they join UINodes when the whole text is read
   internal set<string> ids = []          // the ids given so far: one node per id (6.9)
-  internal map<string, UIStyle> locals = map<string, UIStyle>()   // the immediate styles of the nodes, named #<key> (6.9)
+  internal map<u64, vec<string>> links = map<u64, vec<string>>()   // the names of the styles of each node, by key: linked once the whole text is read
 
   // the parents of the styles (6.4): a parent that no style has, or a loop of parents, is a warning with the line of the style
-  internal fun checkParents(map<string, UIStyle> styles) {
+  internal fun checkParents(map<string, UIStyleData> styles) {
     for (name, style) in styles {
       if style.base.len == 0 { continue }
       if !styles.hasKey(style.base) {
@@ -687,7 +1754,11 @@ internal class UIReader {
     return key == "fontsize" || key == "fontface" || key == "bold" || key == "width" || key == "height" || key == "textalign" ||
       key == "textalignv" || key == "contentalignh" || key == "contentalignv" || key == "color" || key == "padding" || key == "margin" ||
       key == "paddingtop" || key == "paddingright" || key == "paddingbottom" || key == "paddingleft" || key == "margintop" ||
-      key == "marginright" || key == "marginbottom" || key == "marginleft" || key == "gap"
+      key == "marginright" || key == "marginbottom" || key == "marginleft" || key == "gap" || key == "backgroundcolor" ||
+      key == "bordersize" || key == "bordertopsize" || key == "borderrightsize" || key == "borderbottomsize" || key == "borderleftsize" ||
+      key == "bordercolor" || key == "bordertopcolor" || key == "borderrightcolor" || key == "borderbottomcolor" ||
+      key == "borderleftcolor" || key == "cornerradius" || key == "cornerradiustopleft" || key == "cornerradiustopright" ||
+      key == "cornerradiusbottomright" || key == "cornerradiusbottomleft" || key == "backgroundimage" || key == "backgroundimagemode"
   }
 
   internal UIReader(->vec<char> chars) {
@@ -837,7 +1908,7 @@ internal class UIReader {
   }
 
   // <styles> name { ... } ... </styles>: the names of the styles; what is inside the braces is not read yet (no style properties)
-  internal fun styleBlock(&map<string, UIStyle> styles) {
+  internal fun styleBlock(&map<string, UIStyleData> styles) {
     advance()
     name()
     skipBlank()
@@ -866,42 +1937,53 @@ internal class UIReader {
         skipBlank()
       }
       expect('{', "{ after the style " + styleName)
-      UIStyle style = UIStyle(styleName)
+      UIStyleData style = UIStyleData(styleName)
       style.base = parentName.toLower()
       style.line = styleLine
-      while true {
-        skipBlank()
-        if done() { fail($"the style {styleName} is not closed") }
-        if peek() == '}' {
-          advance()
-          break
-        }
-        if peek() == ';' {
-          advance()
-          continue
-        }
-        string property = name()
-        if property.len == 0 { fail("expected a property or } in the style " + styleName + $", found '{peek()}'") }
-        skipBlank()
-        expect(':', $": after {property}")
-        skipBlank()
-        string raw = ""
-        if peek() == '"' {
-          raw = value()
-        } else {
-          while !done() && peek() != ';' && peek() != '}' && peek() != '\n' {
-            raw += peek()
-            advance()
-          }
-        }
-        setProperty(style, property, raw.trim())
-      }
+      styleBody(&style, styleName, true)
       styles[styleName.toLower()] = ->style
     }
   }
 
+  // the properties of a style, property: value separated by ; or line ends, up to } (inBlock) or to the end of the text (UIStyle.set)
+  internal fun styleBody(&UIStyleData style, string styleName, bool inBlock) {
+    while true {
+      skipBlank()
+      if done() {
+        if inBlock { fail($"the style {styleName} is not closed") }
+        return
+      }
+      if peek() == '}' && inBlock {
+        advance()
+        return
+      }
+      if peek() == ';' {
+        advance()
+        continue
+      }
+      string property = name()
+      if property.len == 0 {
+        if inBlock { fail("expected a property or } in the style " + styleName + $", found '{peek()}'") }
+        fail($"expected a property, found '{peek()}'")
+      }
+      skipBlank()
+      expect(':', $": after {property}")
+      skipBlank()
+      string raw = ""
+      if peek() == '"' {
+        raw = value()
+      } else {
+        while !done() && peek() != ';' && peek() != '}' && peek() != '\n' {
+          raw += peek()
+          advance()
+        }
+      }
+      setProperty(style, property, raw.trim())
+    }
+  }
+
   // property: value of a style (6.7); what is not understood is ignored with a warning (6.9)
-  fun setProperty(&UIStyle style, string property, string raw) {
+  fun setProperty(&UIStyleData style, string property, string raw) {
     string key = property.toLower()
     if key == "fontsize" {
       r32 number, string unit, bool ok = numberAndUnit(raw)
@@ -1002,7 +2084,174 @@ internal class UIReader {
       else { style.gap = l }
       return
     }
+    if key == "backgroundcolor" {
+      Color c, bool ok = UINodes.colorOf(raw)
+      if !ok { warn($"backgroundColor: '{raw}' is not a color (a name as white or AliceBlue, or #RGB, #RRGGBB, #RRGGBBAA)") }
+      else {
+        style.background = c
+        style.hasBackground = true
+      }
+      return
+    }
+    if key == "backgroundimage" {
+      string id = raw.trim()
+      if id.len == 0 {
+        warn("backgroundImage: no id (the id of an image given to UIImages.define)")
+        return
+      }
+      style.backgroundImage = id.toLower()
+      if !UIImages.has(id) { warn($"backgroundImage: no image is defined with the id '{id}' (UIImages.define): the node draws none") }
+      return
+    }
+    if key == "bordersize" {
+      vec<UILength> sides = vec<UILength>()
+      for part in raw.trim().split(" ") {
+        if part.trim().len == 0 { continue }
+        UILength l, string problem = sizeFrom(part)
+        if problem.len > 0 {
+          warn($"{property}: {problem}")
+          return
+        }
+        sides.add(l)
+      }
+      if sides.len != 1 && sides.len != 2 && sides.len != 4 {
+        warn($"{property}: '{raw}' gives {sides.len} values: write 1 (all the sides), 2 (top and bottom, left and right) or 4 (top, right, bottom, left)")
+        return
+      }
+      style.borderTop = sides[0]
+      style.borderRight = sides[0]
+      style.borderBottom = sides[0]
+      style.borderLeft = sides[0]
+      if sides.len == 2 {
+        style.borderRight = sides[1]
+        style.borderLeft = sides[1]
+      } else if sides.len == 4 {
+        style.borderRight = sides[1]
+        style.borderBottom = sides[2]
+        style.borderLeft = sides[3]
+      }
+      return
+    }
+    if key == "bordertopsize" || key == "borderrightsize" || key == "borderbottomsize" || key == "borderleftsize" {
+      UILength l, string problem = sizeFrom(raw)
+      if problem.len > 0 {
+        warn($"{property}: {problem}")
+        return
+      }
+      if key == "bordertopsize" { style.borderTop = l }
+      else if key == "borderrightsize" { style.borderRight = l }
+      else if key == "borderbottomsize" { style.borderBottom = l }
+      else { style.borderLeft = l }
+      return
+    }
+    if key == "bordercolor" {
+      vec<Color> colors = vec<Color>()
+      for part in raw.trim().split(" ") {
+        if part.trim().len == 0 { continue }
+        Color c, bool ok = UINodes.colorOf(part)
+        if !ok {
+          warn($"borderColor: '{part}' is not a color (a name as white or AliceBlue, or #RGB, #RRGGBB, #RRGGBBAA)")
+          return
+        }
+        colors.add(c)
+      }
+      if colors.len != 1 && colors.len != 2 && colors.len != 4 {
+        warn($"borderColor: '{raw}' gives {colors.len} colors: write 1 (all the sides), 2 (top and bottom, left and right) or 4 (top, right, bottom, left)")
+        return
+      }
+      style.borderTopColor = colors[0]
+      style.borderRightColor = colors[0]
+      style.borderBottomColor = colors[0]
+      style.borderLeftColor = colors[0]
+      if colors.len == 2 {
+        style.borderRightColor = colors[1]
+        style.borderLeftColor = colors[1]
+      } else if colors.len == 4 {
+        style.borderRightColor = colors[1]
+        style.borderBottomColor = colors[2]
+        style.borderLeftColor = colors[3]
+      }
+      style.hasBorderTopColor = true
+      style.hasBorderRightColor = true
+      style.hasBorderBottomColor = true
+      style.hasBorderLeftColor = true
+      return
+    }
+    if key == "bordertopcolor" || key == "borderrightcolor" || key == "borderbottomcolor" || key == "borderleftcolor" {
+      Color c, bool ok = UINodes.colorOf(raw)
+      if !ok {
+        warn($"{property}: '{raw}' is not a color (a name as white or AliceBlue, or #RGB, #RRGGBB, #RRGGBBAA)")
+        return
+      }
+      if key == "bordertopcolor" {
+        style.borderTopColor = c
+        style.hasBorderTopColor = true
+      } else if key == "borderrightcolor" {
+        style.borderRightColor = c
+        style.hasBorderRightColor = true
+      } else if key == "borderbottomcolor" {
+        style.borderBottomColor = c
+        style.hasBorderBottomColor = true
+      } else {
+        style.borderLeftColor = c
+        style.hasBorderLeftColor = true
+      }
+      return
+    }
+    if key == "cornerradius" {
+      vec<UILength> corners = vec<UILength>()
+      for part in raw.trim().split(" ") {
+        if part.trim().len == 0 { continue }
+        UILength l, string problem = sizeFrom(part)
+        if problem.len > 0 {
+          warn($"{property}: {problem}")
+          return
+        }
+        corners.add(l)
+      }
+      if corners.len != 1 && corners.len != 4 {
+        warn($"cornerRadius: '{raw}' gives {corners.len} values: write 1 (all the corners) or 4 (top-left, top-right, bottom-right, bottom-left)")
+        return
+      }
+      style.radiusTopLeft = corners[0]
+      style.radiusTopRight = corners[0]
+      style.radiusBottomRight = corners[0]
+      style.radiusBottomLeft = corners[0]
+      if corners.len == 4 {
+        style.radiusTopRight = corners[1]
+        style.radiusBottomRight = corners[2]
+        style.radiusBottomLeft = corners[3]
+      }
+      return
+    }
+    if key == "cornerradiustopleft" || key == "cornerradiustopright" || key == "cornerradiusbottomright" || key == "cornerradiusbottomleft" {
+      UILength l, string problem = sizeFrom(raw)
+      if problem.len > 0 {
+        warn($"{property}: {problem}")
+        return
+      }
+      if key == "cornerradiustopleft" { style.radiusTopLeft = l }
+      else if key == "cornerradiustopright" { style.radiusTopRight = l }
+      else if key == "cornerradiusbottomright" { style.radiusBottomRight = l }
+      else { style.radiusBottomLeft = l }
+      return
+    }
     string word = raw.trim().toLower()
+    if key == "backgroundimagemode" {
+      if word == "none" { style.backgroundImageMode = BackgroundImageMode.None }
+      else if word == "tiled" { style.backgroundImageMode = BackgroundImageMode.Tiled }
+      else if word == "stretch" { style.backgroundImageMode = BackgroundImageMode.Stretch }
+      else if word == "scalefitheight" { style.backgroundImageMode = BackgroundImageMode.ScaleFitHeight }
+      else if word == "scalefitwidth" { style.backgroundImageMode = BackgroundImageMode.ScaleFitWidth }
+      else if word == "scaletofit" { style.backgroundImageMode = BackgroundImageMode.ScaleToFit }
+      else if word == "scaletofill" { style.backgroundImageMode = BackgroundImageMode.ScaleToFill }
+      else {
+        warn($"backgroundImageMode: unknown value '{raw}' (None, Tiled, Stretch, ScaleFitHeight, ScaleFitWidth, ScaleToFit, ScaleToFill)")
+        return
+      }
+      style.hasBackgroundImageMode = true
+      return
+    }
     if key == "textalign" {
       if word == "left" { style.textAlign = TextAlign.Left }
       else if word == "center" { style.textAlign = TextAlign.Center }
@@ -1050,7 +2299,13 @@ internal class UIReader {
       style.hasContentAlignV = true
       return
     }
-    warn($"unknown style property '{property}' (built so far: fontSize, fontFace, bold, color, width, height, padding, margin, gap, textAlign, textAlignV, contentAlignH, contentAlignV)")
+    warn($"unknown style property '{property}' (built so far: fontSize, fontFace, bold, color, width, height, padding, margin, gap, textAlign, textAlignV, contentAlignH, contentAlignV, backgroundColor, backgroundImage, backgroundImageMode, borderSize, borderColor, cornerRadius)")
+  }
+
+  // a size of a border or of a corner (6.5, 6.7): a length, not os (a border or a corner has no content)
+  static fun UILength, ->string sizeFrom(string raw) {
+    if raw.trim().toLower() == "os" { return UILength(number: 0, unit: UIUnit.None), "os is not a size of a border or a corner" }
+    return lengthFrom(raw)
   }
 
   // a length of 6.7: a number and its unit (px vw vh av % w% h% O), or os alone; the problem, when there is one, for the warning
@@ -1218,7 +2473,7 @@ internal class UIReader {
     map<string, UIProperty> properties = NodeUIRegistry.registerProperties((uns)index)
     // an attribute is a property of the class or a style property (6.9): the style properties make the immediate style of the node,
     // an unnamed style applied after its named ones; written twice, the last value (attributes keeps it)
-    UIStyle local = UIStyle("")
+    UIStyleData local = UIStyleData("")
     bool hasLocal = false
     for attribute in written {
       if isStyleProperty(attribute) {
@@ -1226,17 +2481,20 @@ internal class UIReader {
         hasLocal = true
       } else {
         setAttribute(&node, properties, attribute, attributes[attribute], type)
+        if node is Img img {
+          if attribute == "src" && !UIImages.has(img.src) {
+            warn($"src: no image is defined with the id '{img.src}' (UIImages.define): the img draws nothing")
+          }
+        }
       }
     }
     if hasLocal {
-      string localName = $"#{node.key}"   // no style of a <styles> block has a # in its name
-      local.name = localName
-      locals[localName] = ->local
-      styleNames.add(localName)
+      node.local = UIStyles.add(->local)
+      UIStyles.all[node.local].handles = 1   // the node keeps it: it goes with the node
     }
     node.up = parent
     node.attributes = ->attributes
-    node.styles = ->styleNames
+    links[node.key] = ->styleNames
     u64 key = node.key
     if !closed {
       while true {
@@ -1295,12 +2553,12 @@ fun ->vec<char> decodeUtf8(arr<byte> bytes) {
 /// A viewport whose nodes come from a .ui text (specs-gfx-ui.md 6.9); made by Window.createViewportUI().
 public class ViewportUI {
   internal u64 id
-  vec<u64> top = vec<u64>()                  // the keys of the nodes of the top level, in the order of the text
-  set<string> ids = []                       // the ids of the nodes of the page: one node per id (6.9)
-  map<string, UIStyle> styles = map<string, UIStyle>()
 
   atrium ViewportUI(u64 viewport) {
     id = viewport
+    UINodes.views[viewport] = UIView()
+    // the nodes changed since the last update are laid out again before the frame is drawn (6.3)
+    GfxNative.beforeDraw = () { UINodes.relayoutDirty() }
   }
 
   /// True if this viewport or its owning Window has been closed.
@@ -1325,14 +2583,20 @@ public class ViewportUI {
   }
 
   /// The number of the nodes of the top level of the page.
-  public uns childCount { R: { return top.len } }
+  public uns childCount { R: { return UINodes.views[id].top.len } }
   /// The node of the top level at index (0 is the first, in the order of the .ui text), lent read/write; null when index is out of range.
   public fun &NodeUI getChild(uns index) {
-    return UINodes.childAt(top, index)
+    return UINodes.childAt(UINodes.views[id].top, index)
   }
   /// The node of the top level with this id, lent read/write; null when no node of the top level has it.
   public fun &NodeUI getChild(string id) {
-    return UINodes.childWithId(top, id)
+    return UINodes.childWithId(UINodes.views[this.id].top, id)
+  }
+  /// The style of the <styles> block of the page with this name (case ignored), to link it or change it from code (specs-gfx-ui.md 6.4); null when the page has none.
+  public fun ->UIStyle findStyle(string name) {
+    string n = name.toLower()
+    if !UINodes.views[id].names.hasKey(n) { return null }
+    return UIStyle(UINodes.views[id].names[n], true)
   }
 
   // the nodes of a page (6.9), UIPage page = embed "file.ui": its text is read now; they replace the nodes of the viewport. An error leaves the
@@ -1342,7 +2606,7 @@ public class ViewportUI {
     UINodes.checkClasses()
     UIReader reader = UIReader(decodeUtf8(page.text))
     vec<u64> parsed = vec<u64>()
-    map<string, UIStyle> found = map<string, UIStyle>()
+    map<string, UIStyleData> found = map<string, UIStyleData>()
     while true {
       reader.skipBlank()
       if reader.done() { break }
@@ -1353,26 +2617,40 @@ public class ViewportUI {
       }
     }
     reader.checkParents(found)
-    for (name, local) in reader.locals { found[name] = local! }
-    for k in top { UINodes.removeTree(k) }
+    UINodes.clearView(id)
+    // the styles of the block join the table, owned by the viewport; the nodes join theirs and link their styles by name (6.4)
+    UIView view = UIView()
+    vec<string> names = vec<string>()
+    for n in found.keys { names.add(n) }
+    for n in names {
+      u64 sk = UIStyles.add(->found[n])
+      UIStyles.all[sk].owner = id
+      view.names[n] = sk
+    }
     vec<u64> keys = vec<u64>()
     for k in reader.made.keys { keys.add(k) }
-    for k in keys { UINodes.all[k] = ->reader.made[k] }
-    r32 used = 0
-    r32 vw, r32 vh = GfxNative.viewportSize(id)   // the parent of the top level is the viewport
-    UIStyle defaults = UIStyle("")               // the top level inherits nothing: the defaults (6.4)
-    for k in parsed {
-      r32 w, r32 h = UINodes.place(UINodes.all[k], id, found, defaults, 0, used, vw, vh)
-      used += h   // the nodes of the top level are placed as the children of a div
+    for k in keys {
+      UINodes.all[k] = ->reader.made[k]
+      UINodes.all[k].viewport = id
     }
-    top = ->parsed
-    ids = ->reader.ids
-    styles = ->found
+    for (nodeKey, linked) in reader.links {
+      for n in linked {
+        if !view.names.hasKey(n) { continue }   // a name no style has is ignored (6.9)
+        u64 sk = view.names[n]
+        UINodes.all[nodeKey].styleKeys.add(sk)
+        UIStyles.all[sk].users.add(nodeKey)
+      }
+    }
+    view.top = ->parsed
+    view.ids = ->reader.ids
+    UINodes.views[id] = ->view
+    UINodes.layoutView(id)
     if reader.firstWarning.len > 0 {
       throw UIWarningException(reader.firstWarning)
     }
   }
 } atEnd {
-  for k in top { UINodes.removeTree(k) }
+  UINodes.clearView(id)
+  UINodes.views.removeAt(id)
   GfxNative.viewportEnded(id)
 }

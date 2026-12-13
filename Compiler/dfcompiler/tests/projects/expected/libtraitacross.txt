@@ -1,0 +1,3 @@
+square 9
+square 25
+---- exit code 0 ----

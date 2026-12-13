@@ -130,9 +130,13 @@ public sealed partial class CodeGen {
         if (args.Count > 1 || args.Any(a => a.Kind == "Named")) {
           throw Error($"{ExceptionName(id)} takes only an optional message", at);
         }
-        string message = args.Count == 1 ? Convert(ExprOf(args[0], scope, "string"), "string", at) : "df_str_lit(\"\", 0)";
+        var messageExpr = args.Count == 1 ? ExprOf(args[0], scope, "string") : (Expr?)null;
+        string message = messageExpr is Expr written ? Convert(written, "string", at) : "df_str_lit(\"\", 0)";
         string text = NewTemp();
-        return $"({{ df_string {text} = {message}; df_new_exception(&df_desc_{ExceptionName(id)}, df_view({text}).p, df_str_len({text}), {fn!.NameConst}); }})";
+        string made = NewTemp();
+        // the exception keeps a C copy of the message: a new message string ends here
+        string release = messageExpr is not Expr g || FreshCode(g, message) == "true" ? $"df_str_free({text}); " : "";
+        return $"({{ df_string {text} = {message}; df_exception* {made} = df_new_exception(&df_desc_{ExceptionName(id)}, df_view({text}).p, df_str_len({text}), {fn!.NameConst}); {release}{made}; }})";
       }
     }
     var error = ExprOf(arg, scope);

@@ -12,6 +12,8 @@ public class RunResult(int code, string outputText, string errorText, bool stopp
   public fun string get_errors() { errorText }
   public fun bool get_timedOut() { stopped }
   public fun Exception get_error() { failure }
+} atEnd {
+  Root.ExecProcess.Native.Release(failure)
 }
 
 public class ExecProcess {

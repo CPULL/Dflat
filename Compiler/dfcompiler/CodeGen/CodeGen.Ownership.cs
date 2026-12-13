@@ -751,6 +751,8 @@ public sealed partial class CodeGen {
     || value is { Kind: "Call" } && CalleesOf(value, true) is { Count: > 0 } callees && callees.All(ReturnsNewArray)   // a library function too: its ->arr<T>
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "Member", Text: "filter" or "map" }   // a.filter(f), a.map(f): a new array (spec 6.6)
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "Member", Text: "toCStr" } && CalleesOf(value).Count == 0   // s.toCStr(): a copy owned by the caller (spec 4.3)
+    || value is { Kind: "Call" } && value.Children[0] is { Kind: "Member", Text: "ReadAll" or "List" } native
+      && Path(native) is "Root.IO.Native.ReadAll" or "Root.IO.Native.List"   // the runtime builds the array (File.readAll, getAllFiles)
     || value is { Kind: "Call" } && value.Children[0] is { Kind: "GenericRef", Children: [{ Kind: "Member", Text: "transformTo" or "map" }, ..] };   // a.transformTo<arr>(), a.map<U>(f): a new array (spec 6.6)
 
   static bool IsArrTypeNode(Node? type) =>
@@ -803,6 +805,8 @@ public sealed partial class CodeGen {
         // a = [..]: the old block is freed; a = b: a borrows from now on. A borrower (borrowerPass) only changes what it borrows
         { Kind: "Assign", Text: "=" } when position == 0 => borrowerPass || canReturn && (GivesOwnArray(parent.Children[1])
           || mixedPass && !Mentions(parent.Children[1], name)) && NoteReleased(name),
+        // field = a with the bare name of a field of the class: the field gets a copy, as obj.field = a (spec 6.8.1)
+        { Kind: "Assign", Text: "=" } when position == 1 && parent.Children[0] is { Kind: "Name" } field && IsBareFieldName(field.Text!) => plain,
         // a = b, a local declared where b lives: a borrows b (spec 6.8.1)
         { Kind: "Assign", Text: "=" } when position == 1 && parent.Children[0] is { Kind: "Name" } borrower && borrower.Text != name
           && BorrowerStaysLocal(borrower.Text!, plain) => NoteAssignLent(borrower.Text!),
@@ -825,6 +829,14 @@ public sealed partial class CodeGen {
     }
     return true;
   }
+
+  // a name of the method being compiled that is a field of its class: no parameter or local of the method has that name
+  bool IsBareFieldName(string name) =>
+    currentClass != null && currentFun != null && FindField(currentClass, name) != null && currentFun.Params.All(p => p.Name != name)
+    && !DeclaresName(currentFun.Node, name);
+
+  static bool DeclaresName(Node node, string name) =>
+    node.Kind is "Decl" or "Param" && node.Text == name || node.Children.Any(child => DeclaresName(child, name));
 
   // pointer.to(x) (spec 12.1)
   static bool IsPointerToNode(Node call) =>

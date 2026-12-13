@@ -212,35 +212,45 @@ static df_string df_sf_suffix(df_string text, uint64_t room, bool columns) {
   return df_str_slice(s, i, s.len);
 }
 
+/* one step of a format: the text of the step before ends, unless it is the caller's */
+static void df_sf_step(df_string* s, df_string original, df_string next) {
+  if (*s != original) df_str_free(*s);
+  *s = next;
+}
+
 /* order: trim, case, quote, truncate (the marker counts in the width), then fill and alignment */
 static df_string df_str_format(df_string s, df_string spec) {
   df_string original = s;
   df_sf f;
-  if (!df_sf_parse(spec, &f)) return df_str_dup(s);
-  if (f.trim == 1) s = df_str_trim_left(s); else if (f.trim == 2) s = df_str_trim_right(s); else if (f.trim == 3) s = df_str_trim(s);
-  if (f.casing) s = df_sf_case(s, f.casing);
-  if (f.quote) s = df_sf_quote(s);
+  if (!df_sf_parse(spec, &f)) {
+    df_str_free(f.marker);
+    return df_str_dup(s);
+  }
+  if (f.trim == 1) df_sf_step(&s, original, df_str_trim_left(s)); else if (f.trim == 2) df_sf_step(&s, original, df_str_trim_right(s)); else if (f.trim == 3) df_sf_step(&s, original, df_str_trim(s));
+  if (f.casing) df_sf_step(&s, original, df_sf_case(s, f.casing));
+  if (f.quote) df_sf_step(&s, original, df_sf_quote(s));
   if (f.hasWidth && f.trunc && df_sf_measure(s, f.columns) > f.width) {
     df_string marker = df_sf_marker(f.marker);
     uint64_t markerWidth = df_sf_measure(marker, f.columns);
     if (markerWidth >= f.width) {
-      s = df_sf_prefix(marker, f.width, f.columns);
+      df_sf_step(&s, original, df_sf_prefix(marker, f.width, f.columns));
     } else {
       uint64_t room = f.width - markerWidth;
       df_sb b = { 0 };
+      df_string piece = f.trunc == 1 ? df_sf_prefix(s, room, f.columns) : df_sf_suffix(s, room, f.columns);
+      df_sv kept = df_view(piece);
+      df_sv mark = df_view(marker);
       if (f.trunc == 1) {
-        df_sv kept = df_view(df_sf_prefix(s, room, f.columns));
-        df_sv mark = df_view(marker);
         df_sb_bytes(&b, kept.p, kept.len);
         df_sb_bytes(&b, mark.p, mark.len);
       } else {
-        df_sv kept = df_view(df_sf_suffix(s, room, f.columns));
-        df_sv mark = df_view(marker);
         df_sb_bytes(&b, mark.p, mark.len);
         df_sb_bytes(&b, kept.p, kept.len);
       }
-      s = df_sb_done(&b);
+      df_str_free(piece);
+      df_sf_step(&s, original, df_sb_done(&b));
     }
+    df_str_free(marker);
   }
   if (f.hasWidth) {
     uint64_t size = df_sf_measure(s, f.columns);
@@ -255,9 +265,10 @@ static df_string df_str_format(df_string s, df_string spec) {
       for (uint64_t k = 0; k < before; k++) df_sb_cp(&b, f.fill);
       df_sb_bytes(&b, text.p, text.len);
       for (uint64_t k = 0; k < after; k++) df_sb_cp(&b, f.fill);
-      s = df_sb_done(&b);
+      df_sf_step(&s, original, df_sb_done(&b));
     }
   }
+  df_str_free(f.marker);
   return s == original ? df_str_dup(s) : s;
 }
 

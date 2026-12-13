@@ -467,13 +467,13 @@ public sealed partial class CodeGen {
         Arity(0);
         return ArrayIterator(array, at);
       case "trackedMoveTo" when LibraryCode: {
-        // the block of a vec that grows: the tracked pointers into it follow it (spec 12.1); nothing without tracked structs
+        // the block of a vec that grows: the tracked pointers into it follow it (spec 12.1), then the old block ends (its items were
+        // moved to the bigger one; the library assigns the field without the ownership rules)
         Arity(1);
         var bigger = ExprOf(args[0], scope);
-        if (!TrackHooks) {
-          return new Expr("((void)0)", "void");
-        }
-        return new Expr(WithTemp(array, a => WithTemp(bigger, b => $"({{ {TrackedBlockMove($"{a}.p", $"{a}.len * sizeof(*{a}.p)", $"{b}.p")}}})")), "void");
+        NeedChunk("arriter");
+        return new Expr(WithTemp(array, a => WithTemp(bigger, b =>
+          $"({{ {TrackedBlockMove($"{a}.p", $"{a}.len * sizeof(*{a}.p)", $"{b}.p")}df_ait_free({a}.p); }})")), "void");
       }
       case "isGone" when LibraryCode:
         // the views and the iterators of the library: the array ended while they held it (spec 12.5)

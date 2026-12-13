@@ -662,6 +662,7 @@ static df_string df_nf_render(const df_nf* f, df_nv* v) {
   for (uint64_t k = 0; k < right; k++) {
     df_sb_cp(&out, f->fill);
   }
+  free(body.p);   /* the digits, copied into out */
   return df_sb_done(&out);
 }
 

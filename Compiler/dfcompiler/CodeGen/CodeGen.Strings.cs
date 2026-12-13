@@ -24,7 +24,8 @@ public sealed partial class CodeGen {
     "Paren" or "Gift" or "Wait" => e.Fresh,   // wait t: the value the task gave
     "TypeSwitch" => e.Fresh,   // a string type switch gives a string of its own
     "Cast" => e.Fresh,   // (string)k on a set value: a string of its own (spec 11.3.6.1)
-    "Member" => e.Fresh && e.Code.StartsWith("df_str_dup_cstr("),   // ex.message, ex.function: a new string made from the C text of the exception
+    "Member" => e.Fresh && (e.Code.StartsWith("df_str_dup_cstr(") || IsLockedStaticCopy(e.Code) || e.Code.StartsWith(GivenGetterMark)),   // ex.message, ex.function: a new string made from the C text of the exception
+    "Name" => e.Fresh && IsLockedStaticCopy(e.Code),   // a static string written by threads, by its bare name: a copy made under the lock (G7)
     _ => false
   };
 

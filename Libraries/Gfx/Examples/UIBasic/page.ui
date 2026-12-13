@@ -8,6 +8,9 @@
 //   parent node (fontFace, fontSize, bold, textAlign, textAlignV, color), not its width, height, padding, margin, gap and content
 //   alignment, nor its immediate values;
 // - color (a name of the CSS colors or #RGB, #RRGGBB, #RRGGBBAA, sRGB), padding and margin (1, 2 or 4 values, or one side), gap.
+// - backgroundColor, borderSize and borderColor (1, 2 or 4 values, or one side), cornerRadius (1 or 4 values, or one corner): the box
+//   is drawn under the content of the node; the border is inside its width and height, with the padding.
+// - styles made in code (main.df): the div cycled has none here; Space changes the one main.df links to it.
 // Names ignore case (tags, attributes, styles, properties, values), except the unit O. A value is quoted only when it needs it.
 <div id=page style=page>
 
@@ -15,6 +18,12 @@
   <label id=small text="Hello World!" style=font1/>
   <label text="Hello World!" style=font2/>
   <label id=big text="Hello World!" style=font3/>
+
+  /* no style here: main.df links one of three styles made in code (UIStyle, 6.4); Space unlinks it and links the next one, and the
+     nodes below move with its size at the next update */
+  <div id=cycled>
+    <label text="Space: the next style, made in code"/>
+  </div>
 
   /* width and height: the box the text wraps in (50% of the page), is justified in and placed in (centered in 6 O) */
   <label id=wrapped text="Half as wide as the page: the text wraps at that width, each line justified, the block centered in a box 6 O tall." style=half/>
@@ -52,6 +61,13 @@
     <label text="this one says Tomato" color=tomato/>
   </div>
 
+  /* backgroundColor, borderSize, borderColor and cornerRadius: the panel draws its box under its labels; each side of the border can
+     have its own color (top, right, bottom, left) */
+  <div style=panel>
+    <label text="a panel: a background, a border of 3px, rounded corners"/>
+    <label text="sides: gold, tomato, gold, tomato" style=font1 borderColor="gold tomato" borderSize=2px padding=4px cornerRadius=0px/>
+  </div>
+
   /* other units: vw (of the viewport), av (taken as % until the layout pass), os (the size of the text); full above uses w% (of the width of the parent) */
   <label text="30vw wide, centered" style=font1 width=30vw textAlign=center/>
   <label text="50av wide, right" style=font1 width=50av textAlign=right/>
@@ -59,7 +75,7 @@
 </div>
 
 <styles>
-page { width: 80vw }
+page { width: 80vw; contentAlignH: right }
 font1 { fontSize: 24px; bold: 0.5 }
 font2 { fontSize: 32 px; bold: 1 }
 font3 { fontFace: Roboto; fontSize: 48   px; bold: 2 }
@@ -68,6 +84,7 @@ box { width: 100%; height: 4 O; contentAlignH: center; contentAlignV: center }
 spread : box { contentAlignH: Right; contentAlignV: Distributed; fontSize: 24px; bold: 0.5 }
 family { fontSize: 28px; bold: 1.5 }
 card { color: #9CF; fontSize: 28px; padding: 1O; margin: 10px 0px 10px 2O; gap: 8px }
+panel { width: 60%; backgroundColor: #1E3A5F; borderSize: 3px; borderColor: #9CF; cornerRadius: 16px; padding: 12px; gap: 8px; fontSize: 28px }
 right { width: 100%; textAlign: Right }
 full { width: 100w% }
 </styles>

@@ -1101,7 +1101,7 @@ public class set<T> : SetCollection<T> {
     string held = NewTemp();
     string count = NewTemp();
     string code = $"({{ df_uns {count} = {IndexValue(size, sizeNode)}; {CType(type)} {held} = {VecNewEmpty(type)}; "
-      + $"{held}->{VecField(type, "items")} = ({ArrCType(elem)}){{ ({CType(elem)}*)df_calloc({count}, sizeof({CType(elem)})), {count} }}; {held}; }})";
+      + $"free({held}->{VecField(type, "items")}.p); {held}->{VecField(type, "items")} = ({ArrCType(elem)}){{ ({CType(elem)}*)df_calloc({count}, sizeof({CType(elem)})), {count} }}; {held}; }})";
     return new Expr(code, type, true);
   }
 
@@ -1113,7 +1113,7 @@ public class set<T> : SetCollection<T> {
     var sb = new StringBuilder();
     sb.Append($"({{ {CType(type)} {held} = {VecNewEmpty(type)}; ");
     if (count > 0) {
-      sb.Append($"{held}->{VecField(type, "items")} = ({ArrCType(elem)}){{ ({CType(elem)}*)df_calloc({count}, sizeof({CType(elem)})), {count} }}; ");
+      sb.Append($"free({held}->{VecField(type, "items")}.p); {held}->{VecField(type, "items")} = ({ArrCType(elem)}){{ ({CType(elem)}*)df_calloc({count}, sizeof({CType(elem)})), {count} }}; ");
     }
     for (int index = 0; index < count; index++) {
       var item = list.Children[index];

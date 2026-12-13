@@ -1,0 +1,23 @@
+DFLIB {
+ compiler: 0.0.351alpha
+ library: shapes
+ namespace: shapes
+ runtime: ptrack
+ stdlib: 
+}
+namespace shapes
+import shapes.core
+ids -> df_libids_shapes
+atLibStart -> df_libstart_shapes
+atEnd -> df_libend_shapes
+namespace shapes.core
+import shapes
+class Measure -> df_cls_shapes__core__Measure {
+  layout-win-x64: { const df_class* cls; uint32_t m_value; }
+  public readonly u32 value
+  public Measure(u32 v) -> f_shapes_Measure
+}
+trait Shape -> df_trait_Shape {
+  unrestricted fun ->Measure area()
+  unrestricted fun string name()
+}

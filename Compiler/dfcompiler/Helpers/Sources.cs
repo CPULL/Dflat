@@ -75,6 +75,15 @@ static class SourceMap {
 
   public static string? DeclNamespace(string name) => declNamespaces.TryGetValue(name, out var ns) ? ns : null;
 
+  // the root namespaces of the compiled Dflat libraries the build reads (not the bindings): an interface written by a library imports the
+  // ones of their namespaces it names (spec 15.8)
+  static readonly HashSet<string> dflatLibraryRoots = new(StringComparer.OrdinalIgnoreCase);
+
+  public static void AddDflatLibraryRoot(string ns) => dflatLibraryRoots.Add(ns);
+
+  public static bool InDflatLibrary(string ns) => dflatLibraryRoots.Any(root => ns.Equals(root, StringComparison.OrdinalIgnoreCase)
+    || ns.StartsWith(root + ".", StringComparison.OrdinalIgnoreCase));
+
   public static string PrintName(string name) => hiddenNames.TryGetValue(name, out var found) ? found.Simple : name;
 
   public static string? QualifiedName(string name) => hiddenNames.TryGetValue(name, out var found) ? found.Shown : null;

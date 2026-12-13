@@ -1,0 +1,66 @@
+// The stbimages library (../spec-stbimages-lib.md): PNG and JPEG read and written in memory buffers, as the ImageCodec of gfx.core
+// (specs-gfx-core.md 2.5.1).
+//
+// Credits: all the decoding and encoding is done by stb_image and stb_image_write, written by Sean Barrett with many contributors
+// (https://github.com/nothings/stb), released into the public domain or under the MIT license, at your choice. This library only
+// gives them the interface of gfx: ../Native/stbcodec.c compiles the two headers unchanged, ../Native/stbcodec.dfbind binds it.
+namespace stb.images
+
+import Root
+import lib gfx
+import gfx.core
+import lib stbcodec
+
+/// The ImageCodec of gfx.core over stb_image and stb_image_write by Sean Barrett and contributors (https://github.com/nothings/stb, public domain or MIT): reads PNG and JPEG (baseline and progressive) and writes PNG and JPEG, in memory buffers. It keeps nothing between calls: one codec can serve the whole program.
+public class StbImageCodec : ImageCodec {
+  /// A codec; it holds no state.
+  public StbImageCodec() { }
+
+  /// The image in data, a whole PNG or JPEG file, as RGBA8 straight pixels; raises ImageDecodeException with the reason of stb when it cannot read it.
+  replace fun ->Image decode(arr<byte> data) {
+    i32 ok, i32 w, i32 h = imageSize(data)
+    if ok == 0 || w <= 0 || h <= 0 {
+      throw ImageDecodeException($"The image cannot be read: {failureReason()}")
+    }
+    arr<byte> pixels = arr<byte>[(uns)w * (uns)h * 4]
+    if decodeInto(data, &pixels) == 0 {
+      throw ImageDecodeException($"The image cannot be read: {failureReason()}")
+    }
+    return Image((u32)w, (u32)h, ->pixels)
+  }
+
+  /// The image as a whole PNG file, with its alpha; raises ImageEncodeException when the image cannot be written.
+  replace fun ->arr<byte> encodePng(Image image) {
+    return encodeImage(image, 0, 0)
+  }
+
+  /// The image as a whole JPEG file, without its alpha; quality from 1 to 100 (clamped). Raises ImageEncodeException when the image cannot be written.
+  replace fun ->arr<byte> encodeJpg(Image image, u8 quality = 90) {
+    i32 q = quality
+    if q < 1 then q = 1
+    if q > 100 then q = 100
+    return encodeImage(image, 1, q)
+  }
+
+}
+
+// the file of an image: kind 0 PNG, 1 JPEG (quality 1..100)
+fun ->arr<byte> encodeImage(Image image, i32 kind, i32 quality) {
+  if image.width == 0 || image.height == 0 {
+    throw ImageEncodeException("The image cannot be written: it has no pixels")
+  }
+  if image.width > 0x7FFFFFFF || image.height > 0x7FFFFFFF {
+    throw ImageEncodeException($"The image cannot be written: {image.width} x {image.height} is too large")
+  }
+  uns wanted = (uns)image.width * (uns)image.height * 4
+  if image.pixels.len != wanted {
+    throw ImageEncodeException($"The image cannot be written: {image.pixels.len} bytes of pixels, {wanted} expected for {image.width} x {image.height}")
+  }
+  i64 length = encodeHeld(image.pixels, (i32)image.width, (i32)image.height, kind, quality)
+  if length < 0 {
+    throw ImageEncodeException($"The image cannot be written: {failureReason()}")
+  }
+  arr<byte> file = arr<byte>[(uns)length]
+  takeEncoded(&file)
+  return ->file
+}

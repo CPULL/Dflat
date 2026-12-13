@@ -4,7 +4,7 @@ using dfparser;
 namespace dfcompiler;
 
 public static class Program {
-  public const string Version = "0.0.350alpha";
+  public const string Version = "0.0.351alpha";
 
   // the version of the specification this compiler was built for: the variable `version` of the preprocessor (spec 19.1)
   public const string LanguageVersion = "0.0.42";
@@ -25,7 +25,7 @@ public static class Program {
 
   const string Usage = "usage: dfcompiler <file.df | project.dsprj | folder> [--output <file>] [--target <target>] [--os <os>] [--cpu <cpu>] "
     + "[--native-int <bits>] [--native-real <bits>] [--emit-c] [--cc <path-to-clang>] [--coptlev <0-3>] [--coptmode <size|speed>] [--debug | --release] "
-    + "[--run [-- program arguments]] | --tokens <file.df> | --ast <file.df> | --symbols <file.df> | --version\n"
+    + "[--programmode <console|window|service>] [--run [-- program arguments]] | --tokens <file.df> | --ast <file.df> | --symbols <file.df> | --version\n"
     + "  target: win-x64 win-x32 linux-x64 linux-arm64 osx-x64 osx-arm64, or CL:<options passed as they are to clang>\n"
     + "  os: windows linux osx; cpu: x86 x64 arm64 (the other cpus of the specification are not supported yet)\n"
     + "  option names are not case sensitive; --run must be the last option, the program arguments follow --";
@@ -44,6 +44,7 @@ public static class Program {
     public int? OptLevel { get; set; }
     public string? OptMode { get; set; }
     public string? Build { get; set; }
+    public string? ProgramMode { get; set; }        // --programmode / ProgramMode=: console (default), window, service (spec 19.2)
     public bool Run { get; set; }
     public bool Symbols { get; set; }                // --symbols: print the declarations once they are registered, compile no C (CodeGen.Symbols.cs)
     public string? Dump { get; set; }                // --tokens / --ast: print the tokens or the syntax tree of the file, compile nothing
@@ -247,6 +248,14 @@ public static class Program {
       output = Path.Combine(output, exeFile);
     }
     output ??= Path.Combine(sourceDir, "build." + effective, exeFile);
+    // ProgramMode (spec 19.2): console (the default), window or service; a library has none
+    string programMode = libraryBuild ? "console" : cli.ProgramMode ?? project.ProgramMode ?? "console";
+    // a window program on macOS is an .app bundle: <name>.app/Contents/MacOS/<name>, with its Info.plist
+    string? appBundle = null;
+    if (programMode == "window" && !custom && os == "osx") {
+      appBundle = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetFileName(output) + ".app");
+      output = Path.Combine(appBundle, "Contents", "MacOS", Path.GetFileName(output));
+    }
 
     var importedLibraries = new Dictionary<string, string>();
     var libraryArgs = new List<string>();   // the binaries of the C libraries (spec 22): given to clang after the generated C
@@ -406,8 +415,17 @@ public static class Program {
       ccArgs.Add(cSource);   // the C functions declared with extern fun (spec 15.9)
     }
     ccArgs.AddRange(libraryArgs);
+    if (debugInfo) {
+      ccArgs.Insert(0, "-DDF_KEEP_DEAD");   // --debug: an object that ends keeps its memory, marked dead (Runtime df_drop)
+    }
     if (build == "release") {
       ccArgs.Insert(0, "-DDF_RELEASE");   // an index outside a collection is a panic (spec 6.1)
+    }
+    if (programMode != "console") {
+      ccArgs.Insert(0, "-DDF_PROGRAM_QUIET");   // window and service: nothing printed, the input at its end (spec 19.2)
+      if (forWindows) {
+        ccArgs.Add("-Wl,/subsystem:windows,/entry:mainCRTStartup");   // no console window; main stays the entry point
+      }
     }
     if (custom) {
       // the text after CL: as it is, split at the spaces; nothing else is added for the target
@@ -455,6 +473,16 @@ public static class Program {
     foreach (string runFile in runFiles) {
       // a dynamic library goes next to the program, which loads it from there (spec 22)
       File.Copy(runFile, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetFileName(runFile)), true);
+    }
+    if (appBundle != null) {
+      WriteInfoPlist(appBundle, Path.GetFileName(output));
+      Console.WriteLine($"App bundle: {appBundle}");
+    }
+    if (programMode == "window" && !custom && os == "linux") {
+      // the launcher of the desktop: started without a terminal
+      string desktop = Path.ChangeExtension(Path.GetFullPath(output), null) + ".desktop";
+      File.WriteAllText(desktop, $"[Desktop Entry]\nType=Application\nName={Path.GetFileName(output)}\nExec=\"{Path.GetFullPath(output)}\"\nTerminal=false\n");
+      Console.WriteLine($"Desktop file: {desktop}");
     }
     Console.WriteLine($"Executable: {output}");
     if (CodeGen.DebugMap != null) {
@@ -599,6 +627,9 @@ public static class Program {
         case "--release":
           settings.Build = "release";
           break;
+        case "--programmode":
+          settings.ProgramMode = ParseProgramMode(Value(ref i, "--ProgramMode"));
+          break;
         case "--double-grow-limit":
           settings.DoubleGrowLimit = ParseGrowLimit(Value(ref i, option), option);
           break;
@@ -697,6 +728,30 @@ public static class Program {
       throw new UsageException($"{option} takes {string.Join(", ", NativeSizes)} bits, not '{text}'");
     }
     return bits;
+  }
+
+  // the Info.plist of a macOS .app bundle (ProgramMode=Window, spec 19.2)
+  static void WriteInfoPlist(string bundle, string executable) {
+    string id = new string(executable.Select(c => char.IsAsciiLetterOrDigit(c) || c == '.' || c == '-' ? c : '-').ToArray());
+    string plist = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+      + "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+      + "<plist version=\"1.0\">\n<dict>\n"
+      + $"  <key>CFBundleExecutable</key>\n  <string>{System.Security.SecurityElement.Escape(executable)}</string>\n"
+      + $"  <key>CFBundleIdentifier</key>\n  <string>dflat.{id}</string>\n"
+      + $"  <key>CFBundleName</key>\n  <string>{System.Security.SecurityElement.Escape(executable)}</string>\n"
+      + "  <key>CFBundlePackageType</key>\n  <string>APPL</string>\n"
+      + "  <key>NSHighResolutionCapable</key>\n  <true/>\n"
+      + "</dict>\n</plist>\n";
+    File.WriteAllText(Path.Combine(bundle, "Contents", "Info.plist"), plist);
+  }
+
+  // ProgramMode (spec 19.2): console, window or service, not case sensitive
+  static string ParseProgramMode(string text) {
+    string mode = text.ToLowerInvariant();
+    if (mode is not ("console" or "window" or "service")) {
+      throw new UsageException($"ProgramMode takes Console, Window or Service, not '{text}'");
+    }
+    return mode;
   }
 
   static string ParseOptMode(string text) {
@@ -853,6 +908,9 @@ public static class Program {
             break;
           case "build":
             settings.Build = value is "debug" or "release" ? value : throw new UsageException("build is debug or release");
+            break;
+          case "programmode":
+            settings.ProgramMode = ParseProgramMode(value);
             break;
           case "compilervar":
             DefineVariable(value, variables);
@@ -1064,7 +1122,7 @@ public static class Program {
           i++;   // the executable
           continue;
         }
-        if (ccArgs[i] == cPath || ccArgs[i].StartsWith("-l")) {
+        if (ccArgs[i] == cPath || ccArgs[i].StartsWith("-l") || ccArgs[i].StartsWith("-Wl,")) {
           continue;
         }
         flags.Add(ccArgs[i]);

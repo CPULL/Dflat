@@ -1,0 +1,4 @@
+source=program.df
+libdirs=..
+libdirs=../../Gfx/Source
+libdirs=../../Gfx/Libs

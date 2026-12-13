@@ -1,0 +1,250 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Dflat UI",
+  "scopeName": "source.dfui",
+  "patterns": [
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#styles"
+    },
+    {
+      "include": "#tag"
+    }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.dfui",
+          "begin": "/\\*",
+          "end": "\\*/"
+        },
+        {
+          "name": "comment.line.double-slash.dfui",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "escapes": {
+      "name": "constant.character.escape.dfui",
+      "match": "\\\\(u\\{[0-9a-fA-F]+\\}|#\\{[0-9]+\\}|[nrt\\\\\\'\\\"0])"
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.dfui",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.dfui",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        }
+      ]
+    },
+    "tag": {
+      "begin": "(</?)([A-Za-z_][\\w.]*)",
+      "end": "(/?>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.dfui"
+        },
+        "2": {
+          "patterns": [
+            {
+              "name": "entity.name.tag.builtin.dfui",
+              "match": "^(div|d|label)$"
+            },
+            {
+              "name": "entity.name.tag.dfui",
+              "match": ".+"
+            }
+          ]
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.end.dfui"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "match": "([A-Za-z_][\\w\\-]*)\\s*(=)",
+          "captures": {
+            "1": {
+              "name": "entity.other.attribute-name.dfui"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.dfui"
+            }
+          }
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "punctuation.separator.comma.dfui",
+          "match": ","
+        },
+        {
+          "name": "constant.numeric.dfui",
+          "match": "-?\\b\\d+(\\.\\d+)?\\b"
+        },
+        {
+          "name": "string.unquoted.dfui",
+          "match": "(?<==|,)[^\\s,/>\\\"']+"
+        },
+        {
+          "name": "entity.other.attribute-name.dfui",
+          "match": "[A-Za-z_][\\w\\-]*"
+        }
+      ]
+    },
+    "styles": {
+      "begin": "(<)(styles)\\s*(>)",
+      "end": "(</)(styles)\\s*(>)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.dfui"
+        },
+        "2": {
+          "name": "entity.name.tag.builtin.dfui"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.dfui"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.tag.begin.dfui"
+        },
+        "2": {
+          "name": "entity.name.tag.builtin.dfui"
+        },
+        "3": {
+          "name": "punctuation.definition.tag.end.dfui"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "match": "([A-Za-z_][\\w\\-]*)\\s*(?:(:)\\s*([A-Za-z_][\\w\\-]*)\\s*)?(\\{)",
+          "captures": {
+            "1": {
+              "name": "entity.name.type.style.dfui"
+            },
+            "2": {
+              "name": "punctuation.separator.inheritance.dfui"
+            },
+            "3": {
+              "name": "entity.other.inherited-class.dfui"
+            },
+            "4": {
+              "name": "punctuation.section.block.begin.dfui"
+            }
+          }
+        },
+        {
+          "begin": "\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.block.begin.dfui"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.block.end.dfui"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#style_body"
+            }
+          ]
+        },
+        {
+          "include": "#style_body"
+        }
+      ]
+    },
+    "style_body": {
+      "patterns": [
+        {
+          "include": "#comments"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "name": "punctuation.section.block.end.dfui",
+          "match": "\\}"
+        },
+        {
+          "match": "([A-Za-z_][\\w\\-]*)\\s*(:)",
+          "captures": {
+            "1": {
+              "name": "support.type.property-name.dfui"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.dfui"
+            }
+          }
+        },
+        {
+          "match": "(-?\\d+(?:\\.\\d+)?)\\s*(px|vw|vh|av|w%|h%|%|O|os)?\\b",
+          "captures": {
+            "1": {
+              "name": "constant.numeric.dfui"
+            },
+            "2": {
+              "name": "keyword.other.unit.dfui"
+            }
+          }
+        },
+        {
+          "name": "keyword.other.unit.dfui",
+          "match": "\\bos\\b"
+        },
+        {
+          "name": "constant.numeric.color.dfui",
+          "match": "#[0-9a-fA-F]{3,8}\\b"
+        },
+        {
+          "name": "support.constant.property-value.dfui",
+          "match": "\\b[A-Z]\\w*\\b"
+        },
+        {
+          "name": "support.constant.dfui",
+          "match": "\\b[a-z]\\w*\\b"
+        },
+        {
+          "name": "punctuation.terminator.rule.dfui",
+          "match": ";"
+        },
+        {
+          "name": "punctuation.separator.comma.dfui",
+          "match": ","
+        }
+      ]
+    }
+  }
+}

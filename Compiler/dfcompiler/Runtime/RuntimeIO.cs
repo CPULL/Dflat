@@ -179,10 +179,10 @@ static df_string df_io_normalize(df_string source) {
   uint64_t n = 0;
   for (uint64_t i = 0; i < raw.len; i++) {
     unsigned char c = (unsigned char)raw.p[i];
-    if (c == 0) { df_io_fail(DF_IO_INVALID_PATH); return df_str_dup(source); }
+    if (c == 0) { free(t); df_io_fail(DF_IO_INVALID_PATH); return df_str_dup(source); }
 #ifdef _WIN32
     if (c == '\\') c = '/';
-    if (c < 32 || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') { df_io_fail(DF_IO_INVALID_PATH); return df_str_dup(source); }
+    if (c < 32 || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') { free(t); df_io_fail(DF_IO_INVALID_PATH); return df_str_dup(source); }
 #endif
     t[n++] = (char)c;
   }
@@ -196,7 +196,7 @@ static df_string df_io_normalize(df_string source) {
     if (drive >= 'A' && drive <= 'Z') drive = (char)(drive + 32);
   }
   for (uint64_t i = start; i < n; i++) {
-    if (t[i] == ':') { df_io_fail(DF_IO_INVALID_PATH); return df_str_dup(source); }
+    if (t[i] == ':') { free(t); df_io_fail(DF_IO_INVALID_PATH); return df_str_dup(source); }
   }
 #else
   uint64_t start = 0;
@@ -217,7 +217,9 @@ static df_string df_io_normalize(df_string source) {
   }
   if (m > 1 && out[m - 1] == '/') m--;
   free(t);
-  return df_str_make(out, m);
+  df_string result = df_str_make(out, m);   /* a copy: the buffer ends here */
+  free(out);
+  return result;
 }
 
 /* the OS form: "/d:/x" is "d:/x"; the result is malloc'd */
@@ -255,7 +257,9 @@ static df_string df_io_from_os(const df_ochar* name) {
   int bytes = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
   char* text = (char*)df_alloc((uint64_t)(bytes > 0 ? bytes : 1));
   if (bytes > 0) WideCharToMultiByte(CP_UTF8, 0, name, -1, text, bytes, NULL, NULL);
-  return df_str_make(text, (uint64_t)(bytes > 0 ? bytes - 1 : 0));
+  df_string result = df_str_make(text, (uint64_t)(bytes > 0 ? bytes - 1 : 0));
+  free(text);
+  return result;
 #else
   return df_io_str(name, strlen(name));
 #endif
@@ -271,7 +275,9 @@ static df_string df_io_join(df_string dirText, df_string nameText) {
   uint64_t m = dir.len;
   if (!root) p[m++] = '/';
   memcpy(p + m, name.p, name.len);
-  return df_str_make(p, n);
+  df_string result = df_str_make(p, n);
+  free(p);
+  return result;
 }
 
 /* the part before the last separator; "" when there is none */
@@ -298,13 +304,17 @@ static df_string df_io_name(df_string text) {
 
 /* File.extension: after the last dot of the name, without the dot; none for a name that starts with its only dot */
 static df_string df_io_extension(df_string path) {
-  df_sv name = df_view(df_io_name(path));
+  df_string whole = df_io_name(path);
+  df_sv name = df_view(whole);
+  df_string result = NULL;
   for (uint64_t i = name.len; i > 1; i--) {
     if (name.p[i - 1] == '.') {
-      return df_str_make(name.p + i, name.len - i);
+      result = df_str_make(name.p + i, name.len - i);
+      break;
     }
   }
-  return NULL;
+  df_str_free(whole);
+  return result;
 }
 
 /* File.parent: "" when the path is a root ("/" or a drive "/d:") or one of "." and ".."; "." for a bare relative name */
@@ -420,7 +430,9 @@ static bool df_io_os_list(const df_ochar* dir, df_io_visit visit, void* ctx) {
   }
   do {
     if (wcscmp(found.cFileName, L".") == 0 || wcscmp(found.cFileName, L"..") == 0) continue;
-    visit(df_io_from_os(found.cFileName), (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0, ctx);
+    df_string name = df_io_from_os(found.cFileName);   /* the visitors do not keep it */
+    visit(name, (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0, ctx);
+    df_str_free(name);
   } while (FindNextFileW(handle, &found));
   FindClose(handle);
   return true;
@@ -438,7 +450,9 @@ static bool df_io_os_list(const df_ochar* dir, df_io_visit visit, void* ctx) {
     strcat(full, entry->d_name);
     df_io_info info = df_io_stat(full);
     free(full);
-    visit(df_io_from_os(entry->d_name), info.kind == 2, ctx);
+    df_string name = df_io_from_os(entry->d_name);   /* the visitors do not keep it */
+    visit(name, info.kind == 2, ctx);
+    df_str_free(name);
   }
   closedir(d);
   return true;
@@ -604,12 +618,13 @@ static void df_io_list_visit(df_string name, bool isDir, void* ctx) {
   df_sv pattern = df_view(c->match);
   df_sv entry = df_view(name);
   bool wanted = isDir ? c->itemType != 0 : (c->itemType != 1 && df_io_match(pattern.p, pattern.len, entry.p, entry.len));
-  if (wanted) df_io_list_add(c, full);
+  if (wanted) df_io_list_add(c, full);   /* the list keeps it */
   if (isDir && c->recursive) {
     df_string saved = c->dir;
     df_io_list_dir(c, full);
     c->dir = saved;
   }
+  if (!wanted) df_str_free(full);
 }
 
 static void df_io_list_dir(df_io_list_ctx* c, df_string dir) {
@@ -641,7 +656,9 @@ static bool df_io_delete_flags(df_string path, int32_t flags);
 static void df_io_del_visit(df_string name, bool isDir, void* ctx) {
   df_io_del_ctx* c = (df_io_del_ctx*)ctx;
   (void)isDir;
-  if (!df_io_delete_flags(df_io_join(c->dir, name), c->flags)) c->failed = true;
+  df_string full = df_io_join(c->dir, name);
+  if (!df_io_delete_flags(full, c->flags)) c->failed = true;
+  df_str_free(full);
 }
 
 static void df_io_count_visit(df_string name, bool isDir, void* ctx) {
@@ -696,7 +713,11 @@ static void df_io_copy_visit(df_string name, bool isDir, void* ctx) {
   df_io_copy_ctx* c = (df_io_copy_ctx*)ctx;
   (void)isDir;
   bool skipped = false;
-  df_io_copy_item(df_io_join(c->from, name), df_io_join(c->to, name), c->overwrite, &skipped);
+  df_string from = df_io_join(c->from, name);
+  df_string to = df_io_join(c->to, name);
+  df_io_copy_item(from, to, c->overwrite, &skipped);
+  df_str_free(from);
+  df_str_free(to);
 }
 
 /* a file is copied (or skipped with NameAlreadyExists); a directory is merged into the target with everything inside */
@@ -740,7 +761,9 @@ static bool df_io_copy_item(df_string from, df_string to, bool overwrite, bool* 
 /* true when the item was copied; false when it was skipped or failed (the id is in the error register) */
 static bool df_io_copy(df_string from, df_string to, bool overwrite) {
   df_string parent = df_io_parent(to);
-  if (df_str_len(parent) > 0 && df_io_kind(parent) != 2) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return false; }
+  bool noParent = df_str_len(parent) > 0 && df_io_kind(parent) != 2;
+  df_str_free(parent);
+  if (noParent) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return false; }
   bool skipped = false;
   bool ok = df_io_copy_item(from, to, overwrite, &skipped);
   return ok && !skipped;
@@ -748,7 +771,9 @@ static bool df_io_copy(df_string from, df_string to, bool overwrite) {
 
 static bool df_io_move(df_string from, df_string to, bool overwrite) {
   df_string parent = df_io_parent(to);
-  if (df_str_len(parent) > 0 && df_io_kind(parent) != 2) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return false; }
+  bool noParent = df_str_len(parent) > 0 && df_io_kind(parent) != 2;
+  df_str_free(parent);
+  if (noParent) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return false; }
   int32_t a = df_io_kind(from);
   int32_t b = df_io_kind(to);
   if (a == 0) { df_io_fail(DF_IO_NOT_FOUND); return false; }
@@ -776,7 +801,9 @@ static int32_t df_io_mkdir(df_string path) {
   int32_t kind = df_io_kind(path);
   if (kind != 0) { df_io_fail(DF_IO_NAME_EXISTS); return 1; }
   df_string parent = df_io_parent(path);
-  if (df_str_len(parent) > 0 && df_io_kind(parent) != 2) { df_io_fail(DF_IO_INVALID_PATH); return 1; }
+  bool noParent = df_str_len(parent) > 0 && df_io_kind(parent) != 2;
+  df_str_free(parent);
+  if (noParent) { df_io_fail(DF_IO_INVALID_PATH); return 1; }
   df_ochar* os = df_io_os(path);
   bool ok = df_io_os_mkdir(os);
   if (!ok) df_io_fail(df_io_os_code());
@@ -793,12 +820,14 @@ static df_string df_io_temp_dir(void) {
   if (n == 0 || n > MAX_PATH) return df_str_lit("/c:/temp", 8);
   buffer[n] = 0;
   df_string raw = df_io_from_os(buffer);
-  return df_io_normalize(raw);
 #else
   const char* dir = getenv("TMPDIR");
   if (!dir || !*dir) dir = "/tmp";
-  return df_io_normalize(df_io_str(dir, strlen(dir)));
+  df_string raw = df_io_str(dir, strlen(dir));
 #endif
+  df_string result = df_io_normalize(raw);
+  df_str_free(raw);
+  return result;
 }
 
 /* ---- current directory and full paths (stdlib 6.2) ---- */
@@ -817,7 +846,9 @@ static df_string df_io_current_dir(void) {
   df_string raw = df_io_str(buffer, strlen(buffer));
   free(buffer);
 #endif
-  return df_io_normalize(raw);
+  df_string result = df_io_normalize(raw);
+  df_str_free(raw);
+  return result;
 }
 
 /* missing: FileNotFoundException, a file: InvalidPathException, no access: InvalidFileAccessException */
@@ -877,7 +908,9 @@ static df_string df_io_from_segments(df_sv* parts, uint64_t count) {
     memcpy(p + m, parts[i].p, parts[i].len);
     m += parts[i].len;
   }
-  return df_str_make(p, m);
+  df_string result = df_str_make(p, m);
+  free(p);
+  return result;
 }
 
 static bool df_io_is_drive(df_sv part) {
@@ -887,19 +920,28 @@ static bool df_io_is_drive(df_sv part) {
 /* absolute, without "." and ".."; a relative path starts from the current directory (on Windows "/x" is on its drive) */
 static df_string df_io_full_path(df_string text) {
   df_sv path = df_view(text);
-  df_string full = text;
+  df_string full = text;   /* a new string when it is not text: it ends below */
   if (path.len == 0 || path.p[0] != '/') {
-    full = path.len == 0 ? df_io_current_dir() : df_io_join(df_io_current_dir(), text);
+    df_string cwd = df_io_current_dir();
+    if (path.len == 0) {
+      full = cwd;
+    } else {
+      full = df_io_join(cwd, text);
+      df_str_free(cwd);
+    }
   }
 #ifdef _WIN32
   else if (!(path.len >= 3 && path.p[2] == ':')) {
-    df_sv cwd = df_view(df_io_current_dir());
+    df_string cwdText = df_io_current_dir();
+    df_sv cwd = df_view(cwdText);
     if (cwd.len >= 3 && cwd.p[2] == ':') {
       char* p = (char*)df_alloc(path.len + 3);
       memcpy(p, cwd.p, 3);
       memcpy(p + 3, path.p, path.len);
       full = df_str_make(p, path.len + 3);
+      free(p);
     }
+    df_str_free(cwdText);
   }
 #endif
   uint64_t count;
@@ -916,6 +958,9 @@ static df_string df_io_full_path(df_string text) {
   }
   df_string result = df_io_from_segments(parts, kept);
   free(parts);
+  if (full != text) {
+    df_str_free(full);
+  }
   return result;
 }
 
@@ -961,10 +1006,15 @@ static df_string df_io_relative_path(df_string from, df_string to) {
         p[m++] = '/';
       }
       result = df_str_make(p, m - 1);     /* without the last separator */
+      free(p);
     }
   }
   free(fromParts);
   free(toParts);
+  df_str_free(fullFrom);
+  if (result != fullTo) {
+    df_str_free(fullTo);
+  }
   return result;
 }
 
@@ -974,7 +1024,12 @@ static df_string df_io_temp_name(void) {
   uint64_t seed = df_time_clock() ^ ((uint64_t)df_time_now() << 20) ^ (DF_ATOMIC_ADD(df_io_temp_counter, 1) * 0x9E3779B97F4A7C15ULL);
   char name[40];
   int n = snprintf(name, sizeof name, "df%016llx.tmp", (unsigned long long)seed);
-  return df_io_join(df_io_temp_dir(), df_io_str(name, (uint64_t)n));
+  df_string dir = df_io_temp_dir();
+  df_string file = df_io_str(name, (uint64_t)n);
+  df_string result = df_io_join(dir, file);
+  df_str_free(dir);
+  df_str_free(file);
+  return result;
 }
 
 /* ---- whole file read and write ---- */
@@ -1011,13 +1066,17 @@ static df_arr_u8 df_io_read_all(df_string path) {
 static df_string df_io_read_all_text(df_string path, int32_t encoding) {
   df_arr_u8 bytes = df_io_read_all(path);
   if (df_io_err != 0 && bytes.p == NULL) return df_str_lit("", 0);
-  return df_io_decode(bytes.p, bytes.len, (int)encoding);
+  df_string text = df_io_decode(bytes.p, bytes.len, (int)encoding);   /* a copy: the bytes end here */
+  free(bytes.p);
+  return text;
 }
 
 /* mode (17.6.4): 0 CreateOnly, 1 ReplaceOnly, 2 CreateReplace, 3 AppendOnly, 4 CreateAppend */
 static bool df_io_write_all(df_string path, df_arr_u8 data, int32_t mode) {
   df_string parent = df_io_parent(path);
-  if (df_str_len(parent) > 0 && df_io_kind(parent) != 2) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return false; }
+  bool noParent = df_str_len(parent) > 0 && df_io_kind(parent) != 2;
+  df_str_free(parent);
+  if (noParent) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return false; }
   df_ochar* os = df_io_os(path);
   df_io_info info = df_io_stat(os);
   bool bad = false;
@@ -1035,7 +1094,10 @@ static bool df_io_write_all(df_string path, df_arr_u8 data, int32_t mode) {
 }
 
 static bool df_io_write_all_text(df_string path, df_string text, int32_t encoding, int32_t mode) {
-  return df_io_write_all(path, df_io_encode(text, (int)encoding), mode);
+  df_arr_u8 data = df_io_encode(text, (int)encoding);
+  bool ok = df_io_write_all(path, data, mode);
+  free(data.p);
+  return ok;
 }
 
 /* ---- streams (6.8): a stream is a C file with the direction of its last operation ---- */
@@ -1066,7 +1128,9 @@ static uint64_t df_io_stream_open(df_string path, int32_t readMode, int32_t writ
   bool appending = openMode == 5 || openMode == 6;
   if ((!read && !write) || (!write && (truncating || appending))) { df_io_fail(37); return 0; }
   df_string parent = df_io_parent(path);
-  if (df_str_len(parent) > 0 && df_io_kind(parent) != 2) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return 0; }
+  bool noParent = df_str_len(parent) > 0 && df_io_kind(parent) != 2;
+  df_str_free(parent);
+  if (noParent) { df_io_fail(DF_IO_FULL_PATH_NOT_FOUND); return 0; }
   df_ochar* os = df_io_os(path);
   df_io_info info = df_io_stat(os);
   bool mustExist = openMode == 0 || openMode == 4 || openMode == 6;

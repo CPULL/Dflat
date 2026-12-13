@@ -76,7 +76,7 @@ enum UINodeType {
 - `[Settled 2026-12-12]` For the children placed one below the other (the only arrangement built so far, 6.9): across the stack (`ContentAlignH`) each child is aligned on its own in the width of the `contentbox`; along the stack (`ContentAlignV`) the children move as a group in its height, and `Distributed` shares the free height equally between the children (the first at the top, the last at the bottom; one child alone is centered). A group taller than the `contentbox` goes over it (at the bottom with `Top`, at both ends with `Center`, at the top with `Bottom`; `Distributed` then acts as `Top`). `ContentAlignH: Distributed` acts as `Left` across the stack. The placement of a child by itself is another property, not defined yet.
 
 #### Base controls & widgets `[Leaning]`
-- **Base control types discussed so far:** `layout`, `text` (`Text` vs `Label` naming `[Open]`), `image`, `input`, `slider`.
+- **Base control types discussed so far:** `layout`, `text` (`Text` vs `Label` naming `[Open]`), `img` (6.9, Images), `input`, `slider`.
   - Earlier candidate list also included: `checkbox`, `radio`, `dropdown`, `list`, `progress` `[Leaning]`.
 - **Native controls vs. widgets `[Leaning]`:**
   - `input` requires substantial custom logic; `slider` is too complex for a pure widget; `radio` requires group coordination—so widgets are classes rather than pure node compositions.
@@ -233,6 +233,15 @@ Every node gets a fully computed style (with defaults for any unspecified proper
   - Along the node tree a node inherits from its parent node only the inheritable properties: `FontFace`, `FontSize`, `Bold`, `Italic`, `Color`, `TextAlign`, `TextAlignV`, `LineHeight`, the font outline properties, `TextWrap`, `Cursor`. `Width`, `Height`, `ContentAlignH` and `ContentAlignV` (the box) are not inherited.
   - The value a node passes to its children is the one it gets from its parent and its styles: its immediate values (6.9) only override for the node itself, and are not passed down.
   - The nodes of the top level inherit from nothing: they start from the defaults (the font `default`, 24 px, bold 1, `Left`, `Top`). What else a viewport may give them is defined during the development.
+- **Styles from code `[Settled 2026-12-13]`:**
+  - `UIStyle` is a public class of gfx.ui. A program makes one with `UIStyle()`, or `UIStyle("title")`: the name is optional, not needed to use it from code.
+  - Each style property is a typed property of the object (`fontSize` and `bold` `r32`, `color` and `backgroundColor` `Color`, the alignments their enums, ...). A length is the public struct `UILength(number, unit)` with a `UIUnit`: `s.width = UILength(number: 50, unit: UIUnit.ParentSizePercent)`. A property never set is not set, as in a `<styles>` block.
+  - `s.set(string text)` reads a style body as written inside the braces of a `<styles>` block: `s.set("width: 50%; fontSize: 24px; backgroundColor: #1E3A5F")`. Each property read overwrites its value; a mistake is the usual warning (`UIWarningException`, the style keeps the rest).
+  - Ownership, as the 2D nodes and the textures of gfx (not counted): gfx.ui keeps the data of every style in a table, by key. A `UIStyle` object holds only its key, and its properties read and write the table; a node keeps the keys of its styles, never the object. When the `UIStyle` object of the program ends, the style stays while a node uses it, and goes when no node uses it and no object names it.
+  - The styles of a `<styles>` block are in the same table, owned by the viewport until the next `setDOM` or its end. `ui.findStyle(string name)` gives a `UIStyle` object for one of them (null when the page has no style with that name).
+  - `node.addStyle(UIStyle style)` links the style last (it wins); a style already linked moves to the end. `node.removeStyle(UIStyle style)` gives `bool`, false when the node does not have it. The immediate values of the node (6.9) still win over every style.
+  - A change is only noted (6.3): `addStyle`, `removeStyle` and a change of a property of a linked style mark the nodes that use it dirty (the table keeps the users of each style), and they are laid out and drawn again at the next `ctx.update()`. First step: a viewport with a dirty node is laid out again whole, with the computed styles kept on each node; the labels and the sprites of the nodes are updated, not made again. Laying out only what changed comes later.
+  - Open: unsetting one property from code (`s.clear("width")`); reading the styles linked to a node; setting the parent style of a style from code.
 - **State-dependent style properties `[Leaning]`:** `UIStyle` defines base properties for the normal state plus optional per-state property overrides (e.g., keyed by `UIState`, or `(StyleProperty, UIState)`). During **Step 1 (Collapse styles)**, matching state overrides from the node's `UIState` bitfield are applied on top of each linked style's base properties using a fixed precedence order (e.g., `Disabled > Pressed > Hovered > Focused > Active`). State changes mark only the affected node dirty.
 
 ---
@@ -329,7 +338,7 @@ All unit properties share the `Unit` enum:
 | | `CornerRadius` / `CornerRadiusUnit` | number / unit | both |
 | | `CornerRadiusTopLeft`, `TopRight`, `BottomRight`, `BottomLeft` | number | both |
 | **Background** | `BackgroundColor` | color | both |
-| | `BackgroundImage` | `[Open]` how a style names a texture (textures have no names), defined later | both |
+| | `BackgroundImage` | the id of an image given to `UIImages.define` (6.9, Images) | both |
 | | `BackgroundImageMode` | `None` / `Tiled` / `Stretch` / `ScaleFitHeight` / `ScaleFitWidth` / `ScaleToFit` / `ScaleToFill` | both |
 | | `ShadowColor` | color | both |
 | | `ShadowOpacity` | number (0–1) | both |
@@ -486,6 +495,27 @@ label { /* empty */ }
 - `[Settled 2026-12-12]` `textAlign: Left | Center | Right | Justify` and `textAlignV: Top | Center | Bottom` on a `label`: its lines aligned in the width of its `contentbox` and the block of lines placed in its height (the `align` and `alignV` of the gfx.2d `Label`, [2D](specs-gfx-g2d.md) 3.3); `Justify` as there. `contentAlignH: Left | Center | Right | Distributed` and `contentAlignV: Top | Center | Bottom | Distributed` on a `div` (6.2). The names of the values ignore case; an unknown value is ignored with a warning. Defaults: `Left`, `Top`.
 - `[Settled 2026-12-12]` `color: <color>`: the color of the text, inherited (6.4); the default is white. A color is a name of `gfx.core.Colors` (the CSS names, case ignored: `white`, `AliceBlue`, `transparent`) or a hex value `#RGB`, `#RRGGBB`, `#RRGGBBAA` (`Color.fromHtml`, [core](specs-gfx-core.md) 2.5): sRGB values, as in CSS, drawn as they are in an sRGB viewport. An unknown name or a malformed value is a warning.
 - `[Settled 2026-12-12]` `padding` and `margin` (not inherited, 6.5): one value for the four sides (`padding: 10px`), two for top and bottom, then left and right (`padding: 10px 20px`), four for top, right, bottom, left (`padding: 5px 10px 15px 20px`); one side with `paddingTop`, `paddingRight`, `paddingBottom`, `paddingLeft` (`marginTop`...), the last one written winning over the short form as usual. Any length of 6.7; `%` follows the axis of the side (left and right: the width of the parent; top and bottom: its height).
+- `[Settled 2026-12-13]` `backgroundColor: <color>` (not inherited): the box of the node is filled under its content (its text, its children), over the whole `borderbox`. Colors as for `color`, transparent ones too.
+- `[Settled 2026-12-13]` `borderSize` and `borderColor` (not inherited): one value for the four sides, two for top and bottom then left and right, four for top, right, bottom, left, as `padding`; one side with `borderTopSize`, `borderRightSize`, `borderBottomSize`, `borderLeftSize` and `borderTopColor`... A size is a length of 6.7 (`%` is of the width of the parent, as every property without an axis), not `os`. The border is inside the `borderbox` with the padding (6.5): the content goes inside both. A side without a color takes the `color` of the node (the color of its text, white by default). The border is drawn over the background; each side in its color, split along the diagonals at the corners. `borderStyle` (`Dashed`, `Dotted`) is not built: every border is solid.
+- `[Settled 2026-12-13]` `cornerRadius` (not inherited): one value for the four corners, or four for top-left, top-right, bottom-right, bottom-left; one corner with `cornerRadiusTopLeft`, `cornerRadiusTopRight`, `cornerRadiusBottomRight`, `cornerRadiusBottomLeft`. A length of 6.7 (`%` of the width of the parent), not `os`; a radius larger than half the box is reduced to it (`cornerRadius: 50%` on a square makes a circle). The background and the border follow the rounded corners, the inner edge of the border with the radius less the border.
+- How it is drawn (first implementation): a node that paints (a background, or a border above 0) gets a gfx.2d sprite, made before its content so it is drawn under it; its texture is the `borderbox` drawn on the CPU, in virtual pixels, the edges anti-aliased. A box without border and corners is one pixel stretched to the box. A node that paints nothing has no sprite (6.5, zero-cost containers). The texture is made again when the node is laid out (`setDOM` for now).
+- Images `[Settled 2026-12-13]`:
+  - `UIImages.define(string id, Image image)`, a static method of the gfx.ui class `UIImages`, gives an image to gfx.ui under a name. The image is a `gfx.core.Image`, already decoded (by an `ImageCodec`, [core](specs-gfx-core.md) 2.5.1): gfx.ui never reads image files and needs no codec. It premultiplies a copy, makes its texture and keeps it in a table of gfx.ui by its id; the `Image` of the program is not changed and can end. An image that is not valid (a width or a height of 0, or pixels that are not `width * height * 4` bytes) raises `UIImageNotValidException` with the id, and the id keeps what it had.
+  - The ids are shared by every UI viewport (an image is defined by the program, not by a page) and ignore case, as the names of the styles. An image stays until it is defined again; removing one comes later.
+  - Defining an id again replaces its image, as a change of a style (6.4): the nodes that use the id (`<img src=...>`, `backgroundImage`) are marked dirty and are laid out and drawn again at the next `ctx.update()`.
+  - `<img src=logo/>` makes a `gfx.ui.Img` (the tag `img`); `src` is a property of the class (`registerProperties`, a text): the id of the image. An id that no `UIImages.define` gave is a warning (`UIWarningException`): the node draws nothing and keeps its size.
+  - Size: without `width` and `height` the `contentbox` of the node is the size of the image in pixels (`px`, 6.7), padding and border around it (6.5). With one of them, the other follows the proportions of the image. With both, the image is stretched to the box. Modes that keep the proportions in a given box (fit, fill) come later.
+  - The image is drawn over the `contentbox` as a gfx.2d sprite with its texture, over the background and the border of the node.
+  - `backgroundImage: <id>` in a style names an image of `UIImages` in the same way (6.7, `BackgroundImage`). How it is drawn in the box is `BackgroundImageMode`:
+    - `None`: the image as it is, not scaled.
+    - `Tiled`: the image repeated to cover the whole surface.
+    - `Stretch`: scaled to fit the space horizontally and vertically, the aspect ratio ignored.
+    - `ScaleFitHeight`: the height scaled to fit the space, the aspect ratio kept.
+    - `ScaleFitWidth`: the width scaled to fit the space, the aspect ratio kept.
+    - `ScaleToFit`: scaled until the height or the width fits, the aspect ratio kept.
+    - `ScaleToFill`: scaled until the height and the width both cover the space, the aspect ratio kept.
+    - Where it is placed in the box: `ContentAlignH` and `ContentAlignV` of the node; with none given, top-left (the default alignment of everything that has none); `Distributed` acts as `Left` and `Top`. `Tiled` starts from that point.
+    - The box of a background image is the `borderbox`, the same area as `backgroundColor`: the image is clipped to it, rounded corners included, and what goes past it is not drawn. The image of an `<img>` is not clipped.
 - `[Settled 2026-12-12]` `gap: <length>` on a `div` (not inherited): the space between two of its children along the stack, added before `contentAlignV` places them (`Distributed` shares what is left).
 - `[Settled 2026-12-12]` Immediate style values: a style property written as an attribute of the node, `<label text="blah" style=aStyle,anotherStyle bold=1.25 width=50%/>`. The value is written as the other attribute values: quoted only when it needs quotes (a space, a reserved character). It applies to that node only and wins over the styles named by `style=`, wherever it is written in the tag; written twice, the last one wins. It is not inherited by the children (the inheritance of the style values is defined with 6.4). An unknown property or a wrong value is the usual warning.
 - `[Settled 2026-12-12]` An attribute is a property of the class of the node (its `registerProperties`) or a style property; names ignore case (attributes, style properties, style names, tags and the names of the values), except the unit `O`, always capital (6.7). A node class cannot register a property with the name of a style property: when the registry starts (the first `setDOM`), such a property raises `GfxException` with the class and the property.
@@ -608,7 +638,7 @@ d.main {
     }
     d.spacer { }
     button.iconOnly { icon: "bell", onclick: showNotifications }
-    image.avatar { source: "me.png" }
+    img.avatar { src: me }
     button { "Exit", onclick: doExit }
   }
   d.body,row {
@@ -689,7 +719,7 @@ d.main {
     </d>
     <d spacer/>
     <button iconOnly icon="bell" onclick="showNotifications"/>
-    <image avatar source="me.png"/>
+    <img avatar src=me/>
     <button onclick="doExit">Exit</button>
   </d>
   <d body row>
@@ -770,7 +800,7 @@ d.main {
     }
     *d style:spacer
     *button style:iconOnly icon:"bell" onclick:showNotifications
-    *image style:avatar source:"me.png"
+    *img style:avatar src:me
     *button text:"Exit" onclick:doExit
   }
   *d style:body,row {

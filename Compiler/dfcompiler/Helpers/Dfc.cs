@@ -107,7 +107,7 @@ static class LibraryFiles {
     var kept = new Dictionary<string, List<string>>();
     string? header = null;
     foreach (string line in oldLines) {
-      if (line.StartsWith("class ")) {
+      if (line.StartsWith("class ") || line.StartsWith("internal class ")) {
         header = line;
       } else if (IsLayout(line) && header != null && LayoutTarget(line) != target) {
         (kept.TryGetValue(header, out var list) ? list : kept[header] = new List<string>()).Add(line);
@@ -117,7 +117,7 @@ static class LibraryFiles {
     header = null;
     for (int index = 0; index < newLines.Length; index++) {
       string line = newLines[index];
-      if (line.StartsWith("class ")) {
+      if (line.StartsWith("class ") || line.StartsWith("internal class ")) {
         header = line;
       }
       // the layouts of a class in target order: the new one takes its place among the kept ones

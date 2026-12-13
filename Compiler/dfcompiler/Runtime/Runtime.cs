@@ -2123,10 +2123,11 @@ static void* df_clone_obj(const void* obj) {
   return c->clone != NULL ? c->clone(obj) : NULL;
 }
 
-/* releases the ownership held by a variable: the object ends; ending a destroyed object is a double free */
-static void df_drop(void* obj) {
+/* the end of an object (spec 11.4): its atEnd blocks run, what it owns ends, it is marked dead; its memory stays (df_drop frees it);
+   ending a destroyed object is a double free */
+static bool df_end_obj(void* obj) {
   if (obj == NULL) {
-    return;
+    return false;
   }
   const df_class* c = ((const df_object*)obj)->cls;
   if (c == &df_dead_class) {
@@ -2136,6 +2137,17 @@ static void df_drop(void* obj) {
   }
   if (c != NULL && c->drop != NULL) {
     c->drop(obj);
+  }
+  return c != NULL;
+}
+
+/* releases the ownership held by a variable: the object ends and its memory is freed (spec 12). Built with --debug (DF_KEEP_DEAD) the
+   memory stays, marked dead: a later use raises NullPointerException, a second end is a double free (Compiler_Options --debug) */
+static void df_drop(void* obj) {
+  if (df_end_obj(obj)) {
+#ifndef DF_KEEP_DEAD
+    free(obj);
+#endif
   }
 }
 
@@ -2655,7 +2667,7 @@ static void df_exc_release(df_exception* exception) {
     return;
   }
   if (exception->cls != NULL) {
-    df_drop(exception);   /* an exception object of the program: its destructor runs */
+    df_end_obj(exception);   /* an exception object of the program: its destructor runs (the record is freed below) */
   }
   free(exception->message);
   free(exception->function);
@@ -3436,7 +3448,18 @@ static void df_exit(int64_t code) {
 }
 
 static void df_init(void) {
+#ifdef DF_PROGRAM_QUIET
+  /* ProgramMode=Window or Service (spec 19.2): no console; the output and the panics print nothing, the input is at its end */
 #ifdef _WIN32
+  freopen("NUL", "r", stdin);
+  freopen("NUL", "w", stdout);
+  freopen("NUL", "w", stderr);
+#else
+  freopen("/dev/null", "r", stdin);
+  freopen("/dev/null", "w", stdout);
+  freopen("/dev/null", "w", stderr);
+#endif
+#elif defined(_WIN32)
   SetConsoleOutputCP(CP_UTF8);
   SetConsoleCP(CP_UTF8);
 #endif

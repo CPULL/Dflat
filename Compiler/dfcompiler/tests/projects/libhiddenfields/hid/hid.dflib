@@ -1,0 +1,30 @@
+DFLIB {
+ compiler: 0.0.351alpha
+ library: hid
+ namespace: hid
+ runtime: ptrack
+ stdlib: 
+}
+namespace hid
+internal class Data -> df_cls_hid__Data {
+  layout-win-x64: { const df_class* cls; int32_t m_n; }
+}
+internal class Shared -> df_cls_hid__Shared {
+  layout-win-x64: { const df_class* cls; int32_t m_count; }
+  public Shared() -> f_hid_Shared
+}
+class Leaf : Node -> df_cls_hid__Leaf {
+  layout-win-x64: { const df_class* cls; c_Data* t_Node_data; c_Shared* t_Node_shared; c_Data* m_mine; }
+  public fun i32 own() -> f_hid_Leaf_own error
+  public Leaf() -> f_hid_Leaf error
+}
+trait Node -> df_trait_Node {
+  internal Data data
+  internal Shared shared
+  public fun i32 value() -> f_hid_Node_value error
+  public fun bump() -> f_hid_Node_bump error
+  public Node() -> f_hid_Node___tinit
+}
+ids -> df_libids_hid
+atLibStart -> df_libstart_hid
+atEnd -> df_libend_hid

@@ -83,7 +83,7 @@ public sealed partial class CodeGen {
   Expr DateFormatExpr(Expr value, string formatCode) {
     NeedChunk("date");
     string function = value.Type == "date" ? "df_date_format" : "df_time_format";
-    return new Expr($"{function}({value.Code}, {formatCode})", "string");
+    return new Expr($"{function}({value.Code}, {formatCode})", "string", true);
   }
 
   // a time uses only h H m s f F t k: a date-only letter is a compile error

@@ -1,0 +1,21 @@
+// step is a contextual word (spec 10.3): only after the range of a for; elsewhere it is a name like any other
+import Root
+
+class Walker {
+  i32 step = 3
+  public fun i32 next(i32 at) { return at + step }
+}
+
+class Mover {
+  public static fun i32 step(i32 x) { return x * 2 }
+}
+
+i32 step = 2
+for i32 i = 0..10 step i += step {
+  Console.log($"i {i}")
+}
+for i32 i = 0..step step i += 1 {
+  Console.log($"to step {i}")
+}
+Walker w = Walker()
+Console.log($"walker {w.next(4)}, function {Mover.step(5)}, variable {step}")

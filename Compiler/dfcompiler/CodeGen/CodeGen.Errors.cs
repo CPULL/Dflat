@@ -1021,10 +1021,14 @@ public sealed partial class CodeGen {
       sb.Append($"{pad}df_raise(&df_desc_{ExceptionName(id)}, {fn!.NameConst});\n");
       return true;
     }
-    string message = args.Count == 1 ? Convert(ExprOf(args[0], scope, "string"), "string", s) : "df_str_lit(\"\", 0)";
+    var given = args.Count == 1 ? ExprOf(args[0], scope, "string") : (Expr?)null;
+    string message = given is Expr text ? Convert(text, "string", s) : "df_str_lit(\"\", 0)";
     string temp = NewTemp();
+    // the exception keeps a C copy of the message: a new message string ends here, with the temporaries of the statement (the jump
+    // skips the statement's own drop)
+    string messageEnd = (given is not Expr g || FreshCode(g, message) == "true" ? $"df_str_free({temp}); " : "") + (fn!.UsesTmp ? "df_tmp_drop(df_tm); " : "");
     string raise = $"{{ df_string {temp} = {message}; "
-      + $"df_err = df_new_exception(&df_desc_{ExceptionName(id)}, df_view({temp}).p, df_str_len({temp}), {fn!.NameConst}); "
+      + $"df_err = df_new_exception(&df_desc_{ExceptionName(id)}, df_view({temp}).p, df_str_len({temp}), {fn!.NameConst}); {messageEnd}"
       + $"df_err_thrown = true; goto {Handler}; }}";
     sb.Append(condition == "" ? $"{pad}{raise}\n" : $"{pad}if ({condition}) {raise}\n");
     return condition == "";

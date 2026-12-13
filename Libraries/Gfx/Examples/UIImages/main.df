@@ -1,0 +1,94 @@
+// Images in the UI (specs-gfx-ui.md 6.9, Images): logo.png, embedded in the program, is decoded by the codec of the stbimages library
+// (stb_image by Sean Barrett, https://github.com/nothings/stb) and given to gfx.ui with UIImages.define; a second image is made in
+// code. page.ui shows them with <img src=id/> in the sizes of 6.9. Space defines logo again with the other picture and back: the nodes
+// that show it are drawn again at the next ctx.update(). Tab shows backgrounds.ui: backgroundImage in each backgroundImageMode. An image
+// that is not valid raises UIImageNotValidException. Escape or the close button ends it.
+namespace app
+import Root
+import lib gfx
+import gfx.core
+import gfx.input
+import gfx.ui
+import lib stbimages
+import stb.images
+
+i64 limit = -1                              // --frames N: quit after N frames (for the checks)
+i64 swapAt = -1                             // --swap-at N: swap at frame N, as Space does (for the checks)
+bool second = false                         // --backgrounds: start on the second page
+arr<string> args = Root.getArgs()
+for i in 1..args.len {
+  if args[i] == "--frames" && i + 1 < args.len {
+    limit = i64.parse(args[i + 1], -1)
+  }
+  if args[i] == "--backgrounds" { second = true }
+  if args[i] == "--swap-at" && i + 1 < args.len {
+    swapAt = i64.parse(args[i + 1], -1)
+  }
+}
+
+// a picture made in code: rings of color, transparent outside the circle
+fun ->Image rings(u32 size) {
+  Image picture = Image(size, size)
+  r32 half = (r32)size / 2
+  for u32 y = 0..size {
+    for u32 x = 0..size {
+      r32 dx = (r32)x + 0.5 - half
+      r32 dy = (r32)y + 0.5 - half
+      r32 r = Math32.sqrt(dx * dx + dy * dy) / half
+      if r >= 1 { continue }
+      uns at = ((uns)y * size + x) * 4
+      u32 band = (u32)(r * 6)
+      picture.pixels[at] = (byte)(80 + band * 30)
+      picture.pixels[at + 1] = (byte)(200 - band * 25)
+      picture.pixels[at + 2] = (byte)(90 + band * 20)
+      picture.pixels[at + 3] = 255
+    }
+  }
+  return ->picture
+}
+
+// setDOM gives the first warning of the page as a silent exception: shown, the page is loaded anyway
+fun show(&ViewportUI ui, UIPage page) {
+  ui.setDOM(page)
+  catch UIWarningException w { Console.log($"warning: {w.message}") }
+}
+
+GfxCtx ctx = GfxCtx()
+Window win = ctx.createWindow("gfx: images in the UI (Space: swap, Tab: page, Esc: quit)", 1280, 800, ResizeMode.Fit)
+ViewportUI ui = win.createViewportUI()
+
+ImageCodec codec = StbImageCodec()
+arr<byte> file = embed "logo.png"
+Image logo = codec.decode(file)
+Image made = rings(96)
+UIImages.define("logo", logo)
+UIImages.define("Made", made)               // ids ignore case: src=made finds it
+Console.log($"logo {logo.width} x {logo.height}, made {made.width} x {made.height}; defined: logo {UIImages.has("LOGO")}, nothing {UIImages.has("nothing")}")
+
+// an image that is not valid: 4 x 4 pixels need 64 bytes
+UIImages.define("broken", Image(4, 4, arr<byte>[10]))
+catch UIImageNotValidException e { Console.log($"refused: {e.message}; defined: broken {UIImages.has("broken")}") }
+
+UIPage page = embed "page.ui"
+UIPage backgrounds = embed "backgrounds.ui"
+if second { show(&ui, backgrounds) } else { show(&ui, page) }
+
+Input.defineAction("quit", ActionType.Press).add(InputEvent.key(Key.Escape))
+Input.defineAction("swap", ActionType.Press).add(InputEvent.key(Key.Space))
+Input.defineAction("page", ActionType.Press).add(InputEvent.key(Key.Tab))
+bool swapped = false
+i64 frames = 0
+while true {
+  ctx.update()
+  frames++
+  if ctx.closeRequested(win) || Input.isActionJustPressed("quit") || frames == limit { break }
+  if Input.isActionJustPressed("page") {
+    second = !second
+    if second { show(&ui, backgrounds) } else { show(&ui, page) }
+  }
+  if Input.isActionJustPressed("swap") || frames == swapAt {
+    swapped = !swapped
+    if swapped { UIImages.define("logo", made) } else { UIImages.define("logo", logo) }
+  }
+}
+Console.log($"frames {frames}")

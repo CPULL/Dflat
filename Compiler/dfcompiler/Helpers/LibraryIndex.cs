@@ -232,7 +232,7 @@ sealed partial class SourceLoader {
     string folder = project.LibFolder!;
     string interfacePath = System.IO.Path.Combine(folder, project.Name + (project.Embed ? ".dfpack" : ".dflib"));
     BuildOnce(interfacePath, () => ProjectCurrent(project, interfacePath), () => {
-      BuildWithCompiler(project.Path, $"the library {project.Name}", "15.8");
+      BuildWithCompiler(project.Path, $"the library {project.Name}", "15.8", interfacePath);
       if (!File.Exists(interfacePath)) {
         throw new SourceException($"{project.Path}: error: the library {project.Name} was built but {System.IO.Path.GetFileName(interfacePath)} is not in {folder} (spec 15.8)");
       }
@@ -247,11 +247,31 @@ sealed partial class SourceLoader {
     if (current()) {
       return;
     }
-    using (TakeBuildLock(interfacePath + ".lock")) {
+    using (TakeBuildLock(LockPathOf(interfacePath))) {
       if (!current()) {
         build();
       }
     }
+  }
+
+  // the compiler started by BuildOnce builds under the lock its caller holds: this variable names that lock, so it does not wait for it
+  const string HeldLockVariable = "DFLAT_LIBRARY_LOCK";
+  static FileStream? directBuildLock;
+  static string? directBuildLockPath;
+
+  static string LockPathOf(string interfacePath) => System.IO.Path.GetFullPath(interfacePath + ".lock");
+
+  // a library built directly (dfcompiler <library>) takes the same lock as BuildOnce: another compiler that builds it at the same time for a
+  // project that includes it waits, and this build waits for that one. Held until the compiler ends (--check-each: until the next library)
+  public static void LockDirectBuild(string interfacePath) {
+    string lockPath = LockPathOf(interfacePath);
+    if (string.Equals(Environment.GetEnvironmentVariable(HeldLockVariable), lockPath, StringComparison.OrdinalIgnoreCase)
+      || string.Equals(directBuildLockPath, lockPath, StringComparison.OrdinalIgnoreCase)) {
+      return;
+    }
+    directBuildLock?.Dispose();
+    directBuildLock = TakeBuildLock(lockPath);
+    directBuildLockPath = lockPath;
   }
 
   static FileStream TakeBuildLock(string lockPath) {
@@ -291,9 +311,10 @@ sealed partial class SourceLoader {
   }
 
   // another run of the compiler builds a library: a build has its own state (the source map, the code generator)
-  void BuildWithCompiler(string input, string what, string spec) {
+  void BuildWithCompiler(string input, string what, string spec, string interfacePath) {
     string compiler = Environment.ProcessPath ?? throw new SourceException($"error: {what} cannot be built here: build it with dfcompiler {System.IO.Path.GetFileName(input)}");
     var start = new ProcessStartInfo(compiler) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    start.Environment[HeldLockVariable] = LockPathOf(interfacePath);
     start.ArgumentList.Add(input);
     start.ArgumentList.Add("--target");
     start.ArgumentList.Add(Target);
@@ -334,6 +355,7 @@ sealed partial class SourceLoader {
     // another run of the compiler builds it: a build has its own state (the source map, the code generator)
     string compiler = Environment.ProcessPath ?? throw new SourceException($"error: the binding {bindPath} cannot be built here: build it with dfcompiler {System.IO.Path.GetFileName(bindPath)}");
     var start = new ProcessStartInfo(compiler) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+    start.Environment[HeldLockVariable] = LockPathOf(interfacePath);
     start.ArgumentList.Add(bindPath);
     start.ArgumentList.Add("--target");
     start.ArgumentList.Add(Target);

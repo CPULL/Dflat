@@ -342,6 +342,10 @@ public static class Program {
       (string Name, string Folder, string Namespace)? dfiRoot = dfiLibrary == null ? null : loader.DflatLibraries.Cast<(string Name, string Folder, string Namespace)?>().FirstOrDefault(lib => string.Equals(lib!.Value.Name, dfiLibrary, StringComparison.OrdinalIgnoreCase));
       CodeGen.InterfaceLibrary = dfiRoot?.Name;
       CodeGen.InterfaceNamespace = dfiRoot?.Namespace;
+      if (libraryBuild && libraryName != null && !cli.Symbols) {
+        // one compiler at a time writes the files of a library: another one may be building it for a project that includes it (LibraryIndex.cs)
+        SourceLoader.LockDirectBuild(Path.Combine(dfiRoot?.Folder ?? sourceDir, libraryName + (embedBinaries && !bindingBuild ? ".dfpack" : ".dflib")));
+      }
       CodeGen.SymbolsOnly = cli.Symbols;
       var (c, genWarnings) = CodeGen.Compile(tree, build == "release", nativeInt, limits, cli.DoubleGrowLimit ?? project.DoubleGrowLimit ?? 4 * 1024 * 1024, cli.GrowExtra ?? project.GrowExtra ?? 500,
         cli.GrowStep ?? project.GrowStep ?? 0);
